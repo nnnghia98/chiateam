@@ -34,6 +34,10 @@ and lists two text choices. Bare `/vote` lists the same choices with commands:
 `/vote 1` means “⚽️ Đá” and `/vote 0` means “🫷 Thôi”. Both choices update the
 same active vote.
 
+In a private chat with the bot, sending `1` or `0` also records the matching
+choice, even after a restart. A pending text prompt takes precedence. In group
+chats, use the full commands to avoid interpreting ordinary numbers as votes.
+
 Telegram and Zalo run as separate processes. They read and write the same bot
 state through the API.
 

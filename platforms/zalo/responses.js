@@ -149,12 +149,12 @@ function withZaloResponses(definition, { env, commandRules }) {
       }
       if (name === 'poll')
         return respond(
-          `Bình chọn tham gia\n\n${outcome.vote.question}\n\nGửi /vote 1 nếu bạn tham gia.\nGửi /vote 0 nếu bạn không tham gia.\n\nBạn có thể gửi lại lệnh để đổi lựa chọn.`
+          `Bình chọn tham gia\n\n${outcome.vote.question}\n\n${context.conversation.type === 'private' ? 'Gửi 1 nếu bạn tham gia.\nGửi 0 nếu bạn không tham gia.' : 'Gửi /vote 1 nếu bạn tham gia.\nGửi /vote 0 nếu bạn không tham gia.'}\n\nBạn có thể gửi lại để đổi lựa chọn.`
         );
       if (name === 'vote') {
         if (code === 'VOTE_PROMPTED')
           return respond(
-            `Bạn có tham gia không?\n\n${outcome.vote.question}\n\n${voteInstructions}`
+            `Bạn có tham gia không?\n\n${outcome.vote.question}\n\n${context.conversation.type === 'private' ? 'Tham gia: gửi 1\nKhông tham gia: gửi 0' : voteInstructions}`
           );
         return respond(
           code === 'VOTE_UNCHANGED'

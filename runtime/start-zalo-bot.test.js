@@ -157,6 +157,41 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
   assert.equal(state.activeVote.totalVoters, 2);
   assert.equal(saves.length, 1);
 
+  const privateVote = createUpdate('0', 'player-2', 'Minh', 'message-private');
+  privateVote.result.message.chat.chat_type = 'PRIVATE';
+  assert.equal(await runtime.adapter.handleUpdate(privateVote), true);
+  assert.equal(state.activeVote.votes['zalo:player-2'].choice, '0');
+  assert.equal(state.activeVote.totalVoters, 1);
+  assert.equal(await runtime.adapter.handleUpdate(privateVote), true);
+  assert.equal(saves.length, 2);
+  assert.equal(
+    await runtime.adapter.handleUpdate(
+      createUpdate('1', 'player-2', 'Minh', 'message-group-number')
+    ),
+    false
+  );
+  assert.equal(state.activeVote.votes['zalo:player-2'].choice, '0');
+
+  const privatePoll = createUpdate(
+    '/poll',
+    'player-2',
+    'Minh',
+    'message-private-poll'
+  );
+  privatePoll.result.message.chat.chat_type = 'PRIVATE';
+  await runtime.adapter.handleUpdate(privatePoll);
+  assert.match(client.sentMessages.at(-1).text, /Gửi 1 nếu bạn tham gia/);
+
+  const privateYes = createUpdate(
+    '1',
+    'player-2',
+    'Minh',
+    'message-private-yes'
+  );
+  privateYes.result.message.chat.chat_type = 'PRIVATE';
+  await runtime.adapter.handleUpdate(privateYes);
+  assert.equal(state.activeVote.votes['zalo:player-2'].choice, '1');
+
   assert.equal(
     await runtime.adapter.handleUpdate(
       createUpdate('/demvote', 'player-2', 'Minh', 'message-6')

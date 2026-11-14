@@ -167,6 +167,40 @@ test('Zalo adapter handles pending text and ignores duplicate events', async () 
   assert.equal(client.sentMessages.length, 2);
 });
 
+test('private numeric votes respect pending input and command controls', async () => {
+  const client = new MockZaloClient();
+  const contexts = [];
+  let enabled = true;
+  const adapter = createZaloAdapter({
+    client,
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: enabled }),
+    },
+    router: {
+      async run(context) {
+        contexts.push(context);
+        return {
+          handled: true,
+          result:
+            context.command === 'editbench'
+              ? createTextResult('Enter name.', [], {
+                  input: { command: 'rename', args: [] },
+                })
+              : createTextResult('OK'),
+        };
+      },
+    },
+  });
+  await adapter.handleUpdate(createUpdate('/editbench'));
+  await adapter.handleUpdate(createUpdate('1', { messageId: '2' }));
+  assert.equal(contexts[1].command, 'rename');
+  assert.deepEqual(contexts[1].args, ['1']);
+  enabled = false;
+  await adapter.handleUpdate(createUpdate('0', { messageId: '3' }));
+  assert.equal(contexts.length, 2);
+  assert.match(client.sentMessages.at(-1).text, /tạm dừng/);
+});
+
 test('Zalo adapter registers and removes one message listener', () => {
   const client = new MockZaloClient();
   const adapter = createZaloAdapter({

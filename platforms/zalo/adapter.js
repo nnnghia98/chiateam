@@ -249,7 +249,16 @@ function createZaloAdapter({
       }
     }
     const pending = explicitContext ? null : takeInput(event);
-    const context = explicitContext || pending?.context;
+    const choice = extractZaloMessage(event)?.text?.trim();
+    const shortVote =
+      privateUserMessage && (choice === '1' || choice === '0')
+        ? createContext(event, {
+            command: 'vote',
+            args: [choice],
+            rawArgs: choice,
+          })
+        : null;
+    const context = explicitContext || pending?.context || shortVote;
 
     if (!context) {
       return greeted;
