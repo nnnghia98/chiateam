@@ -1302,6 +1302,210 @@ test('Telegram compose confirmations keep reporting when another tap lands', asy
   );
 });
 
+test('Telegram keeps a newer prompt answerable while a compose confirmation finishes', async () => {
+  const bot = new MockTelegramBot();
+  let releaseConfirm;
+  const confirmGate = new Promise(resolve => {
+    releaseConfirm = resolve;
+  });
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        contexts.push(context.args);
+
+        if (context.args[0] === 'confirm') {
+          await confirmGate;
+          return {
+            handled: true,
+            result: createTextResult('📤 Đã gửi 3 tin nhắn.'),
+          };
+        }
+
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới cho Minh.', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        return {
+          handled: true,
+          result: createTextResult(`✅ Đã đổi tên: Minh → ${context.args[1]}`),
+        };
+      },
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+
+  const slowConfirm = adapter.handleAction({
+    id: 'confirm',
+    data: 'core:cmd:zalosay confirm 11111111-1111-4111-8111-111111111111',
+    from: createEvent().from,
+    message: menu,
+  });
+  const promptTap = await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from: createEvent().from,
+    message: menu,
+  });
+  releaseConfirm();
+
+  assert.equal(await slowConfirm, true);
+  assert.equal(promptTap, true);
+  assert.equal(await adapter.handleEvent(typedEvent('Nam')), true);
+
+  assert.deepEqual(contexts.at(-1), ['2', 'Nam']);
+  assert.deepEqual(
+    bot.sentMessages.map(message => message.text),
+    ['📤 Đã gửi 3 tin nhắn.']
+  );
+  assert.deepEqual(
+    bot.editedMessages.map(message => message.text),
+    ['✏️ Nhập tên mới cho Minh.', '✅ Đã đổi tên: Minh → Nam']
+  );
+});
+
+test('Telegram keeps an applied rename when a blocked tap arrives', async () => {
+  const bot = new MockTelegramBot();
+  let releaseRename;
+  let renameStarted;
+  const renameGate = new Promise(resolve => {
+    releaseRename = resolve;
+  });
+  const renameRouting = new Promise(resolve => {
+    renameStarted = resolve;
+  });
+  let checks = 0;
+  const adapter = createTelegramAdapter({
+    bot,
+    commandGate: {
+      check: async () => {
+        checks += 1;
+        return { available: true, commandsEnabled: checks <= 2 };
+      },
+    },
+    router: {
+      async run(context) {
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới cho Minh.', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        renameStarted();
+        await renameGate;
+        return {
+          handled: true,
+          result: createTextResult(`✅ Đã đổi tên: Minh → ${context.args[1]}`),
+        };
+      },
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from: createEvent().from,
+    message: menu,
+  });
+
+  const rename = adapter.handleEvent(typedEvent('Nam'));
+  await renameRouting;
+  const blocked = await adapter.handleAction({
+    id: 'blocked',
+    data: 'core:cmd:editbench 3',
+    from: createEvent().from,
+    message: menu,
+  });
+  releaseRename();
+
+  assert.equal(await rename, true);
+  assert.equal(blocked, true);
+  assert.match(bot.sentMessages.at(-1).text, /paused/i);
+  assert.match(bot.editedMessages.at(-1).text, /Đã đổi tên: Minh → Nam/);
+});
+
+test('Telegram applies two edits to one message in order', async () => {
+  const bot = new MockTelegramBot();
+  const edit = bot.editMessageText.bind(bot);
+  let releaseFirstEdit;
+  let firstEditStarted;
+  const firstEditGate = new Promise(resolve => {
+    releaseFirstEdit = resolve;
+  });
+  const firstEditStartedPromise = new Promise(resolve => {
+    firstEditStarted = resolve;
+  });
+  bot.editMessageText = async (text, options) => {
+    if (text === 'First page') {
+      firstEditStarted();
+      await firstEditGate;
+    }
+
+    return edit(text, options);
+  };
+  let pageThreeRouted;
+  const pageThree = new Promise(resolve => {
+    pageThreeRouted = resolve;
+  });
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async context => {
+        if (context.args[1] === '2') {
+          return {
+            handled: true,
+            result: createTextResult('First page', [
+              { id: 'next', label: 'Tiếp >', command: '/editbench page 3' },
+            ]),
+          };
+        }
+
+        pageThreeRouted();
+        return {
+          handled: true,
+          result: createTextResult('Second page', [
+            { id: 'next', label: 'Tiếp >', command: '/editbench page 3' },
+          ]),
+        };
+      },
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+
+  const slow = adapter.handleAction({
+    id: 'slow',
+    data: 'core:cmd:editbench page 2',
+    from: createEvent().from,
+    message: menu,
+  });
+  await firstEditStartedPromise;
+  const fast = adapter.handleAction({
+    id: 'fast',
+    data: 'core:cmd:editbench page 3',
+    from: createEvent().from,
+    message: menu,
+  });
+  await pageThree;
+  releaseFirstEdit();
+
+  assert.equal(await slow, true);
+  assert.equal(await fast, true);
+  assert.deepEqual(
+    bot.editedMessages.map(message => message.text),
+    ['First page', 'Second page']
+  );
+});
+
 test('Telegram drops a tap that stalls before its acknowledgement', async () => {
   const bot = new MockTelegramBot();
   let releaseAck;
@@ -1355,76 +1559,112 @@ test('Telegram drops a tap that stalls before its acknowledgement', async () => 
   assert.deepEqual(bot.sentMessages, []);
 });
 
-test('Telegram ignores a reply to an older bot prompt', async () => {
-  const bot = new MockTelegramBot();
-  const contexts = [];
-  const adapter = createTelegramAdapter({
-    bot,
-    router: {
-      async run(context) {
-        contexts.push(context.args);
+function createEditbenchRouter(contexts) {
+  return {
+    async run(context) {
+      contexts.push(context.args);
 
-        if (context.args.length === 1) {
-          return {
-            handled: true,
-            result: createTextResult('✏️ Nhập tên mới cho Minh.', [], {
-              input: { command: 'editbench', args: ['2'] },
-            }),
-          };
-        }
-
+      if (context.args.length === 0) {
         return {
           handled: true,
-          result: createTextResult(`✅ Đã đổi tên: Minh → ${context.args[1]}`),
+          result: createTextResult('✏️ Nhập tên mới cho Minh.', [], {
+            input: { command: 'editbench', args: ['2'] },
+          }),
         };
-      },
+      }
+
+      return {
+        handled: true,
+        result: createTextResult(
+          `✅ Đã đổi tên: Minh → ${context.args.at(-1)}`
+        ),
+      };
     },
-  });
-  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
-  const typed = (text, replyTo) => ({
+  };
+}
+
+function typedEvent(text, replyTo) {
+  return {
     ...createEvent(text),
     chat: { id: 123, type: 'private' },
     message_thread_id: undefined,
     ...(replyTo ? { reply_to_message: replyTo } : {}),
+  };
+}
+
+test('Telegram hints when a reply targets an older prompt it issued', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: createEditbenchRouter(contexts),
   });
 
-  await adapter.handleAction({
-    id: 'select',
-    data: 'core:cmd:editbench 2',
-    from: createEvent().from,
-    message: menu,
-  });
+  await adapter.handleEvent(typedEvent('/editbench'));
+  await adapter.handleEvent(typedEvent('/editbench'));
+  const olderPromptId = 1;
+  const activePromptId = 2;
 
   assert.equal(
     await adapter.handleEvent(
-      typed('Old', { message_id: 55, from: { id: 999, is_bot: true } })
+      typedEvent('Old', {
+        message_id: olderPromptId,
+        from: { id: 999, is_bot: true },
+      })
     ),
     true
   );
-  assert.match(bot.sentMessages.at(-1).text, /câu hỏi cũ/);
-  assert.deepEqual(contexts, [['2']]);
+  assert.match(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
+  assert.deepEqual(contexts, [[], []]);
 
   assert.equal(
     await adapter.handleEvent(
-      typed('Nam', { message_id: 44, from: { id: 5, is_bot: false } })
+      typedEvent('Nam', {
+        message_id: activePromptId,
+        from: { id: 999, is_bot: true },
+      })
     ),
     true
   );
   assert.deepEqual(contexts.at(-1), ['2', 'Nam']);
+});
 
-  await adapter.handleAction({
-    id: 'select-again',
-    data: 'core:cmd:editbench 2',
-    from: createEvent().from,
-    message: menu,
+test('Telegram keeps replies to expired or unrelated bot messages silent', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  let clock = 1000;
+  const adapter = createTelegramAdapter({
+    bot,
+    now: () => clock,
+    interactionTtlMs: 5000,
+    router: createEditbenchRouter(contexts),
   });
+
+  await adapter.handleEvent(typedEvent('/editbench'));
+  clock += 6000;
+
+  // The prompt expired, so the reply is handled as today: no hint, no command.
   assert.equal(
     await adapter.handleEvent(
-      typed('Binh', { message_id: 77, from: { id: 999, is_bot: true } })
+      typedEvent('Late', { message_id: 1, from: { id: 999, is_bot: true } })
+    ),
+    false
+  );
+  assert.doesNotMatch(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
+  assert.deepEqual(contexts, [[]]);
+
+  clock = 20000;
+  await adapter.handleEvent(typedEvent('/editbench'));
+
+  // A reply to another bot, or to this bot's non-prompt message, is unchanged.
+  assert.equal(
+    await adapter.handleEvent(
+      typedEvent('Other', { message_id: 55, from: { id: 5, is_bot: true } })
     ),
     true
   );
-  assert.deepEqual(contexts.at(-1), ['2', 'Binh']);
+  assert.doesNotMatch(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
+  assert.deepEqual(contexts.at(-1), ['2', 'Other']);
 });
 
 test('Telegram keeps a prompt without a usable message id as a plain send', async () => {

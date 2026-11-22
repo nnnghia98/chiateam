@@ -21,7 +21,9 @@ const TELEGRAM_CAPABILITIES = Object.freeze({
 });
 
 const STALE_PROMPT_MESSAGE =
-  '⚠️ Tin nhắn này đang trả lời một câu hỏi cũ. Vui lòng nhập lại theo tin nhắn mới nhất của bot.';
+  '⚠️ Câu hỏi này đã cũ. Vui lòng trả lời câu hỏi mới nhất của bot.';
+
+const MAX_REMEMBERED_PROMPTS = 5;
 
 const {
   createTelegramChannelConfig,
@@ -154,6 +156,10 @@ function createTelegramAdapter({
   let usesDirectActionListener = false;
   const pendingInputs = new Map();
   const interactionVersions = new Map();
+  const promptMessages = new Map();
+  const admittedTapSequences = new Map();
+  const editChains = new Map();
+  let nextTapSequence = 0;
 
   function createContext(event, parsed) {
     if (!parsed || event?.from?.id == null || event?.chat?.id == null) {
@@ -233,6 +239,34 @@ function createTelegramAdapter({
     };
   }
 
+  function rememberPromptMessage(context, promptMessageId) {
+    const key = getInteractionKey(context);
+    const current = now();
+    const prompts = (promptMessages.get(key) ?? []).filter(
+      entry => entry.expiresAt > current
+    );
+
+    prompts.push({
+      messageId: promptMessageId,
+      expiresAt: current + interactionTtlMs,
+    });
+    promptMessages.set(key, prompts.slice(-MAX_REMEMBERED_PROMPTS));
+  }
+
+  function isRememberedPromptMessage(context, messageId) {
+    const prompts = promptMessages.get(getInteractionKey(context));
+
+    if (!prompts) {
+      return false;
+    }
+
+    const current = now();
+
+    return prompts.some(
+      entry => entry.expiresAt > current && entry.messageId === messageId
+    );
+  }
+
   function rememberInput(context, input, prompt) {
     if (!input) {
       return;
@@ -249,24 +283,16 @@ function createTelegramAdapter({
         ? { prompt: { ...prompt, messageId: promptMessageId } }
         : {}),
     });
-  }
 
-  function dropInput(context) {
-    pendingInputs.delete(getInteractionKey(context));
-  }
-
-  // Claiming bumps the interaction version without touching the pending answer,
-  // so a tap that stalls or is blocked never discards the user's pending reply.
-  function claimInteraction(context) {
-    const key = getInteractionKey(context);
-    const version = Symbol();
-    interactionVersions.set(key, version);
-    return version;
+    if (Number.isSafeInteger(promptMessageId) && promptMessageId > 0) {
+      rememberPromptMessage(context, promptMessageId);
+    }
   }
 
   function clearInput(context) {
-    dropInput(context);
-    claimInteraction(context);
+    const key = getInteractionKey(context);
+    pendingInputs.delete(key);
+    interactionVersions.set(key, Symbol());
   }
 
   function currentVersion(context) {
@@ -285,6 +311,44 @@ function createTelegramAdapter({
       version === undefined ||
       interactionVersions.get(getInteractionKey(context)) === version
     );
+  }
+
+  function claimTap() {
+    nextTapSequence += 1;
+    return nextTapSequence;
+  }
+
+  function admitTap(context, tapSeq) {
+    const key = getInteractionKey(context);
+    const latest = admittedTapSequences.get(key);
+
+    if (latest != null && tapSeq < latest) {
+      return false;
+    }
+
+    admittedTapSequences.set(key, tapSeq);
+    return true;
+  }
+
+  function isTapAdmitted(context, tapSeq) {
+    return (
+      tapSeq == null ||
+      admittedTapSequences.get(getInteractionKey(context)) === tapSeq
+    );
+  }
+
+  function queueEdit(key, task) {
+    const previous = editChains.get(key) ?? Promise.resolve();
+    const next = previous.then(task, task);
+    editChains.set(key, next);
+    const release = () => {
+      if (editChains.get(key) === next) {
+        editChains.delete(key);
+      }
+    };
+    void next.then(release, release);
+
+    return next;
   }
 
   function takeInput(event) {
@@ -310,12 +374,21 @@ function createTelegramAdapter({
       return null;
     }
 
-    // An explicit reply to an older bot prompt must not feed the active prompt.
+    // An expired interaction is discarded before any reply handling.
+    if (pending.expiresAt <= now()) {
+      pendingInputs.delete(key);
+      return null;
+    }
+
+    // An explicit reply to a prompt this adapter issued earlier must not feed
+    // the active prompt. Other replies keep today's behaviour.
     const replyTo = event.reply_to_message;
+    const replyMessageId = Number(replyTo?.message_id);
     if (
       replyTo?.from?.is_bot === true &&
-      pending.prompt?.messageId != null &&
-      Number(replyTo.message_id) !== pending.prompt.messageId
+      Number.isSafeInteger(replyMessageId) &&
+      replyMessageId !== pending.prompt?.messageId &&
+      isRememberedPromptMessage(baseContext, replyMessageId)
     ) {
       return { context: baseContext, stalePrompt: true };
     }
@@ -335,10 +408,6 @@ function createTelegramAdapter({
       return null;
 
     pendingInputs.delete(key);
-
-    if (pending.expiresAt <= now()) {
-      return null;
-    }
 
     return {
       context: createContext(event, {
@@ -368,7 +437,7 @@ function createTelegramAdapter({
     };
   }
 
-  async function sendResult(context, result, version) {
+  async function sendResult(context, result, version, tapSeq = null) {
     let replyKeyboardAttached = false;
     for (const message of result.messages) {
       if (!isCurrent(context, version)) return;
@@ -424,7 +493,7 @@ function createTelegramAdapter({
         promptThreadId = null;
       }
 
-      if (isCurrent(context, version))
+      if (isCurrent(context, version) && isTapAdmitted(context, tapSeq))
         rememberInput(inputContext, message.input, {
           chatId,
           threadId: promptThreadId,
@@ -506,7 +575,8 @@ function createTelegramAdapter({
     message,
     destination,
     messageId,
-    version
+    version,
+    tapSeq = null
   ) {
     if (message.photoUrl || needsReplyKeyboard(context, message)) {
       return false;
@@ -517,13 +587,15 @@ function createTelegramAdapter({
     }
 
     const rendered = formatter(message);
-    const edited = await editMessageInPlace(
-      rendered,
-      destination.chatId,
-      messageId
+    const edited = await queueEdit(`${destination.chatId}:${messageId}`, () =>
+      editMessageInPlace(rendered, destination.chatId, messageId)
     );
 
-    if (edited && isCurrent(context, version)) {
+    if (
+      edited &&
+      isCurrent(context, version) &&
+      isTapAdmitted(context, tapSeq)
+    ) {
       rememberInput(
         buildInputContext(context, destination.chatId, destination.threadId),
         message.input,
@@ -538,7 +610,7 @@ function createTelegramAdapter({
     return ['zalosay', 'say'].includes(context.command);
   }
 
-  async function editTappedMessage(query, context, result, version) {
+  async function editTappedMessage(query, context, result, version, tapSeq) {
     const sourceMessage = query?.message;
     const messageId = Number(sourceMessage?.message_id);
 
@@ -573,7 +645,14 @@ function createTelegramAdapter({
       return false;
     }
 
-    return editSingleMessage(context, message, destination, messageId, version);
+    return editSingleMessage(
+      context,
+      message,
+      destination,
+      messageId,
+      version,
+      tapSeq
+    );
   }
 
   async function editPendingPrompt(pending, context, result, version) {
@@ -619,9 +698,6 @@ function createTelegramAdapter({
     }
 
     let context = explicitContext || pending?.context;
-    // A pending reply belongs to the tap that produced its prompt, so a newer
-    // tap from the same actor must make this reply stale.
-    const pendingVersion = pending ? currentVersion(context) : undefined;
 
     if (!context && naturalLanguage?.accepts(event)) {
       context = createContext(event, {
@@ -668,14 +744,10 @@ function createTelegramAdapter({
       }
     }
 
-    if (pending && !isCurrent(context, pendingVersion)) {
-      return true;
-    }
-
     if (explicitContext) {
       clearInput(context);
     }
-    const version = pending ? pendingVersion : composeVersion(context);
+    const version = composeVersion(context);
     const routed = await router.run(context);
 
     if (!isCurrent(context, version)) return true;
@@ -723,14 +795,8 @@ function createTelegramAdapter({
       return false;
     }
 
-    // Claim the tap before any awaited work, so an older tap that stalls on the
-    // acknowledgement or the command gate cannot win over a newer one.
-    const claimedVersion = claimInteraction(context);
-    // Compose taps keep their pre-existing versioning: their confirmations must
-    // keep reporting even when another tap lands meanwhile.
-    const version = usesComposeDelivery(context)
-      ? composeVersion(context)
-      : claimedVersion;
+    // Compose taps stay out of the tap-ordering bookkeeping entirely.
+    const tapSeq = usesComposeDelivery(context) ? null : claimTap();
 
     // Acknowledge the Telegram click before permission or state API work.
     // This prevents the button from appearing frozen during a slow request.
@@ -745,29 +811,26 @@ function createTelegramAdapter({
       }
     }
 
-    if (!isCurrent(context, version)) {
-      return true;
-    }
-
     if (commandGate) {
       const control = await commandGate.check(context);
-      if (!isCurrent(context, version)) {
-        return true;
-      }
       if (!control?.available || !control.commandsEnabled) {
         await reportControl(context, control);
         return true;
       }
     }
 
-    const routed = await router.run(context);
-
-    if (!isCurrent(context, version)) {
+    // A tap is admitted only after the gate, so a blocked tap supersedes
+    // nothing, and a tap older than an admitted one is dropped here.
+    if (tapSeq != null && !admitTap(context, tapSeq)) {
       return true;
     }
 
-    // The tap is going ahead, so any pending answer it replaces is dropped.
-    dropInput(context);
+    clearInput(context);
+    const version = composeVersion(context);
+    const routed = await router.run(context);
+
+    if (!isCurrent(context, version)) return true;
+    if (!isTapAdmitted(context, tapSeq)) return true;
 
     if (!routed.handled) {
       return false;
@@ -777,11 +840,12 @@ function createTelegramAdapter({
       query,
       context,
       routed.result,
-      version
+      version,
+      tapSeq
     );
 
     if (!edited) {
-      await sendResult(context, routed.result, version);
+      await sendResult(context, routed.result, version, tapSeq);
     }
 
     return true;
