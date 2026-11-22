@@ -1629,6 +1629,48 @@ test('Telegram hints when a reply targets an older prompt it issued', async () =
   assert.deepEqual(contexts.at(-1), ['2', 'Nam']);
 });
 
+test('Telegram keeps zalosay compose replies working after a newer prompt', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        contexts.push(context.args);
+
+        if (context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Nhập nội dung tin nhắn.', [], {
+              input: { command: 'zalosay', args: [] },
+            }),
+          };
+        }
+
+        return {
+          handled: true,
+          result: createTextResult('📤 Xem trước tin nhắn.'),
+        };
+      },
+    },
+  });
+
+  await adapter.handleEvent(typedEvent('/zalosay'));
+  await adapter.handleEvent(typedEvent('/zalosay'));
+
+  assert.equal(
+    await adapter.handleEvent(
+      typedEvent('Hello team', {
+        message_id: 1,
+        from: { id: 999, is_bot: true },
+      })
+    ),
+    true
+  );
+  assert.doesNotMatch(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
+  assert.deepEqual(contexts.at(-1), ['Hello team']);
+});
+
 test('Telegram keeps replies to expired or unrelated bot messages silent', async () => {
   const bot = new MockTelegramBot();
   const contexts = [];

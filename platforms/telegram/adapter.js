@@ -25,6 +25,8 @@ const STALE_PROMPT_MESSAGE =
 
 const MAX_REMEMBERED_PROMPTS = 5;
 
+const COMPOSE_COMMANDS = Object.freeze(['zalosay', 'say']);
+
 const {
   createTelegramChannelConfig,
   resolveTelegramDestination,
@@ -381,10 +383,12 @@ function createTelegramAdapter({
     }
 
     // An explicit reply to a prompt this adapter issued earlier must not feed
-    // the active prompt. Other replies keep today's behaviour.
+    // the active prompt. Compose prompts keep their pre-existing behaviour and
+    // other replies keep today's behaviour.
     const replyTo = event.reply_to_message;
     const replyMessageId = Number(replyTo?.message_id);
     if (
+      !COMPOSE_COMMANDS.includes(pending.command) &&
       replyTo?.from?.is_bot === true &&
       Number.isSafeInteger(replyMessageId) &&
       replyMessageId !== pending.prompt?.messageId &&
@@ -607,7 +611,7 @@ function createTelegramAdapter({
   }
 
   function usesComposeDelivery(context) {
-    return ['zalosay', 'say'].includes(context.command);
+    return COMPOSE_COMMANDS.includes(context.command);
   }
 
   async function editTappedMessage(query, context, result, version, tapSeq) {
