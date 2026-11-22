@@ -227,6 +227,19 @@ function createTelegramAdapter({
       : context;
   }
 
+  // A topic fallback moves the prompt to the chat's main thread, so the next
+  // typed reply arrives there and the pending input must be keyed to it.
+  function buildDeliveredInputContext(context, chatId) {
+    return {
+      ...context,
+      conversation: {
+        ...context.conversation,
+        externalId: String(chatId),
+        threadId: null,
+      },
+    };
+  }
+
   function rememberInput(context, input, prompt) {
     if (!input) {
       return;
@@ -247,10 +260,14 @@ function createTelegramAdapter({
     interactionVersions.set(key, Symbol());
   }
 
+  function currentVersion(context) {
+    return interactionVersions.get(getInteractionKey(context));
+  }
+
   function composeVersion(context) {
     return ['zalosay', 'say'].includes(context.command) &&
       !['confirm', 'cancel', 'status', 'subscribers'].includes(context.args[0])
-      ? interactionVersions.get(getInteractionKey(context))
+      ? currentVersion(context)
       : undefined;
   }
 
@@ -355,7 +372,6 @@ function createTelegramAdapter({
       );
       delete options.message_thread_id;
       if (threadId != null) options.message_thread_id = threadId;
-      const inputContext = buildInputContext(context, chatId, threadId);
 
       if (message.photoUrl) {
         await bot.sendPhoto(
@@ -367,6 +383,7 @@ function createTelegramAdapter({
       }
 
       let sent;
+      let inputContext = buildInputContext(context, chatId, threadId);
       let promptThreadId = threadId;
       try {
         sent = await bot.sendMessage(chatId, rendered.text, options);
@@ -384,8 +401,8 @@ function createTelegramAdapter({
         const fallbackOptions = { ...options };
         delete fallbackOptions.message_thread_id;
         sent = await bot.sendMessage(chatId, rendered.text, fallbackOptions);
+        inputContext = buildDeliveredInputContext(context, chatId);
         promptThreadId = null;
-        if (channelConfig.routing) inputContext.conversation.threadId = null;
       }
 
       if (isCurrent(context, version))
@@ -416,6 +433,16 @@ function createTelegramAdapter({
     };
   }
 
+  function isUnmodifiedEditError(error) {
+    const errorCode =
+      error?.response?.body?.error_code ?? error?.response?.statusCode;
+    const description = String(
+      error?.response?.body?.description ?? error?.message ?? ''
+    );
+
+    return errorCode === 400 && /message is not modified/i.test(description);
+  }
+
   async function editMessageInPlace(rendered, chatId, messageId) {
     if (typeof bot.editMessageText !== 'function') {
       return false;
@@ -429,7 +456,19 @@ function createTelegramAdapter({
       return true;
     } catch (error) {
       // A double tap repeats the same content; Telegram rejects it as unchanged.
-      return /message is not modified/i.test(String(error?.message ?? ''));
+      if (isUnmodifiedEditError(error)) {
+        return true;
+      }
+
+      const errorCode =
+        error?.response?.body?.error_code ?? error?.response?.statusCode;
+      onError(
+        new Error(
+          `Telegram message edit failed${errorCode ? ` (${errorCode})` : ''}.`
+        )
+      );
+
+      return false;
     }
   }
 
@@ -438,8 +477,13 @@ function createTelegramAdapter({
       return true;
     }
 
-    // A menu or prompt can never be a permission denial, so it is safe to edit.
-    if (message.actions.length > 0 || message.input != null) {
+    // A group menu can be shared by several admins, and a prompt bubble can
+    // only belong to one of them, so prompts and their results stay separate.
+    if (message.input != null) {
+      return false;
+    }
+
+    if (message.actions.length > 0) {
       return true;
     }
 
@@ -483,13 +527,20 @@ function createTelegramAdapter({
     return edited;
   }
 
+  function usesComposeDelivery(context) {
+    return ['zalosay', 'say'].includes(context.command);
+  }
+
   async function editTappedMessage(query, context, result, version) {
     const sourceMessage = query?.message;
-    const messageId = sourceMessage?.message_id;
+    const messageId = Number(sourceMessage?.message_id);
 
     if (
-      messageId == null ||
+      usesComposeDelivery(context) ||
       result.messages.length !== 1 ||
+      !Number.isSafeInteger(messageId) ||
+      messageId <= 0 ||
+      sourceMessage.date === 0 ||
       sourceMessage.chat?.id == null
     ) {
       return false;
@@ -521,7 +572,13 @@ function createTelegramAdapter({
   async function editPendingPrompt(pending, context, result, version) {
     const prompt = pending?.pending?.prompt;
 
-    if (!prompt || result.messages.length !== 1) {
+    if (
+      !prompt ||
+      result.messages.length !== 1 ||
+      usesComposeDelivery(context) ||
+      context.conversation.type !== 'private' ||
+      String(prompt.chatId) !== context.conversation.externalId
+    ) {
       return false;
     }
 
@@ -549,6 +606,9 @@ function createTelegramAdapter({
     const explicitContext = toCommandContext(event);
     const pending = explicitContext ? null : takeInput(event);
     let context = explicitContext || pending?.context;
+    // A pending reply belongs to the tap that produced its prompt, so a newer
+    // tap from the same actor must make this reply stale.
+    const pendingVersion = pending ? currentVersion(context) : undefined;
 
     if (!context && naturalLanguage?.accepts(event)) {
       context = createContext(event, {
@@ -595,10 +655,14 @@ function createTelegramAdapter({
       }
     }
 
+    if (pending && !isCurrent(context, pendingVersion)) {
+      return true;
+    }
+
     if (explicitContext) {
       clearInput(context);
     }
-    const version = composeVersion(context);
+    const version = pending ? pendingVersion : composeVersion(context);
     const routed = await router.run(context);
 
     if (!isCurrent(context, version)) return true;
@@ -668,7 +732,9 @@ function createTelegramAdapter({
     }
 
     clearInput(context);
-    const version = composeVersion(context);
+    // Every tap is versioned so a slower earlier tap cannot edit the message
+    // or remember input after a newer tap from the same actor.
+    const version = currentVersion(context);
     const routed = await router.run(context);
 
     if (!routed.handled) {

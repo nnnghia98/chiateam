@@ -43,6 +43,7 @@ function startBotRuntime({
   const adapter = createTelegramAdapter({
     bot,
     router,
+    permissionPolicy,
     channelConfig: telegramChannelConfig || createTelegramChannelConfig(env),
     registerActionHandler: registerTelegramActionHandler,
     onError,
