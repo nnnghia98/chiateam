@@ -20,11 +20,13 @@ const TELEGRAM_CAPABILITIES = Object.freeze({
   threads: true,
 });
 
+const STALE_PROMPT_MESSAGE =
+  '⚠️ Tin nhắn này đang trả lời một câu hỏi cũ. Vui lòng nhập lại theo tin nhắn mới nhất của bot.';
+
 const {
   createTelegramChannelConfig,
   resolveTelegramDestination,
 } = require('./channel-routing');
-const { createTelegramPermissionPolicy } = require('./permission-policy');
 
 function isSameDestination(destination, target) {
   return (
@@ -105,7 +107,6 @@ function createTelegramAdapter({
   onError = error => console.error('❌ [telegram.adapter]', error),
   commandGate,
   naturalLanguage,
-  permissionPolicy,
 } = {}) {
   if (
     !bot ||
@@ -147,14 +148,6 @@ function createTelegramAdapter({
   if (commandGate != null && typeof commandGate.check !== 'function') {
     throw new TypeError('Telegram command gate must expose check.');
   }
-  if (
-    permissionPolicy != null &&
-    typeof permissionPolicy.isAllowed !== 'function'
-  ) {
-    throw new TypeError('Telegram permission policy must expose isAllowed.');
-  }
-  const activePermissionPolicy =
-    permissionPolicy || createTelegramPermissionPolicy();
 
   let started = false;
   let unregisterActionHandler = null;
@@ -245,19 +238,35 @@ function createTelegramAdapter({
       return;
     }
 
+    const promptMessageId = Number(prompt?.messageId);
+
     pendingInputs.set(getInteractionKey(context), {
       command: input.command,
       args: input.args,
       kind: input.kind,
       expiresAt: now() + interactionTtlMs,
-      ...(prompt && prompt.messageId != null ? { prompt } : {}),
+      ...(Number.isSafeInteger(promptMessageId) && promptMessageId > 0
+        ? { prompt: { ...prompt, messageId: promptMessageId } }
+        : {}),
     });
   }
 
-  function clearInput(context) {
+  function dropInput(context) {
+    pendingInputs.delete(getInteractionKey(context));
+  }
+
+  // Claiming bumps the interaction version without touching the pending answer,
+  // so a tap that stalls or is blocked never discards the user's pending reply.
+  function claimInteraction(context) {
     const key = getInteractionKey(context);
-    pendingInputs.delete(key);
-    interactionVersions.set(key, Symbol());
+    const version = Symbol();
+    interactionVersions.set(key, version);
+    return version;
+  }
+
+  function clearInput(context) {
+    dropInput(context);
+    claimInteraction(context);
   }
 
   function currentVersion(context) {
@@ -299,6 +308,16 @@ function createTelegramAdapter({
 
     if (!pending) {
       return null;
+    }
+
+    // An explicit reply to an older bot prompt must not feed the active prompt.
+    const replyTo = event.reply_to_message;
+    if (
+      replyTo?.from?.is_bot === true &&
+      pending.prompt?.messageId != null &&
+      Number(replyTo.message_id) !== pending.prompt.messageId
+    ) {
+      return { context: baseContext, stalePrompt: true };
     }
 
     if (!text && !pending.kind) return null;
@@ -472,26 +491,14 @@ function createTelegramAdapter({
     }
   }
 
-  async function canEditTappedMessage(context, message) {
+  function canEditTappedMessage(context, message) {
     if (context.conversation.type === 'private') {
       return true;
     }
 
-    // A group menu can be shared by several admins, and a prompt bubble can
-    // only belong to one of them, so prompts and their results stay separate.
-    if (message.input != null) {
-      return false;
-    }
-
-    if (message.actions.length > 0) {
-      return true;
-    }
-
-    try {
-      return Boolean(await activePermissionPolicy.isAllowed(context, 'admin'));
-    } catch (error) {
-      return false;
-    }
+    // A group menu is shared by everyone in the chat, so only menu navigation
+    // may replace it. Prompts, confirmations and errors stay separate messages.
+    return message.actions.length > 0 && message.input == null;
   }
 
   async function editSingleMessage(
@@ -562,7 +569,7 @@ function createTelegramAdapter({
       return false;
     }
 
-    if (!(await canEditTappedMessage(context, message))) {
+    if (!canEditTappedMessage(context, message)) {
       return false;
     }
 
@@ -605,6 +612,12 @@ function createTelegramAdapter({
   async function handleEvent(event) {
     const explicitContext = toCommandContext(event);
     const pending = explicitContext ? null : takeInput(event);
+
+    if (pending?.stalePrompt) {
+      await reportHint(pending.context, STALE_PROMPT_MESSAGE);
+      return true;
+    }
+
     let context = explicitContext || pending?.context;
     // A pending reply belongs to the tap that produced its prompt, so a newer
     // tap from the same actor must make this reply stale.
@@ -710,6 +723,15 @@ function createTelegramAdapter({
       return false;
     }
 
+    // Claim the tap before any awaited work, so an older tap that stalls on the
+    // acknowledgement or the command gate cannot win over a newer one.
+    const claimedVersion = claimInteraction(context);
+    // Compose taps keep their pre-existing versioning: their confirmations must
+    // keep reporting even when another tap lands meanwhile.
+    const version = usesComposeDelivery(context)
+      ? composeVersion(context)
+      : claimedVersion;
+
     // Acknowledge the Telegram click before permission or state API work.
     // This prevents the button from appearing frozen during a slow request.
     if (typeof bot.answerCallbackQuery === 'function' && query?.id != null) {
@@ -723,19 +745,29 @@ function createTelegramAdapter({
       }
     }
 
+    if (!isCurrent(context, version)) {
+      return true;
+    }
+
     if (commandGate) {
       const control = await commandGate.check(context);
+      if (!isCurrent(context, version)) {
+        return true;
+      }
       if (!control?.available || !control.commandsEnabled) {
         await reportControl(context, control);
         return true;
       }
     }
 
-    clearInput(context);
-    // Every tap is versioned so a slower earlier tap cannot edit the message
-    // or remember input after a newer tap from the same actor.
-    const version = currentVersion(context);
     const routed = await router.run(context);
+
+    if (!isCurrent(context, version)) {
+      return true;
+    }
+
+    // The tap is going ahead, so any pending answer it replaces is dropped.
+    dropInput(context);
 
     if (!routed.handled) {
       return false;
@@ -804,6 +836,21 @@ function createTelegramAdapter({
       });
     } catch (sendError) {
       onError(sendError);
+    }
+  }
+
+  async function reportHint(context, text) {
+    try {
+      const { chatId, threadId } = resolveTelegramDestination(
+        channelConfig,
+        context,
+        'source'
+      );
+      await bot.sendMessage(chatId, text, {
+        ...(threadId != null ? { message_thread_id: threadId } : {}),
+      });
+    } catch (error) {
+      onError(error);
     }
   }
 

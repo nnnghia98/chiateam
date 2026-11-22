@@ -13,6 +13,15 @@ const {
   parseCommandText,
   parseTelegramCommandAction,
 } = require('./adapter');
+const { startBotRuntime } = require('../../runtime/start-bot');
+const {
+  createClearvoteCommand,
+} = require('../../core/use-cases/management/clearvote-command');
+const { createAddCommand } = require('../../core/use-cases/bench/add-command');
+const {
+  createTaovoteCommand,
+} = require('../../core/use-cases/management/taovote-command');
+const { createTelegramPermissionPolicy } = require('./permission-policy');
 
 test('unified Telegram routing sends default replies and photos to the configured destination or source', async () => {
   for (const [destination, chat, thread, expectedChat, expectedThread] of [
@@ -706,6 +715,7 @@ test('Telegram posts a new message when a tap reply cannot replace the tapped on
     {
       label: 'an edit error',
       expectedAttempts: 1,
+      message: { chat: { id: 123, type: 'private' }, message_id: 77 },
       editError: Object.assign(
         new Error("ETELEGRAM: 400 Bad Request: message can't be edited"),
         { response: { body: { error_code: 400 } } }
@@ -722,7 +732,6 @@ test('Telegram posts a new message when a tap reply cannot replace the tapped on
     }
     const adapter = createTelegramAdapter({
       bot,
-      permissionPolicy: { isAllowed: async () => true },
       onError: () => {},
       ...(testCase.channelConfig
         ? { channelConfig: testCase.channelConfig }
@@ -804,44 +813,65 @@ test('Telegram treats an unchanged edit as a successful tap', async () => {
   assert.deepEqual(bot.sentMessages, []);
 });
 
-test('Telegram does not overwrite a group menu for a tapper without permission', async () => {
+test('Telegram group menus only edit menu navigation', async () => {
   const tap = {
     chat: { id: -456, type: 'supergroup' },
     message_thread_id: 10,
     message_id: 77,
   };
+  const plainResults = [
+    ['a confirmation', '✅ Đã đóng và xóa vote.'],
+    ['a denial', '⛔ Chỉ admin mới có quyền.'],
+    ['an error', '❌ Không thể tải bench hiện tại từ API.'],
+  ];
 
-  for (const [allowed, denial, expectedEdits, expectedSends] of [
-    [false, '⛔ Chỉ admin mới có quyền.', 0, 1],
-    [true, '✅ Đã đổi tên: Minh → Nam', 1, 0],
-  ]) {
+  for (const [label, text] of plainResults) {
     const bot = new MockTelegramBot();
     const adapter = createTelegramAdapter({
       bot,
-      permissionPolicy: { isAllowed: async () => allowed },
       router: {
         run: async () => ({
           handled: true,
-          result: createTextResult(denial),
+          result: createTextResult(text),
         }),
       },
     });
 
     await adapter.handleAction({
-      id: 'admin-only',
-      data: 'core:cmd:editbench 2',
+      id: `plain-${label}`,
+      data: 'core:cmd:clearpoll confirm',
       from: createEvent().from,
       message: tap,
     });
 
-    assert.equal(bot.editedMessages.length, expectedEdits);
-    assert.equal(bot.sentMessages.length, expectedSends);
+    assert.equal(bot.editedMessages.length, 0, label);
+    assert.equal(bot.sentMessages.length, 1, label);
   }
 
-  const bot = new MockTelegramBot();
-  const adapter = createTelegramAdapter({
-    bot,
-    permissionPolicy: { isAllowed: async () => false },
+  const promptBot = new MockTelegramBot();
+  const promptAdapter = createTelegramAdapter({
+    bot: promptBot,
+    router: {
+      run: async () => ({
+        handled: true,
+        result: createTextResult('✏️ Nhập tên mới cho Minh.', [], {
+          input: { command: 'editbench', args: ['2'] },
+        }),
+      }),
+    },
+  });
+  await promptAdapter.handleAction({
+    id: 'group-prompt',
+    data: 'core:cmd:editbench 2',
+    from: createEvent().from,
+    message: tap,
+  });
+  assert.equal(promptBot.editedMessages.length, 0);
+  assert.equal(promptBot.sentMessages.length, 1);
+
+  const navBot = new MockTelegramBot();
+  const navAdapter = createTelegramAdapter({
+    bot: navBot,
     router: {
       run: async () => ({
         handled: true,
@@ -851,16 +881,14 @@ test('Telegram does not overwrite a group menu for a tapper without permission',
       }),
     },
   });
-
-  await adapter.handleAction({
+  await navAdapter.handleAction({
     id: 'navigate',
     data: 'core:cmd:editbench page 2',
     from: createEvent().from,
     message: tap,
   });
-
-  assert.equal(bot.editedMessages.length, 1);
-  assert.deepEqual(bot.sentMessages, []);
+  assert.equal(navBot.editedMessages.length, 1);
+  assert.deepEqual(navBot.sentMessages, []);
 });
 
 test('Telegram edits keep the rendered MarkdownV2 text', async () => {
@@ -991,7 +1019,6 @@ test('Telegram group prompts stay separate messages for two admins', async () =>
   const contexts = [];
   const adapter = createTelegramAdapter({
     bot,
-    permissionPolicy: { isAllowed: async () => true },
     router: {
       async run(context) {
         contexts.push({ actor: context.actor.externalId, args: context.args });
@@ -1055,19 +1082,16 @@ test('Telegram group prompts stay separate messages for two admins', async () =>
 
 test('Telegram drops a slower earlier tap when a newer tap wins', async () => {
   const bot = new MockTelegramBot();
-  let releaseFirst;
-  const firstDone = new Promise(resolve => {
-    releaseFirst = resolve;
+  let releaseSlow;
+  const slowGate = new Promise(resolve => {
+    releaseSlow = resolve;
   });
-  let calls = 0;
   const adapter = createTelegramAdapter({
     bot,
     router: {
-      async run() {
-        calls += 1;
-
-        if (calls === 1) {
-          await firstDone;
+      async run(context) {
+        if (context.args[1] === '2') {
+          await slowGate;
           return {
             handled: true,
             result: createTextResult('First page', [
@@ -1099,7 +1123,7 @@ test('Telegram drops a slower earlier tap when a newer tap wins', async () => {
     from: createEvent().from,
     message: menu,
   });
-  releaseFirst();
+  releaseSlow();
 
   assert.equal(await slow, true);
   assert.equal(fast, true);
@@ -1219,6 +1243,412 @@ test('Telegram keeps a prompt input keyed to the chat it actually reached', asyn
     [{ text: '✅ Đã đổi tên: Minh → Nam', messageId: 1 }]
   );
 });
+
+test('Telegram compose confirmations keep reporting when another tap lands', async () => {
+  const bot = new MockTelegramBot();
+  let releaseConfirm;
+  const confirmStarted = new Promise(resolve => {
+    releaseConfirm = resolve;
+  });
+  let calls = 0;
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run() {
+        calls += 1;
+
+        if (calls === 1) {
+          await confirmStarted;
+          return {
+            handled: true,
+            result: createTextResult('📤 Đã gửi 3 tin nhắn.'),
+          };
+        }
+
+        return {
+          handled: true,
+          result: createTextResult('Trang 2', [
+            { id: 'next', label: 'Tiếp >', command: '/editbench page 2' },
+          ]),
+        };
+      },
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+
+  const slowConfirm = adapter.handleAction({
+    id: 'confirm',
+    data: 'core:cmd:zalosay confirm 11111111-1111-4111-8111-111111111111',
+    from: createEvent().from,
+    message: menu,
+  });
+  const other = await adapter.handleAction({
+    id: 'other',
+    data: 'core:cmd:editbench page 2',
+    from: createEvent().from,
+    message: menu,
+  });
+  releaseConfirm();
+
+  assert.equal(await slowConfirm, true);
+  assert.equal(other, true);
+  assert.deepEqual(
+    bot.sentMessages.map(message => message.text),
+    ['📤 Đã gửi 3 tin nhắn.']
+  );
+  assert.deepEqual(
+    bot.editedMessages.map(message => message.text),
+    ['Trang 2']
+  );
+});
+
+test('Telegram drops a tap that stalls before its acknowledgement', async () => {
+  const bot = new MockTelegramBot();
+  let releaseAck;
+  const ackStarted = new Promise(resolve => {
+    releaseAck = resolve;
+  });
+  let acks = 0;
+  const answer = bot.answerCallbackQuery.bind(bot);
+  bot.answerCallbackQuery = async (id, options) => {
+    acks += 1;
+
+    if (acks === 1) {
+      await ackStarted;
+    }
+
+    return answer(id, options);
+  };
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async context => ({
+        handled: true,
+        result: createTextResult(`Page ${context.args[1]}`, [
+          { id: 'next', label: 'Tiếp >', command: '/editbench page 3' },
+        ]),
+      }),
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+
+  const stalled = adapter.handleAction({
+    id: 'stalled',
+    data: 'core:cmd:editbench page 2',
+    from: createEvent().from,
+    message: menu,
+  });
+  const fast = await adapter.handleAction({
+    id: 'fast',
+    data: 'core:cmd:editbench page 3',
+    from: createEvent().from,
+    message: menu,
+  });
+  releaseAck();
+
+  assert.equal(await stalled, true);
+  assert.equal(fast, true);
+  assert.deepEqual(
+    bot.editedMessages.map(message => message.text),
+    ['Page 3']
+  );
+  assert.deepEqual(bot.sentMessages, []);
+});
+
+test('Telegram ignores a reply to an older bot prompt', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        contexts.push(context.args);
+
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới cho Minh.', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        return {
+          handled: true,
+          result: createTextResult(`✅ Đã đổi tên: Minh → ${context.args[1]}`),
+        };
+      },
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+  const typed = (text, replyTo) => ({
+    ...createEvent(text),
+    chat: { id: 123, type: 'private' },
+    message_thread_id: undefined,
+    ...(replyTo ? { reply_to_message: replyTo } : {}),
+  });
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from: createEvent().from,
+    message: menu,
+  });
+
+  assert.equal(
+    await adapter.handleEvent(
+      typed('Old', { message_id: 55, from: { id: 999, is_bot: true } })
+    ),
+    true
+  );
+  assert.match(bot.sentMessages.at(-1).text, /câu hỏi cũ/);
+  assert.deepEqual(contexts, [['2']]);
+
+  assert.equal(
+    await adapter.handleEvent(
+      typed('Nam', { message_id: 44, from: { id: 5, is_bot: false } })
+    ),
+    true
+  );
+  assert.deepEqual(contexts.at(-1), ['2', 'Nam']);
+
+  await adapter.handleAction({
+    id: 'select-again',
+    data: 'core:cmd:editbench 2',
+    from: createEvent().from,
+    message: menu,
+  });
+  assert.equal(
+    await adapter.handleEvent(
+      typed('Binh', { message_id: 77, from: { id: 999, is_bot: true } })
+    ),
+    true
+  );
+  assert.deepEqual(contexts.at(-1), ['2', 'Binh']);
+});
+
+test('Telegram keeps a prompt without a usable message id as a plain send', async () => {
+  for (const promptMessageId of [undefined, 0, -3, 'abc']) {
+    const bot = new MockTelegramBot();
+    const send = bot.sendMessage.bind(bot);
+    bot.sendMessage = async (chatId, text, options) => ({
+      ...(await send(chatId, text, options)),
+      message_id: promptMessageId,
+    });
+    const adapter = createTelegramAdapter({
+      bot,
+      router: {
+        async run(context) {
+          if (context.args.length === 0) {
+            return {
+              handled: true,
+              result: createTextResult('Nhập tên mới.', [], {
+                input: { command: 'editbench', args: ['2'] },
+              }),
+            };
+          }
+
+          return {
+            handled: true,
+            result: createTextResult(`Đã đổi tên: ${context.args.at(-1)}`),
+          };
+        },
+      },
+    });
+
+    await adapter.handleEvent({
+      ...createEvent('/editbench'),
+      chat: { id: 123, type: 'private' },
+      message_thread_id: undefined,
+    });
+    await adapter.handleEvent({
+      ...createEvent('Nam'),
+      chat: { id: 123, type: 'private' },
+      message_thread_id: undefined,
+    });
+
+    assert.deepEqual(bot.editedMessages, [], String(promptMessageId));
+    assert.equal(
+      bot.sentMessages.at(-1).text,
+      'Đã đổi tên: Nam',
+      String(promptMessageId)
+    );
+  }
+});
+
+test('Telegram private clearpoll confirmations edit in place', async () => {
+  const { runtime, bot } = createFlowRuntime();
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 50 };
+  const from = createEvent().from;
+
+  await runtime.adapter.handleAction({
+    id: 'clearpoll',
+    data: 'core:cmd:clearpoll',
+    from,
+    message: menu,
+  });
+  assert.match(bot.editedMessages[0].text, /Đóng và xóa vote/);
+  assert.deepEqual(
+    bot.editedMessages[0].options.reply_markup.inline_keyboard
+      .flat()
+      .map(button => button.callback_data),
+    ['core:cmd:clearpoll confirm', 'core:cmd:clearpoll cancel']
+  );
+
+  await runtime.adapter.handleAction({
+    id: 'clearpoll-confirm',
+    data: 'core:cmd:clearpoll confirm',
+    from,
+    message: menu,
+  });
+  assert.match(bot.editedMessages[1].text, /Đã đóng và xóa vote/);
+  assert.deepEqual(bot.editedMessages[1].options.reply_markup, {
+    inline_keyboard: [],
+  });
+  assert.deepEqual(bot.sentMessages, []);
+
+  runtime.stop();
+});
+
+test('Telegram private clearpoll cancel edits in place', async () => {
+  const { runtime, bot } = createFlowRuntime();
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 50 };
+
+  await runtime.adapter.handleAction({
+    id: 'clearpoll-cancel',
+    data: 'core:cmd:clearpoll cancel',
+    from: createEvent().from,
+    message: menu,
+  });
+
+  assert.match(bot.editedMessages[0].text, /Đã hủy xóa vote/);
+  assert.deepEqual(bot.sentMessages, []);
+
+  runtime.stop();
+});
+
+test('Telegram group clearpoll keeps the confirmation result separate', async () => {
+  const { runtime, bot } = createFlowRuntime();
+  const menu = {
+    chat: { id: -456, type: 'supergroup' },
+    message_thread_id: 10,
+    message_id: 50,
+  };
+  const from = createEvent().from;
+
+  await runtime.adapter.handleAction({
+    id: 'clearpoll',
+    data: 'core:cmd:clearpoll',
+    from,
+    message: menu,
+  });
+  assert.match(bot.editedMessages[0].text, /Đóng và xóa vote/);
+
+  await runtime.adapter.handleAction({
+    id: 'clearpoll-confirm',
+    data: 'core:cmd:clearpoll confirm',
+    from,
+    message: menu,
+  });
+  assert.equal(bot.editedMessages.length, 1);
+  assert.match(bot.sentMessages[0].text, /Đã đóng và xóa vote/);
+
+  runtime.stop();
+});
+
+test('Telegram private add and taopoll prompts edit in place', async () => {
+  const add = createFlowRuntime();
+  const addMenu = { chat: { id: 123, type: 'private' }, message_id: 60 };
+  const from = createEvent().from;
+  const typed = text => ({
+    ...createEvent(text),
+    chat: { id: 123, type: 'private' },
+    message_thread_id: undefined,
+  });
+
+  await add.runtime.adapter.handleAction({
+    id: 'add',
+    data: 'core:cmd:add',
+    from,
+    message: addMenu,
+  });
+  assert.match(add.bot.editedMessages[0].text, /Nhập tên cầu ngoài/);
+
+  assert.equal(await add.runtime.adapter.handleEvent(typed('Nam')), true);
+  assert.match(add.bot.editedMessages[1].text, /Đã thêm 1 member/);
+  assert.deepEqual(add.bot.sentMessages, []);
+  add.runtime.stop();
+
+  const poll = createFlowRuntime({ activeVote: null });
+  const pollMenu = { chat: { id: 123, type: 'private' }, message_id: 70 };
+
+  await poll.runtime.adapter.handleAction({
+    id: 'taopoll',
+    data: 'core:cmd:taopoll',
+    from,
+    message: pollMenu,
+  });
+  assert.match(poll.bot.editedMessages[0].text, /Nhập câu hỏi cho vote/);
+
+  assert.equal(
+    await poll.runtime.adapter.handleEvent(typed('Sân A 20h')),
+    true
+  );
+  assert.match(poll.bot.editedMessages[1].text, /Đã tạo vote: Sân A 20h/);
+  assert.deepEqual(poll.bot.sentMessages, []);
+  poll.runtime.stop();
+});
+
+function createFlowRuntime(state = {}) {
+  const bot = new MockTelegramBot();
+  const store = {
+    activeVote: {
+      id: 'poll-1',
+      question: 'Sân A 20h',
+      options: ['🫷 Thôi', '⚽️ Đá'],
+      totalVoters: 0,
+      votes: {},
+    },
+    bench: [['guest', 'Minh']],
+    ...state,
+  };
+  const runtime = startBotRuntime({
+    bot,
+    stateRepository: {
+      load: async () => structuredClone(store),
+      save: async changes => {
+        Object.assign(store, changes);
+        return store;
+      },
+    },
+    permissionPolicy: createTelegramPermissionPolicy({
+      env: { BOT_OWNER_ID: '123' },
+    }),
+    definitions: [
+      createClearvoteCommand({
+        voteController: { close: async () => ({ closed: true }) },
+      }),
+      createAddCommand(),
+      createTaovoteCommand({
+        votePublisher: {
+          publish: async () => ({
+            id: 'poll-2',
+            chatId: '123',
+            messageId: 90,
+            platform: 'telegram',
+          }),
+        },
+        now: () => new Date('2026-08-10T10:00:00.000Z'),
+      }),
+    ],
+    telegramChannelConfig: { chatId: '-100999', threads: { default: '7' } },
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: true }),
+    },
+  });
+
+  return { runtime, bot };
+}
 
 test('Telegram adapter encodes action fallback commands in buttons', async () => {
   const bot = new MockTelegramBot();
