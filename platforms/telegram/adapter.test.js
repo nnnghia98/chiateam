@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
 const {
+  createCommandResult,
   createRichTextResult,
   createTextResult,
 } = require('../../core/contracts/command-result');
@@ -154,7 +155,17 @@ test('redirected Telegram prompts accept follow-up input in their destination', 
   );
   assert.deepEqual(contexts[1].args, ['New Name']);
   assert.equal(contexts[1].command, 'editbench');
-  assert.equal(bot.sentMessages[1].text, 'Saved');
+  assert.equal(bot.sentMessages.length, 1);
+  assert.deepEqual(bot.editedMessages, [
+    {
+      text: 'Saved',
+      options: {
+        chat_id: '-100999',
+        message_id: 1,
+        reply_markup: { inline_keyboard: [] },
+      },
+    },
+  ]);
 });
 
 test('unified Telegram does not leak a closed-topic reply into the general group', async () => {
@@ -189,11 +200,13 @@ class MockTelegramBot extends EventEmitter {
     this.sentMessages = [];
     this.answeredCallbacks = [];
     this.sentPhotos = [];
+    this.editedMessages = [];
+    this.editError = null;
   }
 
   async sendMessage(chatId, text, options) {
     this.sentMessages.push({ chatId, text, options });
-    return { ok: true };
+    return { ok: true, message_id: this.sentMessages.length };
   }
 
   async answerCallbackQuery(id, options) {
@@ -204,6 +217,15 @@ class MockTelegramBot extends EventEmitter {
   async sendPhoto(chatId, photo, options) {
     this.sentPhotos.push({ chatId, photo, options });
     return { ok: true };
+  }
+
+  async editMessageText(text, options) {
+    if (this.editError) {
+      throw this.editError;
+    }
+
+    this.editedMessages.push({ text, options });
+    return { ok: true, message_id: options.message_id };
   }
 }
 
@@ -457,8 +479,330 @@ test('Telegram adapter routes command actions and their next text input', async 
       options: { text: '', show_alert: false },
     },
   ]);
-  assert.equal(bot.sentMessages[0].text, 'Enter a new name.');
-  assert.equal(bot.sentMessages[1].text, 'Renamed to New Name.');
+  assert.deepEqual(
+    bot.editedMessages.map(message => ({
+      text: message.text,
+      messageId: message.options.message_id,
+    })),
+    [
+      { text: 'Enter a new name.', messageId: 99 },
+      { text: 'Renamed to New Name.', messageId: 99 },
+    ]
+  );
+  assert.deepEqual(bot.sentMessages, []);
+});
+
+test('Telegram menu taps edit the tapped message in place', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async context => ({
+        handled: true,
+        result: createTextResult(`Trang ${context.args[1]}`, [
+          {
+            id: 'editbench_page_3',
+            label: 'Tiếp >',
+            command: '/editbench page 3',
+          },
+        ]),
+      }),
+    },
+  });
+
+  const handled = await adapter.handleAction({
+    id: 'page-2',
+    data: 'core:cmd:editbench page 2',
+    from: createEvent().from,
+    message: {
+      chat: { id: -456, type: 'supergroup' },
+      message_thread_id: 10,
+      message_id: 77,
+    },
+  });
+
+  assert.equal(handled, true);
+  assert.deepEqual(bot.sentMessages, []);
+  assert.deepEqual(bot.editedMessages, [
+    {
+      text: 'Trang 2',
+      options: {
+        chat_id: '-456',
+        message_id: 77,
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: 'Tiếp >', callback_data: 'core:cmd:editbench page 3' }],
+          ],
+        },
+      },
+    },
+  ]);
+});
+
+test('Telegram removes the keyboard when an edit has no actions left', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async () => ({
+        handled: true,
+        result: createTextResult('✅ Đã đổi tên: Minh → Nam'),
+      }),
+    },
+  });
+
+  await adapter.handleAction({
+    id: 'rename-done',
+    data: 'core:cmd:editbench 2 Nam',
+    from: createEvent().from,
+    message: {
+      chat: { id: 123, type: 'private' },
+      message_id: 55,
+    },
+  });
+
+  assert.deepEqual(bot.editedMessages, [
+    {
+      text: '✅ Đã đổi tên: Minh → Nam',
+      options: {
+        chat_id: '123',
+        message_id: 55,
+        reply_markup: { inline_keyboard: [] },
+      },
+    },
+  ]);
+  assert.deepEqual(bot.sentMessages, []);
+});
+
+test('Telegram member selection edits the menu into the prompt and the reply into the result', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        contexts.push(context);
+
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới cho Minh.', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        return {
+          handled: true,
+          result: createTextResult(`✅ Đã đổi tên: Minh → ${context.args[1]}`),
+        };
+      },
+    },
+  });
+
+  await adapter.handleAction({
+    id: 'select-2',
+    data: 'core:cmd:editbench 2',
+    from: createEvent().from,
+    message: {
+      chat: { id: -456, type: 'supergroup' },
+      message_thread_id: 10,
+      message_id: 77,
+    },
+  });
+
+  assert.equal(await adapter.handleEvent(createEvent('Nam')), true);
+
+  assert.deepEqual(bot.sentMessages, []);
+  assert.deepEqual(
+    bot.editedMessages.map(message => ({
+      text: message.text,
+      messageId: message.options.message_id,
+    })),
+    [
+      { text: '✏️ Nhập tên mới cho Minh.', messageId: 77 },
+      { text: '✅ Đã đổi tên: Minh → Nam', messageId: 77 },
+    ]
+  );
+  assert.deepEqual(bot.editedMessages[0].options.reply_markup, {
+    inline_keyboard: [],
+  });
+  assert.deepEqual(contexts[1].args, ['2', 'Nam']);
+});
+
+test('Telegram posts a new message when a tap reply cannot replace the tapped one', async () => {
+  const tap = {
+    chat: { id: -456, type: 'supergroup' },
+    message_thread_id: 10,
+    message_id: 77,
+  };
+  const cases = [
+    {
+      label: 'several messages',
+      expectedSends: 2,
+      result: createCommandResult({
+        messages: [{ text: 'First' }, { text: 'Second' }],
+      }),
+    },
+    {
+      label: 'a photo',
+      result: createCommandResult({
+        messages: [
+          { text: 'Chart', photoUrl: 'https://example.test/chart.png' },
+        ],
+      }),
+    },
+    {
+      label: 'another destination',
+      channelConfig: createTelegramChannelConfig({
+        TELEGRAM_CHANNEL_ROUTING: JSON.stringify({
+          default: { chatId: '-100999', threadId: '88' },
+          channels: [],
+          routes: {},
+        }),
+      }),
+      result: createTextResult('Routed'),
+    },
+    {
+      label: 'a missing message id',
+      message: {
+        chat: { id: -456, type: 'supergroup' },
+        message_thread_id: 10,
+      },
+      result: createTextResult('Routed'),
+    },
+    {
+      label: 'an edit error',
+      editError: new Error(
+        "ETELEGRAM: 400 Bad Request: message can't be edited"
+      ),
+      result: createTextResult('Routed'),
+    },
+  ];
+
+  for (const testCase of cases) {
+    const bot = new MockTelegramBot();
+    bot.editError = testCase.editError ?? null;
+    const adapter = createTelegramAdapter({
+      bot,
+      ...(testCase.channelConfig
+        ? { channelConfig: testCase.channelConfig }
+        : {}),
+      router: {
+        run: async () => ({ handled: true, result: testCase.result }),
+      },
+    });
+
+    const handled = await adapter.handleAction({
+      id: `case-${testCase.label}`,
+      data: 'core:cmd:editbench 2',
+      from: createEvent().from,
+      message: testCase.message ?? tap,
+    });
+
+    assert.equal(handled, true, testCase.label);
+    assert.deepEqual(bot.editedMessages, [], testCase.label);
+    assert.equal(
+      bot.sentMessages.length,
+      testCase.expectedSends ?? 1,
+      testCase.label
+    );
+  }
+});
+
+test('Telegram treats an unchanged edit as a successful tap', async () => {
+  const bot = new MockTelegramBot();
+  bot.editError = new Error(
+    'ETELEGRAM: 400 Bad Request: message is not modified: specified new ' +
+      'message content and reply markup are exactly the same as a current ' +
+      'content and reply markup of the message'
+  );
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async () => ({
+        handled: true,
+        result: createTextResult('Trang 2', [
+          { id: 'next', label: 'Tiếp >', command: '/editbench page 2' },
+        ]),
+      }),
+    },
+  });
+
+  assert.equal(
+    await adapter.handleAction({
+      id: 'double-tap',
+      data: 'core:cmd:editbench page 2',
+      from: createEvent().from,
+      message: {
+        chat: { id: -456, type: 'supergroup' },
+        message_thread_id: 10,
+        message_id: 77,
+      },
+    }),
+    true
+  );
+
+  assert.deepEqual(bot.sentMessages, []);
+});
+
+test('Telegram does not overwrite a group menu for a tapper without permission', async () => {
+  const tap = {
+    chat: { id: -456, type: 'supergroup' },
+    message_thread_id: 10,
+    message_id: 77,
+  };
+
+  for (const [allowed, denial, expectedEdits, expectedSends] of [
+    [false, '⛔ Chỉ admin mới có quyền.', 0, 1],
+    [true, '✅ Đã đổi tên: Minh → Nam', 1, 0],
+  ]) {
+    const bot = new MockTelegramBot();
+    const adapter = createTelegramAdapter({
+      bot,
+      permissionPolicy: { isAllowed: async () => allowed },
+      router: {
+        run: async () => ({
+          handled: true,
+          result: createTextResult(denial),
+        }),
+      },
+    });
+
+    await adapter.handleAction({
+      id: 'admin-only',
+      data: 'core:cmd:editbench 2',
+      from: createEvent().from,
+      message: tap,
+    });
+
+    assert.equal(bot.editedMessages.length, expectedEdits);
+    assert.equal(bot.sentMessages.length, expectedSends);
+  }
+
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    permissionPolicy: { isAllowed: async () => false },
+    router: {
+      run: async () => ({
+        handled: true,
+        result: createTextResult('Trang 2', [
+          { id: 'next', label: 'Tiếp >', command: '/editbench page 2' },
+        ]),
+      }),
+    },
+  });
+
+  await adapter.handleAction({
+    id: 'navigate',
+    data: 'core:cmd:editbench page 2',
+    from: createEvent().from,
+    message: tap,
+  });
+
+  assert.equal(bot.editedMessages.length, 1);
+  assert.deepEqual(bot.sentMessages, []);
 });
 
 test('Telegram adapter encodes action fallback commands in buttons', async () => {

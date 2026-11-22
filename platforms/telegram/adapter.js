@@ -15,7 +15,7 @@ const { createTextResult } = require('../../core/contracts/command-result');
 
 const TELEGRAM_CAPABILITIES = Object.freeze({
   buttons: true,
-  messageEditing: false,
+  messageEditing: true,
   nativePolls: true,
   threads: true,
 });
@@ -24,6 +24,16 @@ const {
   createTelegramChannelConfig,
   resolveTelegramDestination,
 } = require('./channel-routing');
+const { createTelegramPermissionPolicy } = require('./permission-policy');
+
+function isSameDestination(destination, target) {
+  return (
+    destination.chatId != null &&
+    target.chatId != null &&
+    String(destination.chatId) === String(target.chatId) &&
+    String(destination.threadId ?? '') === String(target.threadId ?? '')
+  );
+}
 
 function getDisplayName(from) {
   return [from.first_name, from.last_name].filter(Boolean).join(' ') || null;
@@ -95,6 +105,7 @@ function createTelegramAdapter({
   onError = error => console.error('❌ [telegram.adapter]', error),
   commandGate,
   naturalLanguage,
+  permissionPolicy,
 } = {}) {
   if (
     !bot ||
@@ -136,6 +147,14 @@ function createTelegramAdapter({
   if (commandGate != null && typeof commandGate.check !== 'function') {
     throw new TypeError('Telegram command gate must expose check.');
   }
+  if (
+    permissionPolicy != null &&
+    typeof permissionPolicy.isAllowed !== 'function'
+  ) {
+    throw new TypeError('Telegram permission policy must expose isAllowed.');
+  }
+  const activePermissionPolicy =
+    permissionPolicy || createTelegramPermissionPolicy();
 
   let started = false;
   let unregisterActionHandler = null;
@@ -195,7 +214,20 @@ function createTelegramAdapter({
     ].join(':');
   }
 
-  function rememberInput(context, input) {
+  function buildInputContext(context, chatId, threadId) {
+    return channelConfig.routing
+      ? {
+          ...context,
+          conversation: {
+            ...context.conversation,
+            externalId: String(chatId),
+            threadId: threadId == null ? null : String(threadId),
+          },
+        }
+      : context;
+  }
+
+  function rememberInput(context, input, prompt) {
     if (!input) {
       return;
     }
@@ -205,6 +237,7 @@ function createTelegramAdapter({
       args: input.args,
       kind: input.kind,
       expiresAt: now() + interactionTtlMs,
+      ...(prompt && prompt.messageId != null ? { prompt } : {}),
     });
   }
 
@@ -322,16 +355,7 @@ function createTelegramAdapter({
       );
       delete options.message_thread_id;
       if (threadId != null) options.message_thread_id = threadId;
-      const inputContext = channelConfig.routing
-        ? {
-            ...context,
-            conversation: {
-              ...context.conversation,
-              externalId: String(chatId),
-              threadId: threadId == null ? null : String(threadId),
-            },
-          }
-        : context;
+      const inputContext = buildInputContext(context, chatId, threadId);
 
       if (message.photoUrl) {
         await bot.sendPhoto(
@@ -342,8 +366,10 @@ function createTelegramAdapter({
         if (!isCurrent(context, version)) return;
       }
 
+      let sent;
+      let promptThreadId = threadId;
       try {
-        await bot.sendMessage(chatId, rendered.text, options);
+        sent = await bot.sendMessage(chatId, rendered.text, options);
       } catch (error) {
         const shouldRetryWithoutThread =
           !channelConfig.routing &&
@@ -357,13 +383,166 @@ function createTelegramAdapter({
 
         const fallbackOptions = { ...options };
         delete fallbackOptions.message_thread_id;
-        await bot.sendMessage(chatId, rendered.text, fallbackOptions);
+        sent = await bot.sendMessage(chatId, rendered.text, fallbackOptions);
+        promptThreadId = null;
         if (channelConfig.routing) inputContext.conversation.threadId = null;
       }
 
       if (isCurrent(context, version))
-        rememberInput(inputContext, message.input);
+        rememberInput(inputContext, message.input, {
+          chatId,
+          threadId: promptThreadId,
+          messageId: sent?.message_id,
+        });
     }
+  }
+
+  function needsReplyKeyboard(context, message) {
+    return (
+      context.command.toLowerCase() === 'start' &&
+      !message.input &&
+      message.actions.length === 0
+    );
+  }
+
+  function createEditOptions(rendered, chatId, messageId) {
+    return {
+      chat_id: String(chatId),
+      message_id: messageId,
+      ...(rendered.options.parse_mode
+        ? { parse_mode: rendered.options.parse_mode }
+        : {}),
+      reply_markup: rendered.options.reply_markup ?? { inline_keyboard: [] },
+    };
+  }
+
+  async function editMessageInPlace(rendered, chatId, messageId) {
+    if (typeof bot.editMessageText !== 'function') {
+      return false;
+    }
+
+    try {
+      await bot.editMessageText(
+        rendered.text,
+        createEditOptions(rendered, chatId, messageId)
+      );
+      return true;
+    } catch (error) {
+      // A double tap repeats the same content; Telegram rejects it as unchanged.
+      return /message is not modified/i.test(String(error?.message ?? ''));
+    }
+  }
+
+  async function canEditTappedMessage(context, message) {
+    if (context.conversation.type === 'private') {
+      return true;
+    }
+
+    // A menu or prompt can never be a permission denial, so it is safe to edit.
+    if (message.actions.length > 0 || message.input != null) {
+      return true;
+    }
+
+    try {
+      return Boolean(await activePermissionPolicy.isAllowed(context, 'admin'));
+    } catch (error) {
+      return false;
+    }
+  }
+
+  async function editSingleMessage(
+    context,
+    message,
+    destination,
+    messageId,
+    version
+  ) {
+    if (message.photoUrl || needsReplyKeyboard(context, message)) {
+      return false;
+    }
+
+    if (!isCurrent(context, version)) {
+      return false;
+    }
+
+    const rendered = formatter(message);
+    const edited = await editMessageInPlace(
+      rendered,
+      destination.chatId,
+      messageId
+    );
+
+    if (edited && isCurrent(context, version)) {
+      rememberInput(
+        buildInputContext(context, destination.chatId, destination.threadId),
+        message.input,
+        { ...destination, messageId }
+      );
+    }
+
+    return edited;
+  }
+
+  async function editTappedMessage(query, context, result, version) {
+    const sourceMessage = query?.message;
+    const messageId = sourceMessage?.message_id;
+
+    if (
+      messageId == null ||
+      result.messages.length !== 1 ||
+      sourceMessage.chat?.id == null
+    ) {
+      return false;
+    }
+
+    const [message] = result.messages;
+    const destination = resolveTelegramDestination(
+      channelConfig,
+      context,
+      message.channel
+    );
+
+    if (
+      !isSameDestination(destination, {
+        chatId: sourceMessage.chat.id,
+        threadId: sourceMessage.message_thread_id,
+      })
+    ) {
+      return false;
+    }
+
+    if (!(await canEditTappedMessage(context, message))) {
+      return false;
+    }
+
+    return editSingleMessage(context, message, destination, messageId, version);
+  }
+
+  async function editPendingPrompt(pending, context, result, version) {
+    const prompt = pending?.pending?.prompt;
+
+    if (!prompt || result.messages.length !== 1) {
+      return false;
+    }
+
+    const [message] = result.messages;
+    const destination = resolveTelegramDestination(
+      channelConfig,
+      context,
+      message.channel
+    );
+
+    if (!isSameDestination(destination, prompt)) {
+      return false;
+    }
+
+    return editSingleMessage(
+      context,
+      message,
+      destination,
+      prompt.messageId,
+      version
+    );
   }
 
   async function handleEvent(event) {
@@ -432,7 +611,12 @@ function createTelegramAdapter({
     }
 
     try {
-      await sendResult(context, routed.result, version);
+      const edited =
+        pending &&
+        (await editPendingPrompt(pending, context, routed.result, version));
+      if (!edited) {
+        await sendResult(context, routed.result, version);
+      }
     } catch (error) {
       if (!pending?.pending.kind) throw error;
       if (isCurrent(context, version)) {
@@ -491,7 +675,17 @@ function createTelegramAdapter({
       return false;
     }
 
-    await sendResult(context, routed.result, version);
+    const edited = await editTappedMessage(
+      query,
+      context,
+      routed.result,
+      version
+    );
+
+    if (!edited) {
+      await sendResult(context, routed.result, version);
+    }
+
     return true;
   }
 
