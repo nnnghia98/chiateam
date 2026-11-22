@@ -1000,18 +1000,26 @@ test('Telegram edits an invalid name retry into the same prompt and drops an exp
     [77, 77, 77]
   );
 
+  // The bubble now shows a result, so a tap cannot replace it: the new prompt
+  // arrives as its own message.
   await adapter.handleAction({
     id: 'select-again',
     data: 'core:cmd:editbench 2',
     from: createEvent().from,
     message: menu,
   });
+  assert.deepEqual(
+    bot.sentMessages.map(message => message.text),
+    ['✏️ Nhập tên mới cho Minh.']
+  );
+
   const editsBeforeExpiry = bot.editedMessages.length;
+  const sendsBeforeExpiry = bot.sentMessages.length;
   clock += 6000;
 
   assert.equal(await adapter.handleEvent(typed('Late')), false);
   assert.equal(bot.editedMessages.length, editsBeforeExpiry);
-  assert.deepEqual(bot.sentMessages, []);
+  assert.equal(bot.sentMessages.length, sendsBeforeExpiry);
 });
 
 test('Telegram group prompts stay separate messages for two admins', async () => {
@@ -1823,7 +1831,8 @@ test('Telegram still confirms a change whose reply was superseded', async () => 
       /Đã đổi tên: M2 → Ten Hai/.test(message.text)
     )
   );
-  assert.ok(bot.editedMessages.some(message => /cho M3/.test(message.text)));
+  // The bubble shows the M2 prompt, so the newer M3 prompt is its own message.
+  assert.ok(bot.sentMessages.some(message => /cho M3/.test(message.text)));
 });
 
 test('Telegram does not deliver a retry prompt from a superseded reply', async () => {
@@ -2057,6 +2066,122 @@ test('Telegram lets a typed command cancel a pending retry', async () => {
 
   await adapter.handleEvent(typedEvent('Ten Moi'));
   assert.ok(!contexts.some(args => args.join(' ') === '2 Ten Moi'));
+});
+
+test('Telegram keeps a compose preview when a tap lands during the pause check', async () => {
+  const bot = new MockTelegramBot();
+  let releaseGate;
+  let gateStarted;
+  const gateHold = new Promise(resolve => {
+    releaseGate = resolve;
+  });
+  const gateStartedPromise = new Promise(resolve => {
+    gateStarted = resolve;
+  });
+  let gateCalls = 0;
+  const adapter = createTelegramAdapter({
+    bot,
+    commandGate: {
+      check: async () => {
+        gateCalls += 1;
+
+        if (gateCalls === 2) {
+          gateStarted();
+          await gateHold;
+        }
+
+        return { available: true, commandsEnabled: true };
+      },
+    },
+    router: {
+      async run(context) {
+        if (context.command === 'editbench') {
+          return {
+            handled: true,
+            result: createTextResult('MENU page', [
+              { id: 'next', label: 'Tiếp >', command: '/editbench page 2' },
+            ]),
+          };
+        }
+
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('COMPOSE PROMPT', [], {
+              input: { command: 'zalosay', args: ['--text'], kind: 'text' },
+            }),
+          };
+        }
+
+        return {
+          handled: true,
+          result: createTextResult(
+            `PREVIEW ${context.args.slice(1).join(' ')}`,
+            [{ id: 'confirm', label: 'Gửi', command: '/zalosay confirm' }]
+          ),
+        };
+      },
+    },
+  });
+
+  await adapter.handleEvent(typedEvent('/zalosay --text'));
+  const reply = adapter.handleEvent(typedEvent('Hello team'));
+  await gateStartedPromise;
+  await adapter.handleAction({
+    id: 'menu',
+    data: 'core:cmd:editbench page 2',
+    from: createEvent().from,
+    message: { chat: { id: 123, type: 'private' }, message_id: 50 },
+  });
+  releaseGate();
+
+  assert.equal(await reply, true);
+  assert.ok(
+    bot.sentMessages.some(message => /PREVIEW Hello team/.test(message.text))
+  );
+});
+
+test('Telegram keeps a confirmation when an old menu is tapped again', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async context => ({
+        handled: true,
+        result:
+          context.args.length === 0
+            ? createTextResult('MENU', [
+                { id: 'm1', label: '1. M1', command: '/clearbench 1' },
+              ])
+            : createTextResult(`✅ Đã xóa M${context.args[0]} khỏi bench.`),
+      }),
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 1 };
+
+  await adapter.handleEvent(typedEvent('/clearbench'));
+  await adapter.handleAction({
+    id: 'm1',
+    data: 'core:cmd:clearbench 1',
+    from: createEvent().from,
+    message: menu,
+  });
+  await adapter.handleAction({
+    id: 'm1-again',
+    data: 'core:cmd:clearbench 1',
+    from: createEvent().from,
+    message: menu,
+  });
+
+  assert.equal(
+    bot.editedMessages.filter(message => message.options.message_id === 1)
+      .length,
+    1
+  );
+  assert.equal(
+    bot.sentMessages.filter(message => /Đã xóa M1/.test(message.text)).length,
+    1
+  );
 });
 
 test('Telegram keeps replies to expired or unrelated bot messages silent', async () => {

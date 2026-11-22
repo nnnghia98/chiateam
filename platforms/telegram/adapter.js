@@ -161,6 +161,7 @@ function createTelegramAdapter({
   const promptMessages = new Map();
   const admittedTapSequences = new Map();
   const editChains = new Map();
+  const messageButtons = new Map();
   let nextTapSequence = 0;
 
   function createContext(event, parsed) {
@@ -339,6 +340,26 @@ function createTelegramAdapter({
     );
   }
 
+  function recordMessageButtons(chatId, messageId, hasButtons) {
+    if (messageId == null) {
+      return;
+    }
+
+    messageButtons.set(`${chatId}:${messageId}`, hasButtons);
+  }
+
+  // A confirmation or prompt that already replaced a menu must not be replaced
+  // again by a tap from the old menu. Unknown messages keep today's behaviour.
+  function canReplaceMessage(chatId, messageId, requireButtons) {
+    if (!requireButtons) {
+      return true;
+    }
+
+    const hasButtons = messageButtons.get(`${chatId}:${messageId}`);
+
+    return hasButtons == null || hasButtons === true;
+  }
+
   function queueEdit(key, task) {
     const previous = editChains.get(key) ?? Promise.resolve();
     const next = previous.then(task, task);
@@ -510,6 +531,12 @@ function createTelegramAdapter({
         promptThreadId = null;
       }
 
+      recordMessageButtons(
+        chatId,
+        sent?.message_id,
+        message.actions.length > 0
+      );
+
       // A prompt sent as a new message is the newest prompt on screen once the
       // send completes, even when its interaction was superseded meanwhile.
       if (isCurrent(context, version))
@@ -595,21 +622,30 @@ function createTelegramAdapter({
     destination,
     messageId,
     version,
-    isSuperseded = () => false
+    isSuperseded = () => false,
+    requireButtons = false
   ) {
     if (message.photoUrl || needsReplyKeyboard(context, message)) {
       return false;
     }
 
-    if (!isCurrent(context, version) || isSuperseded()) {
+    if (
+      !isCurrent(context, version) ||
+      isSuperseded() ||
+      !canReplaceMessage(destination.chatId, messageId, requireButtons)
+    ) {
       return false;
     }
 
     const rendered = formatter(message);
     const edited = await queueEdit(`${destination.chatId}:${messageId}`, () => {
       // The edit may have waited behind another one; a newer interaction means
-      // this message now belongs to something the person has moved past.
-      if (isSuperseded()) {
+      // this message now belongs to something the person has moved past, and a
+      // confirmation that replaced the menu must stay readable.
+      if (
+        isSuperseded() ||
+        !canReplaceMessage(destination.chatId, messageId, requireButtons)
+      ) {
         return false;
       }
 
@@ -619,6 +655,12 @@ function createTelegramAdapter({
     if (!edited) {
       return false;
     }
+
+    recordMessageButtons(
+      destination.chatId,
+      messageId,
+      message.actions.length > 0
+    );
 
     if (isSuperseded()) {
       // The edit was already in flight when the interaction was superseded. The
@@ -693,7 +735,8 @@ function createTelegramAdapter({
       destination,
       messageId,
       version,
-      isSuperseded
+      isSuperseded,
+      true
     );
   }
 
@@ -751,7 +794,10 @@ function createTelegramAdapter({
     // since then bumps the version and supersedes this reply.
     const replyVersion = pending ? currentVersion(context) : undefined;
     const isSuperseded = () =>
-      pending != null && currentVersion(context) !== replyVersion;
+      pending != null &&
+      // Cross-platform compose replies keep their pre-existing behaviour.
+      !COMPOSE_COMMANDS.includes(pending.pending.command) &&
+      currentVersion(context) !== replyVersion;
 
     if (!context && naturalLanguage?.accepts(event)) {
       context = createContext(event, {
