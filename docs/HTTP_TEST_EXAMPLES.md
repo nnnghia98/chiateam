@@ -4,10 +4,10 @@ Examples of using the HTTP test server for development testing.
 
 ## Prerequisites
 
-Start the bot in development mode:
+Start the bot:
 
 ```bash
-yarn dev:bot
+yarn bot
 ```
 
 Wait for the message:
@@ -234,7 +234,7 @@ curl -X POST http://localhost:3002/test-command \
 
 ### Connection refused
 
-- Make sure the bot is running: `yarn dev:bot`
+- Make sure the bot is running: `yarn bot`
 - Check that you see "Test server running" in the console
 - Verify the port is correct (default: 3001)
 

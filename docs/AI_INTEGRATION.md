@@ -186,7 +186,7 @@ When deploying to production:
 2. **Restart the bot**:
 
    ```bash
-   yarn start:bot
+   yarn bot
    ```
 
 3. **Monitor API usage** at [Google AI Studio](https://aistudio.google.com/)

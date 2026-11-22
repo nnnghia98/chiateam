@@ -17,16 +17,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "start": "yarn start:bot",
-    "start:bot": "node bot/index.js",
-    "start:api": "node api/index.js",
-    "start:production": "yarn start:bot",
-    "dev": "yarn dev:bot",
-    "dev:bot": "nodemon bot/index.js",
-    "dev:zalo": "nodemon bot/zalo-index.js",
-    "dev:api": "nodemon api/index.js",
+    "api": "node scripts/run-with-log.js api api/index.js",
+    "bot": "node scripts/run-with-log.js bot bot/index.js",
+    "admin": "node scripts/run-with-log.js admin api/management-index.js",
+    "zalo": "node scripts/run-with-log.js zalo bot/zalo-index.js",
+    "zalo-webhook": "node scripts/run-with-log.js zalo-webhook api/zalo-webhook-server.js",
     "setup": "node scripts/setup.js",
-    "dev:all": "node scripts/dev-all.js",
     "test": "node --test",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -37,10 +33,7 @@
     "zalo:webhook:delete": "node scripts/zalo-webhook.js delete",
     "init-db": "node api/db/init-database.js",
     "import:worldcup": "node api/db/import-worldcup-matches.js",
-    "drop-db": "node api/db/drop-database.js",
-    "start:admin": "node api/management-index.js",
-    "start:zalo": "node bot/zalo-index.js",
-    "start:zalo-webhook": "node api/zalo-webhook-server.js"
+    "drop-db": "node api/db/drop-database.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
@@ -51,7 +44,6 @@
   },
   "devDependencies": {
     "eslint": "^8.0.0",
-    "nodemon": "^3.1.10",
     "prettier": "^3.0.0"
   },
   "resolutions": {

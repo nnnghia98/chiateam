@@ -110,8 +110,8 @@ its own root `.env`; do not create environment-suffixed files.
 2. The admin panel web app's root `.env` needs the matching
    `MANAGEMENT_API_URL`, `MANAGEMENT_ADMIN_TOKEN`, and
    `MANAGEMENT_ADMIN_SERVICE_TOKEN`, plus its existing login settings.
-3. Start the admin panel backend with `yarn start:admin`, the data API with
-   `yarn start:api`, and Telegram with `yarn start:bot`. In `chiateam-admin`,
+3. Start the admin panel backend with `yarn admin`, the data API with
+   `yarn api`, and Telegram with `yarn bot`. In `chiateam-admin`,
    run `yarn dev` and open `http://localhost:8389/bots`.
 4. Open **Advanced bot configuration**, enable unified routing, leave the
    default unset, Save, then Apply. Verify

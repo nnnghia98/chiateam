@@ -20,33 +20,36 @@ You need Node.js 22, Yarn 1, and a PostgreSQL database.
 yarn setup        # creates .env from .env.example and installs dependencies
 ```
 
-Add your own values to `.env`, then create the tables and start everything:
+Add your own values to `.env`, then create the tables and start the services:
 
 ```bash
 # fresh database: run api/db/postgres-schema.sql once, then
 yarn init-db      # verify the connection and runtime tables
-yarn dev:all      # API + Telegram bot
+yarn api          # API on :8787
+yarn bot          # Telegram bot
 ```
 
-`yarn dev:all` does not start Zalo or Messenger delivery. Both use separate
+Run `yarn api` and `yarn bot` in separate terminals. Each prints to its own
+terminal and appends to `logs/api.log` or `logs/bot.log`, so the two logs stay
+apart. Zalo and Messenger delivery are not started here; both use separate
 webhook deployments. See [docs/DATABASE_SETUP.md](docs/DATABASE_SETUP.md) for
 database details and [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for every
 setting.
 
 ## Common commands
 
-| Command             | What it does                          |
-| ------------------- | ------------------------------------- |
-| `yarn dev:all`      | Start the API and the Telegram bot    |
-| `yarn dev:api`      | Start only the API (default `:8787`)  |
-| `yarn dev:bot`      | Start only the Telegram bot           |
-| `yarn start:api`    | Run the API in production mode        |
-| `yarn start:bot`    | Run the bot in production mode        |
-| `yarn init-db`      | Check the database and runtime tables |
-| `yarn test`         | Run the test suite                    |
-| `yarn lint`         | Run ESLint                            |
-| `yarn format:check` | Check Prettier formatting             |
-| `yarn format`       | Apply Prettier formatting             |
+| Command             | What it does                                           |
+| ------------------- | ------------------------------------------------------ |
+| `yarn api`          | Start the API (default `:8787`), log in `logs/api.log` |
+| `yarn bot`          | Start the Telegram bot, log in `logs/bot.log`          |
+| `yarn admin`        | Start the admin panel backend                          |
+| `yarn zalo`         | Start Zalo long polling                                |
+| `yarn zalo-webhook` | Start the Zalo webhook server                          |
+| `yarn init-db`      | Check the database and runtime tables                  |
+| `yarn test`         | Run the test suite                                     |
+| `yarn lint`         | Run ESLint                                             |
+| `yarn format:check` | Check Prettier formatting                              |
+| `yarn format`       | Apply Prettier formatting                              |
 
 Check that the API is up with `curl http://localhost:8787/healthz`.
 

@@ -41,6 +41,8 @@ to a private value. Outside production, it falls back to a public development
 token and logs a warning; do not expose that API to a network.
 
 See [HTTP_TEST_EXAMPLES.md](HTTP_TEST_EXAMPLES.md) for sample calls.
+Bank-transfer orders and provider webhooks are described in
+[PAYMENTS.md](PAYMENTS.md).
 
 ## Data storage
 

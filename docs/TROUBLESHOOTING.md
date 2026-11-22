@@ -4,7 +4,8 @@
 
 - Check that the root `.env` exists and has the required token and API values.
 - Check `DATABASE_URL` and run `yarn init-db`.
-- Run the API and bot separately with `yarn dev:api` and `yarn dev:bot`.
+- Run the API and bot in separate terminals with `yarn api` and `yarn bot`;
+  each appends to `logs/api.log` or `logs/bot.log`.
 - Read the first error in the terminal; do not start a second copy of the
   same polling bot.
 
@@ -20,7 +21,7 @@
 
 - A webhook and long polling cannot run at the same time.
 - For local polling, remove the webhook with `yarn zalo:webhook:delete`, then
-  run `yarn dev:zalo`.
+  run `yarn zalo`.
 - For production, check `yarn zalo:webhook:info`, the HTTPS URL, and
   `ZALO_WEBHOOK_SECRET`.
 - Confirm the API is public and that the webhook secret and internal API token

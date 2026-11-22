@@ -102,7 +102,7 @@ Official references:
 Keep the API running in its current terminal. Start Zalo in another terminal:
 
 ```sh
-yarn dev:zalo
+yarn zalo
 ```
 
 Live checklist:
@@ -206,7 +206,7 @@ region close to the existing API and PostgreSQL region.
    yarn zalo:webhook:test
    ```
 
-8. After registration succeeds, stop the local `yarn dev:zalo` polling shell.
+8. After registration succeeds, stop the local `yarn zalo` polling shell.
 9. Repeat the live checklist from the Local Test section.
 
 Zalo tests the HTTPS URL and secret during `setWebhook`. Polling and webhook
@@ -227,4 +227,4 @@ Then start the polling shell yourself and repeat `/start` and `/poll` checks.
 - [setWebhook](https://docs.zaloplatforms.com/docs/BOT/apis/setWebhook)
 - [Vercel Functions](https://vercel.com/docs/functions)
 
-Do not run `yarn dev:zalo` after the production webhook is active.
+Do not run `yarn zalo` after the production webhook is active.

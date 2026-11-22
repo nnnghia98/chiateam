@@ -36,6 +36,7 @@ const {
 const {
   createWebhookEventService,
 } = require('../services/webhook-event-service');
+const { defaultPaymentService } = require('../services/payment-service');
 const {
   isMaintenanceModeEnabled,
   getMaintenanceUntil,
@@ -131,6 +132,32 @@ function readJson(req, { maxBytes = 1_000_000, destroyOnLimit = true } = {}) {
   });
 }
 
+function readRawBody(req, { maxBytes = 1_000_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let bytes = 0;
+    let exceeded = false;
+    req.on('data', chunk => {
+      if (exceeded) return;
+      bytes += Buffer.byteLength(chunk);
+      if (bytes > maxBytes) {
+        exceeded = true;
+        chunks.length = 0;
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(Buffer.from(chunk));
+    });
+    req.on('error', reject);
+    req.on('aborted', () => reject(new Error('Request body was interrupted')));
+    req.on('end', () => {
+      if (exceeded) return;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+  });
+}
+
 function sendJson(res, statusCode, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(statusCode, {
@@ -167,6 +194,7 @@ function isMaintenanceBypassRoute(path, method) {
   if (path === '/healthz') return true;
   if (path === '/api/status' && method === 'GET') return true;
   if (path === '/api/settings') return true;
+  if (path.startsWith('/webhooks/payments/')) return true;
   if (path === '/api/management' || path.startsWith('/api/management/'))
     return true;
   if (
@@ -688,6 +716,7 @@ function createUiApiServer({
   zaloImageStorageService = defaultZaloImageStorageService,
   zaloGreetingService = defaultZaloGreetingService,
   botControlsService = defaultBotControlsService,
+  paymentService = defaultPaymentService,
   managementService,
 } = {}) {
   if (
@@ -728,6 +757,36 @@ function createUiApiServer({
       `http://${req.headers.host || 'localhost'}`
     );
     const path = url.pathname;
+
+    if (path.startsWith('/webhooks/payments/')) {
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { success: false }, headers);
+      }
+      const provider = path.slice('/webhooks/payments/'.length);
+      if (!/^[a-z0-9]+$/.test(provider)) {
+        return sendJson(res, 404, { success: false }, headers);
+      }
+      try {
+        const rawBody = await readRawBody(req);
+        const result = await paymentService.handleWebhook({
+          provider,
+          headers: req.headers,
+          rawBody,
+        });
+        return sendJson(res, result.statusCode, result.body, {
+          ...headers,
+          'Cache-Control': 'no-store',
+        });
+      } catch (error) {
+        console.error(`Payment webhook error (${provider}):`, error);
+        return sendJson(
+          res,
+          500,
+          { success: false, message: 'Failed to record payment' },
+          headers
+        );
+      }
+    }
 
     if (managementService && path.startsWith('/api/management')) {
       const handled = await handleManagementRequest(req, res, {
@@ -2041,6 +2100,101 @@ function createUiApiServer({
           { error: 'Failed to sync from vote' },
           headers
         );
+      }
+    }
+
+    if (
+      path === '/api/payment-providers' ||
+      path.startsWith('/api/payment-accounts') ||
+      path.startsWith('/api/payment-orders') ||
+      path === '/api/payment-events'
+    ) {
+      if (!requireAdmin(req, res, headers)) return;
+
+      const sendPaymentResult = result => {
+        if (result.ok) return sendJson(res, 200, result, headers);
+        return sendJson(
+          res,
+          result.statusCode || 400,
+          { error: result.code || 'PAYMENT_REQUEST_FAILED' },
+          headers
+        );
+      };
+
+      try {
+        if (path === '/api/payment-providers' && req.method === 'GET') {
+          return sendPaymentResult(await paymentService.providerStatus());
+        }
+
+        if (path === '/api/payment-accounts' && req.method === 'GET') {
+          return sendPaymentResult(await paymentService.listAccounts());
+        }
+
+        if (path === '/api/payment-accounts' && req.method === 'POST') {
+          const payload = (await readJson(req)) || {};
+          return sendPaymentResult(await paymentService.createAccount(payload));
+        }
+
+        const accountActive = /^\/api\/payment-accounts\/(\d+)\/active$/.exec(
+          path
+        );
+        if (accountActive && req.method === 'POST') {
+          const payload = (await readJson(req)) || {};
+          return sendPaymentResult(
+            await paymentService.setAccountActive(
+              accountActive[1],
+              payload.active
+            )
+          );
+        }
+
+        if (path === '/api/payment-orders' && req.method === 'GET') {
+          return sendPaymentResult(
+            await paymentService.listOrders({
+              status: url.searchParams.get('status'),
+              needsReview: url.searchParams.get('needsReview'),
+              limit: url.searchParams.get('limit'),
+            })
+          );
+        }
+
+        if (path === '/api/payment-events' && req.method === 'GET') {
+          return sendPaymentResult(
+            await paymentService.listEvents({
+              status: url.searchParams.get('status'),
+              limit: url.searchParams.get('limit'),
+            })
+          );
+        }
+
+        if (path === '/api/payment-orders' && req.method === 'POST') {
+          const payload = (await readJson(req)) || {};
+          return sendPaymentResult(await paymentService.createOrder(payload));
+        }
+
+        const resolveOrder = /^\/api\/payment-orders\/([^/]+)\/resolve$/.exec(
+          path
+        );
+        if (resolveOrder && req.method === 'POST') {
+          const payload = (await readJson(req)) || {};
+          return sendPaymentResult(
+            await paymentService.resolveOrder({
+              reference: resolveOrder[1],
+              decision: payload.decision,
+              note: payload.note,
+            })
+          );
+        }
+
+        const orderDetail = /^\/api\/payment-orders\/([^/]+)$/.exec(path);
+        if (orderDetail && req.method === 'GET') {
+          return sendPaymentResult(
+            await paymentService.getOrder(orderDetail[1])
+          );
+        }
+      } catch (error) {
+        console.error('Error handling payment request:', error);
+        return sendJson(res, 500, { error: 'PAYMENT_REQUEST_FAILED' }, headers);
       }
     }
 

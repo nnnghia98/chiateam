@@ -152,12 +152,12 @@ If you want to deploy both Bot and API separately:
 
 ### Service 1: Bot
 
-- Start Command: `yarn start:bot`
+- Start Command: `yarn bot`
 - No public port needed (unless webhook mode)
 
 ### Service 2: API
 
-- Start Command: `yarn start:api`
+- Start Command: `yarn api`
 - Enable public networking
 - Port: 4000 (or use Railway's PORT)
 
