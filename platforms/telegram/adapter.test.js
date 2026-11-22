@@ -1671,6 +1671,394 @@ test('Telegram keeps zalosay compose replies working after a newer prompt', asyn
   assert.deepEqual(contexts.at(-1), ['Hello team']);
 });
 
+const BENCH_ACTIONS = Object.freeze([
+  { id: 'bench_page_2', label: 'Tiếp >', command: '/editbench page 2' },
+  { id: 'bench_m2', label: '2. M2', command: '/editbench 2' },
+  { id: 'bench_m3', label: '3. M3', command: '/editbench 3' },
+]);
+
+function createBenchRouter(contexts, { hold } = {}) {
+  return {
+    async run(context) {
+      contexts.push(context.args);
+
+      if (hold) {
+        await hold(context);
+      }
+
+      const [first, second] = context.args;
+
+      if (first == null || first === 'page') {
+        return {
+          handled: true,
+          result: createTextResult('📋 Chọn member:', BENCH_ACTIONS),
+        };
+      }
+
+      if (second == null) {
+        return {
+          handled: true,
+          result: createTextResult(`✏️ Nhập tên mới cho M${first}.`, [], {
+            input: { command: 'editbench', args: [first] },
+          }),
+        };
+      }
+
+      if (second === '123') {
+        return {
+          handled: true,
+          result: createTextResult(
+            `⚠️ Tên mới không hợp lệ.\n\n✏️ Nhập tên mới cho M${first}.`,
+            [],
+            { input: { command: 'editbench', args: [first] } }
+          ),
+        };
+      }
+
+      return {
+        handled: true,
+        result: createTextResult(`✅ Đã đổi tên: M${first} → ${second}`),
+      };
+    },
+  };
+}
+
+function benchTap(adapter, chat, messageId, number) {
+  return adapter.handleAction({
+    id: `bench-${number}-${messageId}`,
+    data: `core:cmd:editbench ${number}`,
+    from: createEvent().from,
+    message: { chat, message_id: messageId },
+  });
+}
+
+test('Telegram skips a queued prompt edit once a newer tap is admitted', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: createBenchRouter(contexts),
+  });
+  const privateChat = { id: 123, type: 'private' };
+
+  await adapter.handleEvent(typedEvent('/editbench'));
+  await adapter.handleEvent(typedEvent('/editbench'));
+
+  const edit = bot.editMessageText.bind(bot);
+  let releasePage;
+  let pageStarted;
+  const pageGate = new Promise(resolve => {
+    releasePage = resolve;
+  });
+  const pageStartedPromise = new Promise(resolve => {
+    pageStarted = resolve;
+  });
+  bot.editMessageText = async (text, options) => {
+    if (options.message_id === 1 && /Chọn member/.test(text)) {
+      pageStarted();
+      await pageGate;
+    }
+
+    return edit(text, options);
+  };
+
+  const page = adapter.handleAction({
+    id: 'page',
+    data: 'core:cmd:editbench page 2',
+    from: createEvent().from,
+    message: { chat: privateChat, message_id: 1 },
+  });
+  await pageStartedPromise;
+  const pickM2 = benchTap(adapter, privateChat, 1, 2);
+  await benchTap(adapter, privateChat, 2, 3);
+  releasePage();
+  await page;
+  await pickM2;
+
+  assert.ok(
+    !bot.editedMessages.some(
+      message => message.options.message_id === 1 && /cho M2/.test(message.text)
+    )
+  );
+  assert.ok(
+    bot.editedMessages.some(
+      message => message.options.message_id === 2 && /cho M3/.test(message.text)
+    )
+  );
+});
+
+test('Telegram still confirms a change whose reply was superseded', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  let releaseRename;
+  let renameStarted;
+  const renameGate = new Promise(resolve => {
+    releaseRename = resolve;
+  });
+  const renameStartedPromise = new Promise(resolve => {
+    renameStarted = resolve;
+  });
+  const adapter = createTelegramAdapter({
+    bot,
+    router: createBenchRouter(contexts, {
+      hold: async context => {
+        if (context.args[1] === 'Ten Hai') {
+          renameStarted();
+          await renameGate;
+        }
+      },
+    }),
+  });
+  const privateChat = { id: 123, type: 'private' };
+
+  await benchTap(adapter, privateChat, 1, 2);
+  const rename = adapter.handleEvent(typedEvent('Ten Hai'));
+  await renameStartedPromise;
+  await benchTap(adapter, privateChat, 1, 3);
+  releaseRename();
+  await rename;
+
+  assert.ok(
+    bot.sentMessages.some(message =>
+      /Đã đổi tên: M2 → Ten Hai/.test(message.text)
+    )
+  );
+  assert.ok(bot.editedMessages.some(message => /cho M3/.test(message.text)));
+});
+
+test('Telegram does not deliver a retry prompt from a superseded reply', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  let releaseRetry;
+  let retryStarted;
+  const retryGate = new Promise(resolve => {
+    releaseRetry = resolve;
+  });
+  const retryStartedPromise = new Promise(resolve => {
+    retryStarted = resolve;
+  });
+  const adapter = createTelegramAdapter({
+    bot,
+    router: createBenchRouter(contexts, {
+      hold: async context => {
+        if (context.args[1] === '123') {
+          retryStarted();
+          await retryGate;
+        }
+      },
+    }),
+  });
+  const privateChat = { id: 123, type: 'private' };
+
+  await benchTap(adapter, privateChat, 1, 2);
+  const retry = adapter.handleEvent(typedEvent('123'));
+  await retryStartedPromise;
+  await benchTap(adapter, privateChat, 1, 3);
+  releaseRetry();
+  await retry;
+
+  assert.ok(
+    !bot.editedMessages.some(message => /không hợp lệ/.test(message.text))
+  );
+  assert.ok(
+    !bot.sentMessages.some(message => /không hợp lệ/.test(message.text))
+  );
+
+  await adapter.handleEvent(typedEvent('Ten Moi'));
+  assert.deepEqual(contexts.at(-1), ['3', 'Ten Moi']);
+});
+
+test('Telegram arms a late prompt sent as a new message', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: createBenchRouter(contexts),
+  });
+  const groupChat = { id: -456, type: 'supergroup' };
+  const groupTap = number =>
+    adapter.handleAction({
+      id: `group-${number}`,
+      data: `core:cmd:editbench ${number}`,
+      from: createEvent().from,
+      message: { chat: groupChat, message_thread_id: 10, message_id: 1 },
+    });
+  const groupTyped = (text, replyTo) => ({
+    ...createEvent(text),
+    chat: groupChat,
+    message_thread_id: 10,
+    ...(replyTo ? { reply_to_message: replyTo } : {}),
+  });
+
+  const send = bot.sendMessage.bind(bot);
+  let releaseM2;
+  const m2Gate = new Promise(resolve => {
+    releaseM2 = resolve;
+  });
+  bot.sendMessage = async (chatId, text, options) => {
+    if (/cho M2/.test(text)) {
+      await m2Gate;
+    }
+
+    return send(chatId, text, options);
+  };
+
+  const m2 = groupTap(2);
+  await new Promise(resolve => setImmediate(resolve));
+  await groupTap(3);
+  releaseM2();
+  await m2;
+
+  const prompts = bot.sentMessages
+    .map((message, index) => ({ ...message, messageId: index + 1 }))
+    .filter(message => /Nhập tên mới cho/.test(message.text));
+  const m3Prompt = prompts.find(message => /cho M3/.test(message.text));
+  assert.ok(prompts.some(message => /cho M2/.test(message.text)));
+
+  await adapter.handleEvent(
+    groupTyped('Old', {
+      message_id: m3Prompt.messageId,
+      from: { id: 9, is_bot: true },
+    })
+  );
+  assert.match(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
+
+  await adapter.handleEvent(groupTyped('Ten Moi'));
+  assert.deepEqual(contexts.at(-1), ['2', 'Ten Moi']);
+});
+
+test('Telegram warns about a prompt edit that landed after being superseded', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  const adapter = createTelegramAdapter({
+    bot,
+    router: createBenchRouter(contexts),
+  });
+  const privateChat = { id: 123, type: 'private' };
+
+  await adapter.handleEvent(typedEvent('/editbench'));
+  await adapter.handleEvent(typedEvent('/editbench'));
+
+  const edit = bot.editMessageText.bind(bot);
+  let releaseM2;
+  let m2Started;
+  const m2Gate = new Promise(resolve => {
+    releaseM2 = resolve;
+  });
+  const m2StartedPromise = new Promise(resolve => {
+    m2Started = resolve;
+  });
+  bot.editMessageText = async (text, options) => {
+    if (options.message_id === 1 && /cho M2/.test(text)) {
+      m2Started();
+      await m2Gate;
+    }
+
+    return edit(text, options);
+  };
+
+  const pickM2 = benchTap(adapter, privateChat, 1, 2);
+  await m2StartedPromise;
+  await benchTap(adapter, privateChat, 2, 3);
+  releaseM2();
+  await pickM2;
+
+  await adapter.handleEvent(
+    typedEvent('Old', { message_id: 1, from: { id: 9, is_bot: true } })
+  );
+  assert.match(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
+
+  await adapter.handleEvent(typedEvent('Ten Moi'));
+  assert.deepEqual(contexts.at(-1), ['3', 'Ten Moi']);
+});
+
+test('Telegram keeps a retry when the pause gate rejects a tap', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  let blocked = false;
+  let releaseRetry;
+  let retryStarted;
+  const retryGate = new Promise(resolve => {
+    releaseRetry = resolve;
+  });
+  const retryStartedPromise = new Promise(resolve => {
+    retryStarted = resolve;
+  });
+  const adapter = createTelegramAdapter({
+    bot,
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: !blocked }),
+    },
+    router: createBenchRouter(contexts, {
+      hold: async context => {
+        if (context.args[1] === '123') {
+          retryStarted();
+          await retryGate;
+        }
+      },
+    }),
+  });
+  const privateChat = { id: 123, type: 'private' };
+
+  await benchTap(adapter, privateChat, 1, 2);
+  const retry = adapter.handleEvent(typedEvent('123'));
+  await retryStartedPromise;
+  blocked = true;
+  await benchTap(adapter, privateChat, 1, 3);
+  blocked = false;
+  releaseRetry();
+  await retry;
+
+  assert.ok(
+    bot.editedMessages.some(message => /không hợp lệ/.test(message.text))
+  );
+
+  await adapter.handleEvent(typedEvent('Ten Moi'));
+  assert.deepEqual(contexts.at(-1), ['2', 'Ten Moi']);
+});
+
+test('Telegram lets a typed command cancel a pending retry', async () => {
+  const bot = new MockTelegramBot();
+  const contexts = [];
+  let releaseRetry;
+  let retryStarted;
+  const retryGate = new Promise(resolve => {
+    releaseRetry = resolve;
+  });
+  const retryStartedPromise = new Promise(resolve => {
+    retryStarted = resolve;
+  });
+  const adapter = createTelegramAdapter({
+    bot,
+    router: createBenchRouter(contexts, {
+      hold: async context => {
+        if (context.args[1] === '123') {
+          retryStarted();
+          await retryGate;
+        }
+      },
+    }),
+  });
+  const privateChat = { id: 123, type: 'private' };
+
+  await benchTap(adapter, privateChat, 1, 2);
+  const retry = adapter.handleEvent(typedEvent('123'));
+  await retryStartedPromise;
+  await adapter.handleEvent(typedEvent('/editbench'));
+  releaseRetry();
+  await retry;
+
+  assert.ok(
+    !bot.editedMessages.some(message => /không hợp lệ/.test(message.text))
+  );
+  assert.ok(
+    !bot.sentMessages.some(message => /không hợp lệ/.test(message.text))
+  );
+
+  await adapter.handleEvent(typedEvent('Ten Moi'));
+  assert.ok(!contexts.some(args => args.join(' ') === '2 Ten Moi'));
+});
+
 test('Telegram keeps replies to expired or unrelated bot messages silent', async () => {
   const bot = new MockTelegramBot();
   const contexts = [];

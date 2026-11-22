@@ -441,10 +441,23 @@ function createTelegramAdapter({
     };
   }
 
-  async function sendResult(context, result, version, tapSeq = null) {
+  async function sendResult(
+    context,
+    result,
+    version,
+    isSuperseded = () => false
+  ) {
     let replyKeyboardAttached = false;
     for (const message of result.messages) {
       if (!isCurrent(context, version)) return;
+      // A superseded interaction only delivers plain messages; prompts and
+      // menus belong to an interaction the person has already moved past.
+      if (
+        isSuperseded() &&
+        (message.actions.length > 0 || message.input != null)
+      ) {
+        continue;
+      }
       const rendered = formatter(message);
       const options = { ...rendered.options };
       const isStartCommand = context.command.toLowerCase() === 'start';
@@ -497,7 +510,9 @@ function createTelegramAdapter({
         promptThreadId = null;
       }
 
-      if (isCurrent(context, version) && isTapAdmitted(context, tapSeq))
+      // A prompt sent as a new message is the newest prompt on screen once the
+      // send completes, even when its interaction was superseded meanwhile.
+      if (isCurrent(context, version))
         rememberInput(inputContext, message.input, {
           chatId,
           threadId: promptThreadId,
@@ -580,26 +595,43 @@ function createTelegramAdapter({
     destination,
     messageId,
     version,
-    tapSeq = null
+    isSuperseded = () => false
   ) {
     if (message.photoUrl || needsReplyKeyboard(context, message)) {
       return false;
     }
 
-    if (!isCurrent(context, version)) {
+    if (!isCurrent(context, version) || isSuperseded()) {
       return false;
     }
 
     const rendered = formatter(message);
-    const edited = await queueEdit(`${destination.chatId}:${messageId}`, () =>
-      editMessageInPlace(rendered, destination.chatId, messageId)
-    );
+    const edited = await queueEdit(`${destination.chatId}:${messageId}`, () => {
+      // The edit may have waited behind another one; a newer interaction means
+      // this message now belongs to something the person has moved past.
+      if (isSuperseded()) {
+        return false;
+      }
 
-    if (
-      edited &&
-      isCurrent(context, version) &&
-      isTapAdmitted(context, tapSeq)
-    ) {
+      return editMessageInPlace(rendered, destination.chatId, messageId);
+    });
+
+    if (!edited) {
+      return false;
+    }
+
+    if (isSuperseded()) {
+      // The edit was already in flight when the interaction was superseded. The
+      // prompt is on screen but not armed, so a reply to it gets the stale
+      // warning while plain typing still reaches the newer prompt.
+      if (message.input != null) {
+        rememberPromptMessage(context, messageId);
+      }
+
+      return true;
+    }
+
+    if (isCurrent(context, version)) {
       rememberInput(
         buildInputContext(context, destination.chatId, destination.threadId),
         message.input,
@@ -607,14 +639,20 @@ function createTelegramAdapter({
       );
     }
 
-    return edited;
+    return true;
   }
 
   function usesComposeDelivery(context) {
     return COMPOSE_COMMANDS.includes(context.command);
   }
 
-  async function editTappedMessage(query, context, result, version, tapSeq) {
+  async function editTappedMessage(
+    query,
+    context,
+    result,
+    version,
+    isSuperseded
+  ) {
     const sourceMessage = query?.message;
     const messageId = Number(sourceMessage?.message_id);
 
@@ -655,11 +693,17 @@ function createTelegramAdapter({
       destination,
       messageId,
       version,
-      tapSeq
+      isSuperseded
     );
   }
 
-  async function editPendingPrompt(pending, context, result, version) {
+  async function editPendingPrompt(
+    pending,
+    context,
+    result,
+    version,
+    isSuperseded
+  ) {
     const prompt = pending?.pending?.prompt;
 
     if (
@@ -688,7 +732,8 @@ function createTelegramAdapter({
       message,
       destination,
       prompt.messageId,
-      version
+      version,
+      isSuperseded
     );
   }
 
@@ -702,6 +747,11 @@ function createTelegramAdapter({
     }
 
     let context = explicitContext || pending?.context;
+    // Captured in the same tick as takeInput: a tap or typed command admitted
+    // since then bumps the version and supersedes this reply.
+    const replyVersion = pending ? currentVersion(context) : undefined;
+    const isSuperseded = () =>
+      pending != null && currentVersion(context) !== replyVersion;
 
     if (!context && naturalLanguage?.accepts(event)) {
       context = createContext(event, {
@@ -766,9 +816,15 @@ function createTelegramAdapter({
     try {
       const edited =
         pending &&
-        (await editPendingPrompt(pending, context, routed.result, version));
+        (await editPendingPrompt(
+          pending,
+          context,
+          routed.result,
+          version,
+          isSuperseded
+        ));
       if (!edited) {
-        await sendResult(context, routed.result, version);
+        await sendResult(context, routed.result, version, isSuperseded);
       }
     } catch (error) {
       if (!pending?.pending.kind) throw error;
@@ -801,6 +857,8 @@ function createTelegramAdapter({
 
     // Compose taps stay out of the tap-ordering bookkeeping entirely.
     const tapSeq = usesComposeDelivery(context) ? null : claimTap();
+    const isSuperseded = () =>
+      tapSeq != null && !isTapAdmitted(context, tapSeq);
 
     // Acknowledge the Telegram click before permission or state API work.
     // This prevents the button from appearing frozen during a slow request.
@@ -834,7 +892,6 @@ function createTelegramAdapter({
     const routed = await router.run(context);
 
     if (!isCurrent(context, version)) return true;
-    if (!isTapAdmitted(context, tapSeq)) return true;
 
     if (!routed.handled) {
       return false;
@@ -845,11 +902,11 @@ function createTelegramAdapter({
       context,
       routed.result,
       version,
-      tapSeq
+      isSuperseded
     );
 
     if (!edited) {
-      await sendResult(context, routed.result, version, tapSeq);
+      await sendResult(context, routed.result, version, isSuperseded);
     }
 
     return true;
