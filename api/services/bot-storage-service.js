@@ -84,8 +84,29 @@ function storageRowToPayload(row) {
   };
 }
 
-async function ensureStorageTable() {
-  await db.query(`
+const storageSchemaCache = new WeakMap();
+
+function ensureStorageTable() {
+  const query = db.query;
+  const cached = storageSchemaCache.get(db);
+
+  if (cached?.query === query) {
+    return cached.promise;
+  }
+
+  const entry = { query, promise: ensureStorageTableUncached(query) };
+  storageSchemaCache.set(db, entry);
+  entry.promise.catch(() => {
+    if (storageSchemaCache.get(db) === entry) {
+      storageSchemaCache.delete(db);
+    }
+  });
+
+  return entry.promise;
+}
+
+async function ensureStorageTableUncached(query) {
+  await query(`
     CREATE TABLE IF NOT EXISTS storage (
       id SMALLINT PRIMARY KEY CHECK (id = 1),
       bench JSONB,
@@ -104,27 +125,21 @@ async function ensureStorageTable() {
     )
   `);
 
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS bench JSONB');
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamA" JSONB');
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamB" JSONB');
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "team3A" JSONB');
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "team3B" JSONB');
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "team3C" JSONB');
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS manifest JSONB');
-  await db.query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS san TEXT');
-  await db.query(
-    'ALTER TABLE storage ADD COLUMN IF NOT EXISTS tiensan INTEGER'
-  );
-  await db.query(
-    'ALTER TABLE storage ADD COLUMN IF NOT EXISTS tiennuoc INTEGER'
-  );
-  await db.query(
-    'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamThua" TEXT'
-  );
-  await db.query(
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS bench JSONB');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamA" JSONB');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamB" JSONB');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "team3A" JSONB');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "team3B" JSONB');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "team3C" JSONB');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS manifest JSONB');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS san TEXT');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS tiensan INTEGER');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS tiennuoc INTEGER');
+  await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamThua" TEXT');
+  await query(
     'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "activeVote" JSONB'
   );
-  await db.query(
+  await query(
     'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "lastUpdated" TEXT'
   );
 }

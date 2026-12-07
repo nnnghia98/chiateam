@@ -341,3 +341,71 @@ test('guarded storage write leaves concurrent bench and venue untouched', async 
   assert.equal(saved.san, 'Locked venue');
   assert.deepEqual(saved.teamA, locked.teamA);
 });
+
+function isStorageSchemaQuery(sql) {
+  return (
+    sql.includes('CREATE TABLE IF NOT EXISTS storage') ||
+    sql.includes('ALTER TABLE storage')
+  );
+}
+
+test('storage schema DDL runs once per db query function', async t => {
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  let ddl = 0;
+  db.query = async statement => {
+    const sql = String(statement);
+    if (isStorageSchemaQuery(sql)) ddl += 1;
+    if (sql.includes('SELECT') && sql.includes('FROM storage')) {
+      return { rows: [] };
+    }
+    return { rows: [] };
+  };
+  t.after(() => {
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await readBotStorage();
+  const ddlAfterFirstRead = ddl;
+  assert.ok(ddlAfterFirstRead > 0);
+
+  await readBotStorage();
+  await writeBotStorage({ san: 'Venue' });
+  await writeBotStorage({ san: 'Venue 2' });
+
+  assert.equal(ddl, ddlAfterFirstRead);
+});
+
+test('failed storage schema initialization retries on the next call', async t => {
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  let fail = true;
+  let ddl = 0;
+  db.query = async statement => {
+    const sql = String(statement);
+    if (isStorageSchemaQuery(sql)) {
+      ddl += 1;
+      if (fail && sql.includes('CREATE TABLE IF NOT EXISTS storage')) {
+        throw new Error('schema failed');
+      }
+    }
+    if (sql.includes('SELECT') && sql.includes('FROM storage')) {
+      return { rows: [] };
+    }
+    return { rows: [] };
+  };
+  t.after(() => {
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await assert.rejects(readBotStorage(), /schema failed/);
+  const ddlAfterFailure = ddl;
+  assert.equal(ddlAfterFailure, 1);
+
+  fail = false;
+  const state = await readBotStorage();
+  assert.equal(state.san, null);
+  assert.ok(ddl > ddlAfterFailure);
+});
