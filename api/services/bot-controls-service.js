@@ -29,7 +29,7 @@ function createBotControlsService({ db, clock = () => new Date() } = {}) {
           : false,
       statement_timeout: 2000,
       query_timeout: 3000,
-      connectionTimeoutMillis: 1000,
+      connectionTimeoutMillis: 5000,
     });
   }
   const configured = injectedDb || Boolean(process.env.DATABASE_URL);
