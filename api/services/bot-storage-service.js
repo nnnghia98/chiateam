@@ -94,7 +94,7 @@ function ensureStorageTable() {
     return cached.promise;
   }
 
-  const entry = { query, promise: ensureStorageTableUncached(query) };
+  const entry = { query, promise: ensureStorageTableUncached(query.bind(db)) };
   storageSchemaCache.set(db, entry);
   entry.promise.catch(() => {
     if (storageSchemaCache.get(db) === entry) {
