@@ -110,3 +110,234 @@ test('database storage writes the venue text column', async t => {
   assert.match(insert.sql, /manifest,\s+san,\s+tiensan/);
   assert.equal(insert.values[8], 'Sân số 9');
 });
+
+function createLockedStorageClient({ activeVote, row = {}, queries }) {
+  const lockedRow = { activeVote, ...row };
+  return {
+    async query(statement, values = []) {
+      const sql = String(statement);
+      queries.push({ sql, values, client: true });
+      if (sql.includes('FROM storage')) {
+        return { rows: [lockedRow] };
+      }
+      return { rows: [] };
+    },
+    release() {
+      queries.push({ sql: 'RELEASE', values: [], client: true });
+    },
+  };
+}
+
+test('guarded storage write rejects a replaced poll without writing', async t => {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const queries = [];
+  const client = createLockedStorageClient({
+    activeVote: { id: 'poll-2', question: 'New poll', votes: {} },
+    queries,
+  });
+  db.query = async (statement, values = []) => {
+    queries.push({ sql: String(statement), values, client: false });
+    return { rows: [] };
+  };
+  db.connect = async () => client;
+  t.after(() => {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await assert.rejects(
+    writeBotStorage({
+      expectedActiveVoteId: 'poll-1',
+      vote: {
+        key: 'zalo:user-1',
+        value: { id: 'user-1', name: 'Nghia', choice: '1', options: [1] },
+      },
+      activeVote: { id: 'poll-1', question: 'Old poll', votes: {} },
+    }),
+    error => error.code === 'STATE_CONFLICT' && error.statusCode === 409
+  );
+
+  assert.ok(queries.some(entry => entry.client && entry.sql === 'BEGIN'));
+  assert.ok(queries.some(entry => entry.client && entry.sql === 'ROLLBACK'));
+  assert.ok(queries.some(entry => entry.client && entry.sql === 'RELEASE'));
+  assert.equal(
+    queries.some(
+      entry =>
+        entry.client &&
+        (entry.sql.includes('INSERT INTO storage') ||
+          entry.sql.includes('UPDATE storage'))
+    ),
+    false
+  );
+});
+
+test('guarded storage write merges the voter into the locked poll', async t => {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const queries = [];
+  const currentVote = {
+    id: 'poll-1',
+    platform: 'telegram',
+    question: 'Old poll',
+    options: ['0', '1'],
+    totalVoters: 1,
+    votes: {
+      other: {
+        id: 'other',
+        platform: 'telegram',
+        name: 'Lan',
+        choice: '1',
+        optionIndex: 1,
+        options: [1],
+      },
+    },
+  };
+  const client = createLockedStorageClient({
+    activeVote: currentVote,
+    queries,
+  });
+  db.query = async (statement, values = []) => {
+    queries.push({ sql: String(statement), values, client: false });
+    return { rows: [] };
+  };
+  db.connect = async () => client;
+  t.after(() => {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await writeBotStorage({
+    expectedActiveVoteId: 'poll-1',
+    vote: {
+      key: 'zalo:user-1',
+      value: {
+        id: 'user-1',
+        platform: 'zalo',
+        name: 'Nghia',
+        choice: '1',
+        optionIndex: 1,
+        options: [1],
+      },
+    },
+    activeVote: {
+      id: 'poll-1',
+      question: 'Old poll',
+      options: ['0', '1'],
+      votes: {
+        'zalo:user-1': {
+          id: 'user-1',
+          platform: 'zalo',
+          name: 'Nghia',
+          choice: '1',
+          optionIndex: 1,
+          options: [1],
+        },
+      },
+    },
+  });
+
+  const update = queries.find(
+    entry => entry.client && entry.sql.includes('UPDATE storage')
+  );
+  assert.ok(update);
+  const savedVote = JSON.parse(update.values[1]);
+  assert.deepEqual(Object.keys(savedVote.votes).sort(), [
+    'other',
+    'zalo:user-1',
+  ]);
+  assert.equal(savedVote.totalVoters, 2);
+
+  const mirror = queries.find(
+    entry => entry.client && entry.sql.includes('INSERT INTO current_match')
+  );
+  assert.ok(mirror);
+  const mirroredVote = JSON.parse(mirror.values[1]);
+  assert.deepEqual(Object.keys(mirroredVote.votes).sort(), [
+    'other',
+    'zalo:user-1',
+  ]);
+  assert.ok(queries.some(entry => entry.client && entry.sql === 'COMMIT'));
+});
+
+test('guarded storage write leaves concurrent bench and venue untouched', async t => {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const queries = [];
+  const locked = {
+    bench: [['member-1', { name: 'Lan' }]],
+    teamA: [['member-1', { name: 'Lan' }]],
+    teamB: [],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    manifest: null,
+    san: 'Locked venue',
+    tiensan: 100000,
+    tiennuoc: 50000,
+    teamThua: null,
+  };
+  const client = createLockedStorageClient({
+    activeVote: {
+      id: 'poll-1',
+      question: 'Old poll',
+      options: ['0', '1'],
+      votes: {},
+    },
+    row: locked,
+    queries,
+  });
+  db.query = async (statement, values = []) => {
+    queries.push({ sql: String(statement), values, client: false });
+    return { rows: [] };
+  };
+  db.connect = async () => client;
+  t.after(() => {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  const saved = await writeBotStorage({
+    expectedActiveVoteId: 'poll-1',
+    vote: {
+      key: 'zalo:user-1',
+      value: {
+        id: 'user-1',
+        platform: 'zalo',
+        name: 'Nghia',
+        choice: '1',
+        optionIndex: 1,
+        options: [1],
+      },
+    },
+    bench: [],
+    teamA: [],
+    san: 'Stale venue',
+    activeVote: {
+      id: 'poll-1',
+      question: 'Old poll',
+      options: ['0', '1'],
+      votes: {},
+    },
+  });
+
+  const update = queries.find(
+    entry => entry.client && entry.sql.includes('UPDATE storage')
+  );
+  assert.ok(update);
+  assert.match(update.sql, /"activeVote"/);
+  assert.match(update.sql, /"lastUpdated"/);
+  assert.doesNotMatch(update.sql, /bench|"teamA"|"san"/);
+
+  const savedVote = JSON.parse(update.values[1]);
+  assert.deepEqual(Object.keys(savedVote.votes), ['zalo:user-1']);
+  assert.deepEqual(saved.bench, locked.bench);
+  assert.equal(saved.san, 'Locked venue');
+  assert.deepEqual(saved.teamA, locked.teamA);
+});

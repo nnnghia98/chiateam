@@ -53,3 +53,49 @@ test('API repository merges changes into the latest storage snapshot', async () 
   assert.equal(saved.lastUpdated, 'new-value');
   assert.deepEqual(synchronized, saved);
 });
+
+test('API repository forwards the abort signal to storage reads', async () => {
+  const controller = new AbortController();
+  let received = null;
+  const repository = createApiStateRepository({
+    read: async options => {
+      received = options;
+      return { activeVote: null };
+    },
+    write: async state => state,
+  });
+
+  await repository.load(['activeVote'], { signal: controller.signal });
+
+  assert.equal(received.signal, controller.signal);
+});
+
+test('API repository sends the poll guard and vote patch, and maps HTTP 409', async () => {
+  let written = null;
+  const repository = createApiStateRepository({
+    read: async () => ({
+      activeVote: { id: 'poll-1', votes: {} },
+    }),
+    write: async state => {
+      written = state;
+      throw Object.assign(new Error('conflict'), { statusCode: 409 });
+    },
+  });
+
+  await assert.rejects(
+    repository.save(
+      { activeVote: { id: 'poll-1', votes: {} } },
+      {
+        expectedActiveVoteId: 'poll-1',
+        vote: { key: 'zalo:user-1', value: { choice: '1' } },
+      }
+    ),
+    error => error.code === 'STATE_CONFLICT'
+  );
+
+  assert.equal(written.expectedActiveVoteId, 'poll-1');
+  assert.deepEqual(written.vote, {
+    key: 'zalo:user-1',
+    value: { choice: '1' },
+  });
+});

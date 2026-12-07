@@ -43,6 +43,7 @@ function createZaloWebhookApplication({
   secretToken,
   leaseGuard = async () => {},
   onError = () => console.error('Zalo webhook command failed'),
+  naturalLanguage,
 } = {}) {
   const request = async (pathname, options) => {
     await leaseGuard();
@@ -93,7 +94,11 @@ function createZaloWebhookApplication({
     stateRepository:
       stateRepository ||
       createApiStateRepository({
-        read: () => request('/api/bot-storage', { method: 'GET' }),
+        read: options =>
+          request('/api/bot-storage', {
+            method: 'GET',
+            signal: options?.signal,
+          }),
         write: body => request('/api/bot-storage', { method: 'POST', body }),
       }),
     permissionPolicy: permissionPolicy || createZaloPermissionPolicy({ env }),
@@ -104,6 +109,7 @@ function createZaloWebhookApplication({
     mode: 'webhook',
     commandGate,
     onError,
+    naturalLanguage,
   });
   const handleWebhook = createZaloWebhookHandler({
     adapter: runtime.adapter,

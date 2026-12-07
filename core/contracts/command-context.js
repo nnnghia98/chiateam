@@ -56,6 +56,7 @@ function createCommandContext(input = {}) {
       ? { type: String(conversationInput.type).toLowerCase() }
       : {}),
   });
+  const expectedActiveVoteId = optionalText(input.expectedActiveVoteId);
 
   return Object.freeze({
     command: normalizeCommandName(input.command),
@@ -64,6 +65,7 @@ function createCommandContext(input = {}) {
     ...(typeof input.inputValue === 'string'
       ? { inputValue: input.inputValue }
       : {}),
+    ...(expectedActiveVoteId ? { expectedActiveVoteId } : {}),
     ...(input.attachment?.type === 'image'
       ? {
           attachment: Object.freeze({

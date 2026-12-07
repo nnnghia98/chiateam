@@ -166,10 +166,19 @@ test('service environment scopes credentials, removes tokens and maps changed AP
     childEnvironment(
       'zalo-polling',
       { env: {} },
-      { TYPESAFE_API_KEY: 'jev-test-key' }
+      { TYPESAFE_API_KEY: 'jev-test-key', ZALO_JEV_ENABLED: 'false' }
     ).TYPESAFE_API_KEY,
-    undefined
+    'jev-test-key'
   );
+  assert.equal(
+    childEnvironment(
+      'zalo-webhook',
+      { env: {} },
+      { TYPESAFE_API_KEY: 'jev-test-key', ZALO_JEV_ENABLED: 'false' }
+    ).ZALO_JEV_ENABLED,
+    'false'
+  );
+  assert.equal(env.ZALO_JEV_ENABLED, undefined);
   assert.equal(shouldDelegate({ MANAGEMENT_BOOTSTRAP: 'true' }), true);
 });
 

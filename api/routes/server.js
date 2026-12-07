@@ -2054,6 +2054,9 @@ function createUiApiServer({
         const toSave = await writeBotStorage(payload);
         return sendJson(res, 200, toSave, headers);
       } catch (e) {
+        if (e?.code === 'STATE_CONFLICT' || e?.statusCode === 409) {
+          return sendJson(res, 409, { error: 'STATE_CONFLICT' }, headers);
+        }
         console.error('Error saving bot storage:', e);
         return sendJson(
           res,

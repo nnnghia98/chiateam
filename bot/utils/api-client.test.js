@@ -44,6 +44,14 @@ test('internal API client bounds stalled requests and rejects interrupted respon
   await assert.rejects(requestJson('/stall', { timeoutMs: 30 }), {
     code: 'API_TIMEOUT',
   });
+  const controller = new AbortController();
+  const pending = requestJson('/stall', {
+    timeoutMs: 1000,
+    signal: controller.signal,
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(pending, error => error.name === 'AbortError');
   await assert.rejects(
     requestJson('/interrupt', { timeoutMs: 1000 }),
     /interrupted|aborted|socket hang up/

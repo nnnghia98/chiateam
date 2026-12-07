@@ -2,6 +2,9 @@ const { createCommandRegistry } = require('../core/commands/command-registry');
 const { createCommandRouter } = require('../core/commands/command-router');
 const { createZaloAdapter } = require('../platforms/zalo/adapter');
 const {
+  createZaloJevVoteRouter,
+} = require('../platforms/zalo/jev-vote-router');
+const {
   createApiStateRepository,
 } = require('./repositories/api-state-repository');
 const {
@@ -23,6 +26,7 @@ function startZaloBotRuntime({
   commandGate,
   botControlsClient,
   onError,
+  naturalLanguage,
 } = {}) {
   if (typeof listenForClientEvents !== 'boolean') {
     throw new TypeError('Zalo runtime listener flag must be a boolean.');
@@ -47,6 +51,10 @@ function startZaloBotRuntime({
   const adapter = createZaloAdapter({
     client,
     router,
+    naturalLanguage:
+      naturalLanguage === undefined
+        ? createZaloJevVoteRouter({ stateRepository, env })
+        : naturalLanguage,
     onPrivateMessage: subscriptionRepository?.refreshSubscriber,
     greetingRepository,
     greetingEnabled:

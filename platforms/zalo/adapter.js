@@ -1,6 +1,7 @@
 const {
   createCommandContext,
 } = require('../../core/contracts/command-context');
+const { createTextResult } = require('../../core/contracts/command-result');
 const { extractZaloMessage } = require('./client');
 const { formatZaloMessage, splitZaloText } = require('./formatter');
 const { createZaloGreetingResult } = require('./responses');
@@ -48,6 +49,7 @@ function createZaloAdapter({
   errorMessage = 'Chưa xử lý được yêu cầu.\nVui lòng gửi lại lệnh sau ít phút.',
   onError = error => console.error('❌ [zalo.adapter]', error),
   commandGate,
+  naturalLanguage,
 } = {}) {
   if (
     !client ||
@@ -78,6 +80,15 @@ function createZaloAdapter({
   }
   if (onPrivateMessage != null && typeof onPrivateMessage !== 'function') {
     throw new TypeError('Zalo private message callback must be a function.');
+  }
+  if (
+    naturalLanguage != null &&
+    (typeof naturalLanguage.accepts !== 'function' ||
+      typeof naturalLanguage.classify !== 'function')
+  ) {
+    throw new TypeError(
+      'Zalo natural language router requires accepts and classify.'
+    );
   }
   if (
     greetingRepository != null &&
@@ -258,7 +269,52 @@ function createZaloAdapter({
             rawArgs: choice,
           })
         : null;
-    const context = explicitContext || pending?.context || shortVote;
+    let context = explicitContext || pending?.context || shortVote;
+
+    if (!context && naturalLanguage?.accepts(event)) {
+      const jevContext = createContext(event, {
+        command: 'vote',
+        args: [],
+        rawArgs: '',
+      });
+
+      if (!jevContext) {
+        return greeted;
+      }
+
+      // Do not send private text to Jev while commands are paused. Natural
+      // text stays silent here; explicit commands still report the gate.
+      if (commandGate) {
+        const control = await commandGate.check(jevContext);
+        if (!control?.available || !control.commandsEnabled) {
+          return greeted;
+        }
+      }
+
+      const parsed = await naturalLanguage.classify(event);
+
+      if (!parsed || parsed.ignored) {
+        return greeted;
+      }
+
+      if (parsed.message) {
+        if (commandGate) {
+          const control = await commandGate.check(jevContext);
+          if (!control?.available || !control.commandsEnabled) {
+            await reportControl(jevContext, control);
+            return true;
+          }
+        }
+
+        await sendResult(
+          jevContext,
+          createTextResult(parsed.message, [], { channel: 'source' })
+        );
+        return true;
+      }
+
+      context = createContext(event, parsed);
+    }
 
     if (!context) {
       return greeted;
@@ -386,6 +442,7 @@ function createZaloAdapter({
     pendingInputs.clear();
     processedEvents.clear();
     inFlightEvents.clear();
+    naturalLanguage?.stop?.();
     started = false;
   }
 

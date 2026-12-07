@@ -143,9 +143,49 @@ async function readBotStorageFromDb() {
   return storageRowToPayload(result.rows[0]);
 }
 
-async function writeBotStorageToDb(storage) {
-  await ensureStorageTable();
-  const result = await db.query(
+function createStateConflict() {
+  return Object.assign(new Error('Bot storage changed.'), {
+    code: 'STATE_CONFLICT',
+    statusCode: 409,
+  });
+}
+
+function countComingVotes(votes) {
+  return Object.values(votes || {}).filter(voter =>
+    isComingVoteOption(getSelectedVoteOption(voter))
+  ).length;
+}
+
+function mergeVotePatch(currentVote, patch) {
+  if (
+    !patch ||
+    typeof patch !== 'object' ||
+    Array.isArray(patch) ||
+    typeof patch.key !== 'string' ||
+    !patch.key
+  ) {
+    throw new TypeError('Bot storage vote patch is invalid.');
+  }
+
+  const votes = { ...(currentVote?.votes || {}) };
+  if (patch.value == null) {
+    delete votes[patch.key];
+  } else {
+    votes[patch.key] = patch.value;
+  }
+
+  return {
+    ...currentVote,
+    votes,
+    totalVoters: countComingVotes(votes),
+  };
+}
+
+async function writeBotStorageToDb(storage, queryable = db) {
+  if (queryable === db) {
+    await ensureStorageTable();
+  }
+  const result = await queryable.query(
     `
       INSERT INTO storage (
         id,
@@ -227,9 +267,24 @@ async function ensureCurrentMatchTable() {
   `);
 }
 
-async function writeActiveVoteToDb(activeVote) {
-  await ensureCurrentMatchTable();
-  await db.query(
+async function updateActiveVoteInDb(activeVote, lastUpdated, queryable = db) {
+  await queryable.query(
+    `
+      UPDATE storage
+      SET
+        "activeVote" = $2::jsonb,
+        "lastUpdated" = $3
+      WHERE id = $1
+    `,
+    [STORAGE_ROW_ID, serializeJsonColumn(activeVote), lastUpdated ?? null]
+  );
+}
+
+async function writeActiveVoteToDb(activeVote, queryable = db) {
+  if (queryable === db) {
+    await ensureCurrentMatchTable();
+  }
+  await queryable.query(
     `
       INSERT INTO current_match (id, active_vote, updated_at)
       VALUES ($1, $2::jsonb, NOW())
@@ -258,14 +313,63 @@ async function readBotStorage() {
 
 async function writeBotStorage(payload) {
   requireStorageDatabase();
-  const toSave = buildStoragePayload(payload);
-  await writeBotStorageToDb(toSave);
-  try {
-    await writeActiveVoteToDb(toSave.activeVote ?? null);
-  } catch (error) {
-    console.error('❌ Failed to save activeVote to current_match:', error);
+  const storagePayload = { ...payload };
+  delete storagePayload.expectedActiveVoteId;
+  delete storagePayload.vote;
+  const expectedActiveVoteId = payload?.expectedActiveVoteId;
+
+  if (expectedActiveVoteId == null) {
+    const toSave = buildStoragePayload(storagePayload);
+    await writeBotStorageToDb(toSave);
+    try {
+      await writeActiveVoteToDb(toSave.activeVote ?? null);
+    } catch (error) {
+      console.error('❌ Failed to save activeVote to current_match:', error);
+    }
+    return toSave;
   }
-  return toSave;
+
+  await ensureStorageTable();
+  await ensureCurrentMatchTable();
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `
+        SELECT ${STORAGE_SELECT_COLUMNS}
+        FROM storage
+        WHERE id = $1
+        FOR UPDATE
+      `,
+      [STORAGE_ROW_ID]
+    );
+    const current = storageRowToPayload(result.rows[0]);
+
+    if (
+      String(current?.activeVote?.id ?? '') !== String(expectedActiveVoteId)
+    ) {
+      throw createStateConflict();
+    }
+
+    const activeVote = mergeVotePatch(current.activeVote, payload.vote);
+    const toSave = buildStoragePayload({ ...current, activeVote });
+
+    await updateActiveVoteInDb(toSave.activeVote, toSave.lastUpdated, client);
+    await writeActiveVoteToDb(toSave.activeVote ?? null, client);
+    await client.query('COMMIT');
+
+    return toSave;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* Keep the original storage error. */
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 async function resetBotStorage() {

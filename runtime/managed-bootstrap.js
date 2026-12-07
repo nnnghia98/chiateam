@@ -20,14 +20,16 @@ function shouldDelegate(env = process.env) {
 }
 function childEnvironment(service, snapshot, env) {
   const result = {};
-  // Jev is configured in the root environment and belongs only to Telegram.
-  if (service === 'telegram') {
-    for (const key of [
-      'TYPESAFE_API_KEY',
-      'TYPESAFE_MODEL',
-      'TELEGRAM_JEV_ENABLED',
-      'TELEGRAM_JEV_SANDBOX',
-    ]) {
+  // Jev is configured in the root environment for the services that use it.
+  if (service === 'telegram' || service.startsWith('zalo')) {
+    for (const key of ['TYPESAFE_API_KEY', 'TYPESAFE_MODEL']) {
+      if (env[key] != null) result[key] = env[key];
+    }
+    const jevKeys =
+      service === 'telegram'
+        ? ['TELEGRAM_JEV_ENABLED', 'TELEGRAM_JEV_SANDBOX']
+        : ['ZALO_JEV_ENABLED'];
+    for (const key of jevKeys) {
       if (env[key] != null) result[key] = env[key];
     }
   }

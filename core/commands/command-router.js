@@ -30,6 +30,13 @@ function requireActionResult(value) {
         'a changed command action must return a changes object.'
       );
     }
+
+    if (
+      value.guard != null &&
+      (typeof value.guard !== 'object' || Array.isArray(value.guard))
+    ) {
+      throw new TypeError('a command action guard must be an object.');
+    }
   }
 
   return value;
@@ -148,7 +155,7 @@ function createCommandRouter({
 
         if (action.changed === true) {
           try {
-            await repository.save(action.changes);
+            await repository.save(action.changes, action.guard);
           } catch (error) {
             const result = createCommandResult(
               await definition.reply(
@@ -157,7 +164,10 @@ function createCommandRouter({
                   ok: false,
                   changed: false,
                   phase: 'state',
-                  code: 'STATE_SAVE_FAILED',
+                  code:
+                    error?.code === 'STATE_CONFLICT'
+                      ? 'STATE_CONFLICT'
+                      : 'STATE_SAVE_FAILED',
                   condition,
                   error,
                 },

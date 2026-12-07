@@ -16,8 +16,8 @@ function createStateRepository({ load, save } = {}) {
   }
 
   return Object.freeze({
-    async load(keys) {
-      const state = await load(normalizeStateKeys(keys));
+    async load(keys, options) {
+      const state = await load(normalizeStateKeys(keys), options);
 
       if (!isObject(state)) {
         throw new TypeError('state repository load must return an object.');
@@ -25,12 +25,12 @@ function createStateRepository({ load, save } = {}) {
 
       return state;
     },
-    async save(changes) {
+    async save(changes, options) {
       if (!isObject(changes)) {
         throw new TypeError('state repository changes must be an object.');
       }
 
-      return save(changes);
+      return save(changes, options);
     },
   });
 }

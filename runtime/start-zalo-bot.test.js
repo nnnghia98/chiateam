@@ -90,11 +90,14 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
   });
   const runtime = startZaloBotRuntime({
     client,
+    env: { TYPESAFE_API_KEY: 'test-key' },
     stateRepository: repository,
     permissionPolicy: createZaloPermissionPolicy({
       env: { ZALO_BOT_OWNER_ID: 'owner' },
     }),
-    definitions: createZaloCommandDefinitions(),
+    definitions: createZaloCommandDefinitions({
+      env: { TYPESAFE_API_KEY: 'test-key' },
+    }),
   });
 
   assert.deepEqual(
@@ -180,7 +183,10 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
   );
   privatePoll.result.message.chat.chat_type = 'PRIVATE';
   await runtime.adapter.handleUpdate(privatePoll);
-  assert.match(client.sentMessages.at(-1).text, /Gửi 1 nếu bạn tham gia/);
+  assert.match(
+    client.sentMessages.at(-1).text,
+    /Trả lời "Đá" \(hoặc 1\) nếu bạn tham gia/
+  );
 
   const privateYes = createUpdate(
     '1',

@@ -14,6 +14,7 @@ const VOTE_MESSAGES = Object.freeze({
   prompt: 'Chọn 1 option',
   permissionDenied: '⛔ Bạn không có quyền thực hiện lệnh này.',
   noVote: '📭 Chưa có vote nào đang mở.',
+  changed: '⚠️ Vote đã thay đổi. Vui lòng chọn lại.',
   loadError: '❌ Không thể tải vote hiện tại từ API.',
   saveError: '❌ Không thể lưu lựa chọn. Vui lòng thử lại.',
 });
@@ -99,6 +100,13 @@ function createVoteCommand() {
         return { ok: false, code: 'NO_ACTIVE_VOTE' };
       }
 
+      if (
+        context.expectedActiveVoteId &&
+        String(state.activeVote.id ?? '') !== context.expectedActiveVoteId
+      ) {
+        return { ok: false, code: 'VOTE_CHANGED' };
+      }
+
       const vote = normalizeAttendanceVote(state.activeVote);
 
       if (!vote) {
@@ -168,6 +176,14 @@ function createVoteCommand() {
         changed: true,
         code: 'VOTE_RECORDED',
         changes: { activeVote },
+        ...(context.expectedActiveVoteId
+          ? {
+              guard: {
+                expectedActiveVoteId: context.expectedActiveVoteId,
+                vote: { key: voterKey, value: votes[voterKey] },
+              },
+            }
+          : {}),
         name: condition.name,
         choice: condition.request.choice,
         partySize: condition.request.partySize,
@@ -203,6 +219,13 @@ function createVoteCommand() {
 
       if (outcome.code === 'STATE_SAVE_FAILED') {
         return createDefaultResult(VOTE_MESSAGES.saveError);
+      }
+
+      if (
+        outcome.code === 'VOTE_CHANGED' ||
+        outcome.code === 'STATE_CONFLICT'
+      ) {
+        return createDefaultResult(VOTE_MESSAGES.changed);
       }
 
       return createTextResult(

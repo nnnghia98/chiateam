@@ -31,8 +31,8 @@ function createApiStateRepository({
   }
 
   return createStateRepository({
-    async load(keys) {
-      const state = await read();
+    async load(keys, options) {
+      const state = await read({ signal: options?.signal });
 
       if (!state || typeof state !== 'object' || Array.isArray(state)) {
         throw new TypeError('Bot storage API returned invalid state.');
@@ -40,7 +40,7 @@ function createApiStateRepository({
 
       return pickState(state, keys);
     },
-    async save(changes) {
+    async save(changes, options) {
       const currentState = await read();
 
       if (
@@ -51,7 +51,36 @@ function createApiStateRepository({
         throw new TypeError('Bot storage API returned invalid state.');
       }
 
-      const saved = await write({ ...currentState, ...changes });
+      if (
+        options?.expectedActiveVoteId != null &&
+        String(currentState.activeVote?.id ?? '') !==
+          String(options.expectedActiveVoteId)
+      ) {
+        throw Object.assign(new Error('Bot storage changed.'), {
+          code: 'STATE_CONFLICT',
+        });
+      }
+
+      const body = { ...currentState, ...changes };
+      if (options?.expectedActiveVoteId != null) {
+        body.expectedActiveVoteId = options.expectedActiveVoteId;
+      }
+      if (options?.vote) {
+        body.vote = options.vote;
+      }
+
+      let saved;
+      try {
+        saved = await write(body);
+      } catch (error) {
+        if (error?.statusCode === 409) {
+          throw Object.assign(new Error('Bot storage changed.'), {
+            code: 'STATE_CONFLICT',
+            cause: error,
+          });
+        }
+        throw error;
+      }
 
       if (afterSave) {
         await afterSave(saved);

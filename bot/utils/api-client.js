@@ -61,7 +61,7 @@ function parseResponseBody(rawBody) {
 
 function requestJson(
   pathname,
-  { method = 'GET', body, timeoutMs = 10000, env = process.env } = {}
+  { method = 'GET', body, timeoutMs = 10000, env = process.env, signal } = {}
 ) {
   const baseUrl = getApiBaseUrl(env);
   const url = new URL(pathname, `${baseUrl}/`);
@@ -80,6 +80,7 @@ function requestJson(
       {
         method,
         headers,
+        signal,
       },
       res => {
         let rawBody = '';
@@ -129,8 +130,11 @@ function requestJson(
   });
 }
 
-function readBotStorage() {
-  return requestJson('/api/bot-storage', { method: 'GET' });
+function readBotStorage(options = {}) {
+  return requestJson('/api/bot-storage', {
+    method: 'GET',
+    signal: options.signal,
+  });
 }
 
 function writeBotStorage(storage) {

@@ -22,8 +22,11 @@ enabled, it only logs mentions; the Telegram adapter owns greetings and actions.
 
 Set `TYPESAFE_API_KEY` in the root `.env` to enable TypeSafe Jev for Telegram.
 `TYPESAFE_MODEL` defaults to `jev-latest`. Set `TELEGRAM_JEV_ENABLED=false` to
-disable it. These settings also reach Telegram when using managed startup.
-Keep the key private. No TypeSafe key is passed to Zalo services.
+disable it. These settings stay in the host environment on Vercel/Vultr and are
+never committed to source.
+The same key can enable natural Zalo poll replies when `ZALO_JEV_ENABLED` is not
+`false`; see [the Zalo adapter guide](ZALO_ADAPTER.md).
+Keep the key private.
 
 In groups, tag this bot, for example `@YourBot vote` or
 `@YourBot hôm nay tôi không đá`. In private chats, send plain text. The adapter
@@ -63,7 +66,7 @@ Restart the bot after updating the code.
 
 ## Jev action logs
 
-Set `TELEGRAM_JEV_SANDBOX=true` locally or on the Railway bot service to log
+Set `TELEGRAM_JEV_SANDBOX=true` locally or on the Vercel/Vultr bot service to log
 Jev's chosen action, mapped command, and probability in readable language.
 Tagged group messages and private text messages go through Jev before running
 one of the six actions: `/vote 1`, `/vote 0`, `/vote`, `/demvote`, `/bench`, `/team`.
@@ -73,6 +76,6 @@ cooldown, permission checks, and current-vote checks apply before execution.
 Typed slash commands and menu buttons still work normally.
 The bot uses one Jev request per accepted message, including when logs are enabled.
 Logs include message text, but never the API key. `TYPESAFE_API_KEY` is required;
-`TYPESAFE_MODEL` defaults to `jev-latest`. Restart the local bot or deploy Railway
-changes to load this behavior. Set `TELEGRAM_JEV_SANDBOX=false` to disable logs
-while keeping Jev action routing enabled.
+`TYPESAFE_MODEL` defaults to `jev-latest`. Restart the local bot or deploy
+Vercel/Vultr changes to load this behavior. Set `TELEGRAM_JEV_SANDBOX=false` to
+disable logs while keeping Jev action routing enabled.

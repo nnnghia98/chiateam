@@ -38,6 +38,27 @@ In a private chat with the bot, sending `1` or `0` also records the matching
 choice, even after a restart. A pending text prompt takes precedence. In group
 chats, use the full commands to avoid interpreting ordinary numbers as votes.
 
+## Natural-language poll replies
+
+Set `TYPESAFE_API_KEY` and leave `ZALO_JEV_ENABLED` unset (or `true`) to let
+private-chat users answer an open poll naturally. TypeSafe Jev classifies the
+reply and maps only the sender's own attendance:
+
+- Yes: `Đá`, `OK`, `+1`, `có`, `đi`, `chơi`, `chốt`, `yes`, `I am in`.
+- No: `Ko`, `Ko đá`, `Không`, `Không đá`, `Nghỉ`, `Bận`, `Thôi`, `pass`, `no`.
+- Unclear, questions, attendance for someone else, or guests such as
+  `đá + 1 bạn` get a short hint and no vote.
+- Unrelated messages stay quiet.
+
+The poll question and reply text are sent to TypeSafe; bot tokens, user IDs, and
+chat IDs are not. Requests time out after seven seconds, API failures never fail
+the webhook, and a poll that changes during classification is not voted on. A
+vote is saved only if the poll ID still matches at save time. Private text is
+not sent to TypeSafe while commands are paused, and each user is classified at
+most once every five seconds. `/vote`, `1`, `0`, pending prompts, and every other
+command keep their existing behaviour. Set `ZALO_JEV_ENABLED=false` to turn
+natural replies off without removing the key.
+
 Telegram and Zalo run as separate processes. They read and write the same bot
 state through the API.
 
@@ -178,6 +199,10 @@ INTERNAL_API_AUTH_TOKEN=...
 `BOT_API_BASE_URL` must be the public HTTPS address of the existing API. The
 internal token must match the API deployment.
 
+Add `TYPESAFE_API_KEY` (and optionally `TYPESAFE_MODEL` or
+`ZALO_JEV_ENABLED=false`) to enable or tune natural-language poll replies.
+Leave the key empty to disable them.
+
 Use the Node.js runtime. In the Vercel project settings, choose a function
 region close to the existing API and PostgreSQL region.
 
@@ -187,7 +212,8 @@ region close to the existing API and PostgreSQL region.
    first needed; `yarn init-db` also creates it.
 2. Import this repository as a separate Vercel project. Use the repository root
    and the **Other** framework preset.
-3. Add the four required Vercel environment variables.
+3. Add the required Vercel environment variables, plus the optional Jev values
+   when natural-language poll replies should be enabled.
 4. Deploy a Preview and open `/webhook/zalo`. It must return
    `{"ok":true,"service":"zalo-webhook"}`.
 5. Test the Preview, then deploy Production. Do not register a changing Preview

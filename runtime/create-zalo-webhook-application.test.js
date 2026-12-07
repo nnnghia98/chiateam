@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
 const { createStateRepository } = require('../core/ports/state-repository');
+const apiClient = require('../bot/utils/api-client');
 const {
   createZaloWebhookApplication,
   requireEnvironmentValue,
@@ -250,4 +251,51 @@ test('webhook lease errors block a late handler even with ISO expiry values', as
   assert.equal((await result).statusCode, 503);
   assert.equal(sent, false);
   await app.stop();
+});
+
+test('Zalo webhook state reads forward the abort signal', async t => {
+  const originalRequestJson = apiClient.requestJson;
+  const calls = [];
+  apiClient.requestJson = async (pathname, options) => {
+    calls.push({ pathname, options });
+    return { activeVote: null };
+  };
+  t.after(() => {
+    apiClient.requestJson = originalRequestJson;
+  });
+
+  const application = createZaloWebhookApplication({
+    client: new MockZaloClient(),
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
+    commandGate: createPermissiveBotControlsGate(),
+    secretToken: 'secret-123',
+    greetingRepository: { claim: async () => false },
+    subscriptionRepository: { refreshSubscriber: async () => {} },
+    eventRepository: {
+      async claim() {
+        return { state: 'claimed', claimId: 'claim-1' };
+      },
+      async complete() {
+        return true;
+      },
+      async release() {
+        return true;
+      },
+    },
+  });
+  const update = createStartUpdate();
+  update.result.message.text = 'Đá';
+  update.result.message.message_id = 'message-signal';
+
+  await application.handleWebhook({
+    headers: { 'X-Bot-Api-Secret-Token': 'secret-123' },
+    body: update,
+  });
+
+  const read = calls.find(
+    call =>
+      call.pathname === '/api/bot-storage' && call.options?.method === 'GET'
+  );
+  assert.ok(read);
+  assert.ok(read.options.signal);
 });
