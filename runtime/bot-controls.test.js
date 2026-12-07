@@ -1,8 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  DEFAULT_TIMEOUT_MS,
   createBotControlsClient,
   createBotControlsGate,
+  resolveBotControlsTimeoutMs,
 } = require('./bot-controls');
 
 function response(status, body) {
@@ -78,4 +80,68 @@ test('zalo unsubscribe bypasses pause and outage after recording check', async (
   assert.equal((await gate.check({ command: 'unsubscribe' })).bypass, true);
   assert.deepEqual(checks, ['unsubscribe']);
   assert.equal((await gate.check({ command: 'bench' })).commandsEnabled, false);
+});
+
+test('bot controls timeout reads a positive integer from env', () => {
+  assert.equal(
+    resolveBotControlsTimeoutMs({ BOT_CONTROLS_TIMEOUT_MS: '10000' }),
+    10000
+  );
+  assert.equal(
+    resolveBotControlsTimeoutMs({ BOT_CONTROLS_TIMEOUT_MS: '1' }),
+    1
+  );
+});
+
+test('bot controls timeout falls back when unset, blank, or invalid', () => {
+  for (const value of [
+    undefined,
+    '',
+    '   ',
+    '0',
+    '-1',
+    'abc',
+    '1.5',
+    '1e3',
+    '+10',
+    '10ms',
+    '999999999999999999999',
+  ]) {
+    assert.equal(
+      resolveBotControlsTimeoutMs(
+        value === undefined ? {} : { BOT_CONTROLS_TIMEOUT_MS: value }
+      ),
+      DEFAULT_TIMEOUT_MS
+    );
+  }
+});
+
+test('bot controls timeout uses env by default and allows an explicit override', async () => {
+  const base = {
+    platform: 'telegram',
+    mode: 'polling',
+    fetchImpl: (_url, options) =>
+      new Promise((_, reject) => {
+        options.signal.addEventListener('abort', () =>
+          reject(new Error('aborted'))
+        );
+      }),
+    env: {
+      BOT_API_BASE_URL: 'api.internal',
+      INTERNAL_API_AUTH_TOKEN: 'secret',
+    },
+  };
+
+  const fromEnv = createBotControlsClient({
+    ...base,
+    env: { ...base.env, BOT_CONTROLS_TIMEOUT_MS: '1' },
+  });
+  assert.equal((await fromEnv.check()).reason, 'request-failed');
+
+  const overridden = createBotControlsClient({
+    ...base,
+    timeoutMs: 1,
+    env: { ...base.env, BOT_CONTROLS_TIMEOUT_MS: '5000' },
+  });
+  assert.equal((await overridden.check()).reason, 'request-failed');
 });

@@ -153,6 +153,7 @@ test('service environment scopes credentials, removes tokens and maps changed AP
       TYPESAFE_API_KEY: 'jev-test-key',
       TYPESAFE_MODEL: 'jev-latest',
       TELEGRAM_JEV_ENABLED: 'true',
+      BOT_CONTROLS_TIMEOUT_MS: '10000',
     }
   );
   assert.equal(env.TELEGRAM_BOT_TOKEN, '');
@@ -162,6 +163,20 @@ test('service environment scopes credentials, removes tokens and maps changed AP
   assert.equal(env.TYPESAFE_API_KEY, 'jev-test-key');
   assert.equal(env.TYPESAFE_MODEL, 'jev-latest');
   assert.equal(env.TELEGRAM_JEV_ENABLED, 'true');
+  assert.equal(env.BOT_CONTROLS_TIMEOUT_MS, '10000');
+  assert.equal(
+    childEnvironment(
+      'zalo-webhook',
+      { env: {} },
+      { BOT_CONTROLS_TIMEOUT_MS: '10000' }
+    ).BOT_CONTROLS_TIMEOUT_MS,
+    '10000'
+  );
+  assert.equal(
+    childEnvironment('api', { env: {} }, { BOT_CONTROLS_TIMEOUT_MS: '10000' })
+      .BOT_CONTROLS_TIMEOUT_MS,
+    undefined
+  );
   assert.equal(
     childEnvironment(
       'zalo-polling',

@@ -57,7 +57,6 @@ function startBotRuntime({
             platform: 'telegram',
             mode: 'polling',
             env,
-            timeoutMs: 10000,
           }),
       }),
     allowedSlashCommands,

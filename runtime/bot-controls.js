@@ -2,6 +2,20 @@ const { resolveInternalApiToken } = require('../config/internal-auth');
 
 const DEFAULT_TIMEOUT_MS = 2500;
 
+function resolveBotControlsTimeoutMs(env = process.env) {
+  const raw = String(env?.BOT_CONTROLS_TIMEOUT_MS ?? '').trim();
+
+  if (!/^\d+$/.test(raw)) {
+    return DEFAULT_TIMEOUT_MS;
+  }
+
+  const timeoutMs = Number(raw);
+
+  return Number.isSafeInteger(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : DEFAULT_TIMEOUT_MS;
+}
+
 function getBaseUrl(env = process.env) {
   let value = String(
     env.BOT_API_BASE_URL ||
@@ -21,7 +35,7 @@ function createBotControlsClient({
   mode,
   env = process.env,
   fetchImpl = globalThis.fetch,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs,
   logger = console,
 } = {}) {
   if (!['telegram', 'zalo'].includes(platform))
@@ -30,6 +44,11 @@ function createBotControlsClient({
     throw new TypeError('Invalid bot controls mode.');
   if (typeof fetchImpl !== 'function')
     throw new TypeError('Bot controls requires fetch.');
+  const activeTimeoutMs =
+    timeoutMs === undefined ? resolveBotControlsTimeoutMs(env) : timeoutMs;
+  if (!Number.isSafeInteger(activeTimeoutMs) || activeTimeoutMs <= 0) {
+    throw new TypeError('Bot controls timeout must be a positive integer.');
+  }
   let sawSuccessfulContract = false;
   let warnedLegacy = false;
 
@@ -43,7 +62,7 @@ function createBotControlsClient({
       };
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), activeTimeoutMs);
     try {
       const response = await fetchImpl(
         `${getBaseUrl(env)}/api/bot-controls/${platform}/check`,
@@ -140,4 +159,5 @@ module.exports = {
   createBotControlsClient,
   createBotControlsGate,
   createPermissiveBotControlsGate,
+  resolveBotControlsTimeoutMs,
 };

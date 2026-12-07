@@ -32,6 +32,9 @@ function childEnvironment(service, snapshot, env) {
     for (const key of jevKeys) {
       if (env[key] != null) result[key] = env[key];
     }
+    if (env.BOT_CONTROLS_TIMEOUT_MS != null) {
+      result.BOT_CONTROLS_TIMEOUT_MS = env.BOT_CONTROLS_TIMEOUT_MS;
+    }
   }
   for (const key of [
     'PATH',
