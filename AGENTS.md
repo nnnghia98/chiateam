@@ -18,6 +18,10 @@
 - Telegram is the default main bot channel for the host. Zalo, Messenger, and other bots are secondary channels by default.
 - The user can reconfigure the main and secondary channels. Respect the saved setting; do not force Telegram when the user has chosen another main channel.
 
+## Telegram Menu
+
+- Whenever you add a new Telegram command or action, ask the user whether to add it to the `/start` reply keyboard menu in `platforms/telegram/reply-keyboard.js`.
+
 ## Product Name
 
 - Use **admin panel** as the name for the bot settings and control features in this project.

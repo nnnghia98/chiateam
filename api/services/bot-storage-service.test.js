@@ -409,3 +409,200 @@ test('failed storage schema initialization retries on the next call', async t =>
   assert.equal(state.san, null);
   assert.ok(ddl > ddlAfterFailure);
 });
+
+test('guarded storage write updates only the poll question', async t => {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const queries = [];
+  const locked = {
+    bench: [['member-1', { name: 'Lan' }]],
+    teamA: [['member-1', { name: 'Lan' }]],
+    teamB: [],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    manifest: null,
+    san: 'Locked venue',
+    tiensan: 100000,
+    tiennuoc: 50000,
+    teamThua: null,
+  };
+  const currentVote = {
+    id: 'poll-1',
+    platform: 'telegram',
+    question: 'Old question',
+    options: ['0', '1'],
+    totalVoters: 1,
+    votes: {
+      'telegram:1': {
+        id: 'telegram:1',
+        platform: 'telegram',
+        name: 'Lan',
+        choice: '1',
+        optionIndex: 1,
+        options: [1],
+      },
+    },
+  };
+  const client = createLockedStorageClient({
+    activeVote: currentVote,
+    row: locked,
+    queries,
+  });
+  db.query = async (statement, values = []) => {
+    queries.push({ sql: String(statement), values, client: false });
+    return { rows: [] };
+  };
+  db.connect = async () => client;
+  t.after(() => {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  const saved = await writeBotStorage({
+    expectedActiveVoteId: 'poll-1',
+    question: 'New question',
+    activeVote: { ...currentVote, question: 'New question' },
+  });
+
+  const update = queries.find(
+    entry => entry.client && entry.sql.includes('UPDATE storage')
+  );
+  assert.ok(update);
+  assert.doesNotMatch(update.sql, /bench|"teamA"|"san"/);
+  const savedVote = JSON.parse(update.values[1]);
+  assert.equal(savedVote.question, 'New question');
+  assert.equal(savedVote.votes['telegram:1'].name, 'Lan');
+  assert.equal(savedVote.totalVoters, 1);
+  assert.deepEqual(saved.bench, locked.bench);
+  assert.equal(saved.san, 'Locked venue');
+});
+
+async function attemptGuardedVote({
+  lockedVote,
+  lockedRow = {},
+  vote,
+  activeVote,
+}) {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const queries = [];
+  const client = createLockedStorageClient({
+    activeVote: lockedVote,
+    row: lockedRow,
+    queries,
+  });
+  db.query = async (statement, values = []) => {
+    queries.push({ sql: String(statement), values, client: false });
+    return { rows: [] };
+  };
+  db.connect = async () => client;
+
+  try {
+    const saved = await writeBotStorage({
+      expectedActiveVoteId: lockedVote.id,
+      vote,
+      activeVote,
+    });
+    return { saved, queries };
+  } catch (error) {
+    return { error, queries };
+  } finally {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  }
+}
+
+function lockedVoter(name, choice) {
+  const optionIndex = Number(choice);
+  return {
+    id: 'telegram:1',
+    platform: 'telegram',
+    name,
+    choice,
+    optionIndex,
+    options: [optionIndex],
+  };
+}
+
+test('rename preserves a concurrent attendance change under the lock', async () => {
+  const key = 'telegram:1';
+  const lockedVote = {
+    id: 'poll-1',
+    question: 'Q',
+    options: ['0', '1'],
+    votes: { [key]: lockedVoter('Old name', '1') },
+  };
+  const staleVote = {
+    ...lockedVote,
+    votes: { [key]: lockedVoter('Old name', '0') },
+  };
+
+  const { saved } = await attemptGuardedVote({
+    lockedVote,
+    vote: { key, patch: { name: 'New name' } },
+    activeVote: staleVote,
+  });
+
+  assert.equal(saved.activeVote.votes[key].name, 'New name');
+  assert.equal(saved.activeVote.votes[key].choice, '1');
+});
+
+test('set preserves a concurrent rename under the lock', async () => {
+  const key = 'telegram:1';
+  const lockedVote = {
+    id: 'poll-1',
+    question: 'Q',
+    options: ['0', '1'],
+    votes: { [key]: lockedVoter('New name', '1') },
+  };
+  const staleVote = {
+    ...lockedVote,
+    votes: { [key]: lockedVoter('Old name', '1') },
+  };
+
+  const { saved } = await attemptGuardedVote({
+    lockedVote,
+    vote: {
+      key,
+      patch: { choice: '0', optionIndex: 0, options: [0] },
+    },
+    activeVote: staleVote,
+  });
+
+  assert.equal(saved.activeVote.votes[key].name, 'New name');
+  assert.equal(saved.activeVote.votes[key].choice, '0');
+});
+
+test('field patch rejects a voter removed before the locked write', async () => {
+  const result = await attemptGuardedVote({
+    lockedVote: {
+      id: 'poll-1',
+      question: 'Q',
+      options: ['0', '1'],
+      votes: {},
+    },
+    vote: { key: 'telegram:gone', patch: { name: 'New name' } },
+    activeVote: {
+      id: 'poll-1',
+      question: 'Q',
+      votes: { 'telegram:gone': lockedVoter('Old name', '1') },
+    },
+  });
+
+  assert.equal(result.error.code, 'STATE_CONFLICT');
+  assert.equal(result.error.statusCode, 409);
+  assert.ok(
+    result.queries.some(entry => entry.client && entry.sql === 'ROLLBACK')
+  );
+  assert.equal(
+    result.queries.some(
+      entry => entry.client && entry.sql.includes('UPDATE storage')
+    ),
+    false
+  );
+});

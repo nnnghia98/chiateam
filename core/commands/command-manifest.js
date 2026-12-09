@@ -196,6 +196,13 @@ const COMMAND_MANIFEST = Object.freeze(
       permission: 'admin',
     },
     {
+      name: 'editpoll',
+      category: 'Vote',
+      usage: '/editpoll',
+      description: 'Quản lý poll và người tham gia (admin)',
+      permission: 'admin',
+    },
+    {
       name: 'register',
       category: 'Cầu thủ',
       usage: '/register NUMBER | add NAME NUMBER | delete NUMBER',

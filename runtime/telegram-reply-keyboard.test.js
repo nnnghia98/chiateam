@@ -18,6 +18,9 @@ const {
 const {
   createResetCommand,
 } = require('../core/use-cases/management/reset-command');
+const {
+  createEditbenchCommand,
+} = require('../core/use-cases/bench/editbench-command');
 
 function createFixture(t) {
   const bot = new EventEmitter();
@@ -52,6 +55,7 @@ function createFixture(t) {
       createResetCommand({
         voteController: { close: async () => ({ closed: true }) },
       }),
+      createEditbenchCommand(),
     ],
     telegramChannelConfig: {
       chatId: '-100999',
@@ -204,4 +208,22 @@ test('Telegram /reset is usable by an admin and cannot reset data for a player',
   assert.deepEqual(fixture.state.bench, []);
   assert.equal(fixture.state.activeVote, null);
   assert.match(fixture.sent.at(-1).text, /ĐÃ RESET/);
+});
+
+test('new keyboard commands keep the same permission check as typed commands', async t => {
+  const fixture = createFixture(t);
+  await fixture.runtime.adapter.handleEvent(event('✏️ Sửa bench', { id: 789 }));
+  assert.equal(fixture.saves, 0);
+  assert.match(fixture.sent.at(-1).text, /Chỉ admin/);
+  assert.deepEqual(fixture.permissions.at(-1), {
+    command: 'editbench',
+    permission: 'admin',
+  });
+
+  await fixture.runtime.adapter.handleEvent(event('✏️ Sửa bench'));
+  assert.match(fixture.sent.at(-1).text, /Bench trống/);
+  assert.deepEqual(fixture.permissions.at(-1), {
+    command: 'editbench',
+    permission: 'admin',
+  });
 });

@@ -68,6 +68,9 @@ function createApiStateRepository({
       if (options?.vote) {
         body.vote = options.vote;
       }
+      if (options?.question != null) {
+        body.question = options.question;
+      }
 
       let saved;
       try {

@@ -81,6 +81,9 @@ const {
   createClearvoteCommand,
 } = require('../core/use-cases/management/clearvote-command');
 const {
+  createEditpollCommand,
+} = require('../core/use-cases/management/editpoll-command');
+const {
   createResetCommand,
 } = require('../core/use-cases/management/reset-command');
 const {
@@ -142,6 +145,7 @@ function createCommandDefinitions({
     createDemvoteCommand(),
     createSyncCommand(),
     createClearvoteCommand({ voteController }),
+    createEditpollCommand(),
     createRegisterCommand({ playerRepository }),
     createMeCommand({ playerRepository }),
     createMatchCommand({

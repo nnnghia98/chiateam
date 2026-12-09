@@ -171,29 +171,87 @@ function countComingVotes(votes) {
   ).length;
 }
 
-function mergeVotePatch(currentVote, patch) {
-  if (
-    !patch ||
-    typeof patch !== 'object' ||
-    Array.isArray(patch) ||
-    typeof patch.key !== 'string' ||
-    !patch.key
-  ) {
-    throw new TypeError('Bot storage vote patch is invalid.');
+function mergeActiveVotePatch(currentVote, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new TypeError('Bot storage active-vote patch is invalid.');
   }
 
-  const votes = { ...(currentVote?.votes || {}) };
-  if (patch.value == null) {
-    delete votes[patch.key];
-  } else {
-    votes[patch.key] = patch.value;
+  const hasQuestion = patch.question != null;
+  const hasVote = patch.vote != null;
+
+  if (!hasQuestion && !hasVote) {
+    throw new TypeError('Bot storage active-vote patch is empty.');
   }
 
-  return {
-    ...currentVote,
-    votes,
-    totalVoters: countComingVotes(votes),
-  };
+  let next = { ...(currentVote || {}) };
+
+  if (hasQuestion) {
+    const question = String(patch.question ?? '').trim();
+
+    if (!question) {
+      throw new TypeError('Bot storage poll question is invalid.');
+    }
+
+    next.question = question;
+  }
+
+  if (hasVote) {
+    const vote = patch.vote;
+
+    if (
+      typeof vote !== 'object' ||
+      Array.isArray(vote) ||
+      typeof vote.key !== 'string' ||
+      !vote.key
+    ) {
+      throw new TypeError('Bot storage vote patch is invalid.');
+    }
+
+    const hasValue = Object.hasOwn(vote, 'value');
+    const hasFields = Object.hasOwn(vote, 'patch');
+
+    if (hasValue === hasFields) {
+      throw new TypeError('Bot storage vote patch must set value or patch.');
+    }
+
+    if (
+      hasValue &&
+      vote.value != null &&
+      (typeof vote.value !== 'object' || Array.isArray(vote.value))
+    ) {
+      throw new TypeError('Bot storage vote value is invalid.');
+    }
+
+    if (
+      hasFields &&
+      (!vote.patch ||
+        typeof vote.patch !== 'object' ||
+        Array.isArray(vote.patch))
+    ) {
+      throw new TypeError('Bot storage vote field patch is invalid.');
+    }
+
+    const votes = { ...(next.votes || {}) };
+    if (hasFields) {
+      if (!Object.hasOwn(votes, vote.key)) {
+        throw createStateConflict();
+      }
+
+      votes[vote.key] = { ...votes[vote.key], ...vote.patch };
+    } else if (vote.value == null) {
+      delete votes[vote.key];
+    } else {
+      votes[vote.key] = vote.value;
+    }
+
+    next = {
+      ...next,
+      votes,
+      totalVoters: countComingVotes(votes),
+    };
+  }
+
+  return next;
 }
 
 async function writeBotStorageToDb(storage, queryable = db) {
@@ -331,6 +389,7 @@ async function writeBotStorage(payload) {
   const storagePayload = { ...payload };
   delete storagePayload.expectedActiveVoteId;
   delete storagePayload.vote;
+  delete storagePayload.question;
   const expectedActiveVoteId = payload?.expectedActiveVoteId;
 
   if (expectedActiveVoteId == null) {
@@ -367,7 +426,10 @@ async function writeBotStorage(payload) {
       throw createStateConflict();
     }
 
-    const activeVote = mergeVotePatch(current.activeVote, payload.vote);
+    const activeVote = mergeActiveVotePatch(current.activeVote, {
+      question: payload.question,
+      vote: payload.vote,
+    });
     const toSave = buildStoragePayload({ ...current, activeVote });
 
     await updateActiveVoteInDb(toSave.activeVote, toSave.lastUpdated, client);

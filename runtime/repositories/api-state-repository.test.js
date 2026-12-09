@@ -99,3 +99,43 @@ test('API repository sends the poll guard and vote patch, and maps HTTP 409', as
     value: { choice: '1' },
   });
 });
+
+test('API repository sends a guarded question patch', async () => {
+  let written = null;
+  const repository = createApiStateRepository({
+    read: async () => ({ activeVote: { id: 'poll-1', votes: {} } }),
+    write: async state => {
+      written = state;
+      return state;
+    },
+  });
+  await repository.save(
+    { activeVote: { id: 'poll-1', question: 'New question', votes: {} } },
+    { expectedActiveVoteId: 'poll-1', question: 'New question' }
+  );
+
+  assert.equal(written.expectedActiveVoteId, 'poll-1');
+  assert.equal(written.question, 'New question');
+});
+
+test('API repository forwards a field-level voter patch', async () => {
+  let written = null;
+  const repository = createApiStateRepository({
+    read: async () => ({ activeVote: { id: 'poll-1', votes: {} } }),
+    write: async state => {
+      written = state;
+      return state;
+    },
+  });
+  const vote = {
+    key: 'telegram:1',
+    patch: { name: 'New name' },
+  };
+
+  await repository.save(
+    { activeVote: { id: 'poll-1', votes: {} } },
+    { expectedActiveVoteId: 'poll-1', vote }
+  );
+
+  assert.deepEqual(written.vote, vote);
+});
