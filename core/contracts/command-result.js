@@ -35,6 +35,22 @@ function normalizeAction(action, index) {
     );
   }
 
+  if (action.row != null) {
+    if (typeof action.row === 'number') {
+      if (!Number.isSafeInteger(action.row)) {
+        throw new TypeError(
+          `messages.actions[${index}].row must be an integer.`
+        );
+      }
+      normalized.row = action.row;
+    } else {
+      normalized.row = requireText(
+        action.row,
+        `messages.actions[${index}].row`
+      );
+    }
+  }
+
   return Object.freeze(normalized);
 }
 

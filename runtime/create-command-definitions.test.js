@@ -67,8 +67,11 @@ function createDependencies() {
 
 test('shared runtime definitions match the approved command manifest', () => {
   const definitions = createCommandDefinitions(createDependencies());
-  const canonicalNames = definitions.map(definition => definition.name);
-  const supportedNames = definitions.flatMap(definition => [
+  const publicDefinitions = definitions.filter(
+    definition => definition.name !== 'hub'
+  );
+  const canonicalNames = publicDefinitions.map(definition => definition.name);
+  const supportedNames = publicDefinitions.flatMap(definition => [
     `/${definition.name}`,
     ...definition.aliases.map(alias => `/${alias}`),
   ]);
@@ -78,8 +81,8 @@ test('shared runtime definitions match the approved command manifest', () => {
     COMMAND_MANIFEST.map(entry => entry.name)
   );
   assert.deepEqual(supportedNames.sort(), listSupportedCommandNames().sort());
-  assert.equal(definitions.length, 33);
-  definitions.forEach((definition, index) => {
+  assert.equal(definitions.length, 34);
+  publicDefinitions.forEach((definition, index) => {
     assert.equal(
       COMMAND_MANIFEST[index].usage,
       definition.instruction.usage,
@@ -106,7 +109,7 @@ test('Telegram /start describes the bot without listing old slash commands', asy
   );
   const help = result.messages[0].text;
 
-  assert.match(help, /quản lý bình chọn, bench và team/);
+  assert.match(help, /Quản lý bình chọn, bench, chia team, sân & chi phí/);
   assert.match(help, /Chọn một nút trong menu/);
   assert.doesNotMatch(help, /\/bench\b|\/zalosay\b|\/team\b|\/addme\b/);
   assert.match(help, /\/start/);

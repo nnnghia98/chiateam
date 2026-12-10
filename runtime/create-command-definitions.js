@@ -90,6 +90,7 @@ const {
   createRegisterCommand,
 } = require('../core/use-cases/players/register-command');
 const { createMeCommand } = require('../core/use-cases/players/me-command');
+const { createHubCommand } = require('../core/use-cases/common/hub-command');
 const {
   createMatchCommand,
 } = require('../core/use-cases/matches/match-command');
@@ -119,6 +120,7 @@ function createCommandDefinitions({
       commandRules: createManagedCommandRules(env),
       menuOnly: true,
     }),
+    createHubCommand(),
     announcementCommand,
     createAddmeCommand({ identityPolicy: benchIdentityPolicy }),
     createAddCommand(),

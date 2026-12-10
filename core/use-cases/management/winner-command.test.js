@@ -200,3 +200,40 @@ test('independent /winner handles invalid input, state, and repository errors', 
   assert.equal(loadResult.result.messages[0].text, WINNER_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, WINNER_MESSAGES.saveError);
 });
+
+test('admin /winner shows HOME and AWAY inline choices', async () => {
+  const missing = createWinnerRouter();
+  const current = createWinnerRouter({
+    state: { ...EMPTY_RESULT_STATE, teamThua: 'AWAY' },
+  });
+
+  const missingResult = await missing.router.run(createContext());
+  const currentResult = await current.router.run(createContext());
+  const expectedActions = [
+    {
+      id: 'winner_home',
+      label: '⚪ HOME',
+      command: '/winner HOME',
+      row: 'side',
+    },
+    {
+      id: 'winner_away',
+      label: '⚫ AWAY',
+      command: '/winner AWAY',
+      row: 'side',
+    },
+  ];
+
+  assert.match(
+    missingResult.result.messages[0].text,
+    /Chưa chọn team thắng[\s\S]*Chọn team thắng/
+  );
+  assert.deepEqual(missingResult.result.messages[0].actions, expectedActions);
+  assert.match(
+    currentResult.result.messages[0].text,
+    /Team thắng hiện tại: HOME[\s\S]*Chọn team thắng/
+  );
+  assert.deepEqual(currentResult.result.messages[0].actions, expectedActions);
+  assert.equal(missing.saves.length, 0);
+  assert.equal(current.saves.length, 0);
+});

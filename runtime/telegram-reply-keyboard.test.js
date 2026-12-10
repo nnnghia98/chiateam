@@ -133,7 +133,7 @@ test('Telegram /start show the menu in the source chat', async t => {
     assert.ok(
       message.options.reply_markup.keyboard
         .flat()
-        .some(button => button.text === '🗳️ Vote ngay')
+        .some(button => button.text === '🗳️ Bình chọn')
     );
   }
   assert.equal(fixture.saves, 0);
@@ -204,6 +204,10 @@ test('Telegram /reset is usable by an admin and cannot reset data for a player',
   assert.equal(fixture.state.bench.length, 1);
   assert.match(fixture.sent.at(-1).text, /Chỉ admin/);
   await fixture.runtime.adapter.handleEvent(event('/reset@ChiaTeamBot'));
+  assert.equal(fixture.saves, 0);
+  assert.equal(fixture.state.bench.length, 1);
+  assert.match(fixture.sent.at(-1).text, /Xác nhận reset/);
+  await fixture.runtime.adapter.handleEvent(event('/reset confirm'));
   assert.equal(fixture.saves, 1);
   assert.deepEqual(fixture.state.bench, []);
   assert.equal(fixture.state.activeVote, null);

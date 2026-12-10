@@ -143,6 +143,7 @@ function createSelectionActions(entries, request) {
       id: `addtoteam_page_${request.mode}_${request.teamType}_${pageIndex}`,
       label: '< Trước',
       command: `${commandPrefix} page ${pageIndex}`,
+      row: 'page',
     });
   }
 
@@ -151,6 +152,7 @@ function createSelectionActions(entries, request) {
       id: `addtoteam_page_${request.mode}_${request.teamType}_${pageIndex + 2}`,
       label: 'Tiếp >',
       command: `${commandPrefix} page ${pageIndex + 2}`,
+      row: 'page',
     });
   }
 

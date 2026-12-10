@@ -51,11 +51,13 @@ function createClearvoteActions() {
       id: 'clearvote_confirm',
       label: '✅ Xác nhận',
       command: '/clearpoll confirm',
+      row: 'confirm',
     },
     {
       id: 'clearvote_cancel',
-      label: 'Hủy',
+      label: '❌ Hủy',
       command: '/clearpoll cancel',
+      row: 'confirm',
     },
   ];
 }

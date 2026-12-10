@@ -12,6 +12,9 @@ const TIENNUOC_MESSAGES = Object.freeze({
   invalid: '⚠️ Vui lòng nhập số tiền nguyên không âm. Ví dụ: /tiennuoc 60000',
   permissionDenied: '⛔ Chỉ admin mới có quyền thay đổi tiền nước.',
   empty: '⚠️ Chưa thêm tiền nước.',
+  adminMissing:
+    '💧 Chưa thêm tiền nước.\n\nNhập số tiền nước (VND), ví dụ 60000:',
+  amountPrompt: '💧 Nhập số tiền nước (VND), ví dụ 60000:',
   current: '🧊 Tiền nước hiện tại: {value} VND',
   success: '✅ Đã cập nhật tiền nước: {value} VND',
   loadError: '❌ Không thể tải tiền nước hiện tại từ API.',
@@ -25,6 +28,10 @@ function parseTiennuocRequest(args) {
 
   if (args.length === 0) {
     return { kind: 'read' };
+  }
+
+  if (args.length === 1 && args[0] === '--prompt') {
+    return { kind: 'prompt' };
   }
 
   const amount = parseMoneyAmount(args.join(' '));
@@ -46,6 +53,7 @@ function createTiennuocCommand() {
       description: 'Read or update the current water fee',
       permission: 'player',
     },
+    needsAdminFlag: true,
     resolvePermission: context =>
       context.args.length > 0 ? 'admin' : 'player',
     stateKeys: ['tiennuoc'],
@@ -65,6 +73,10 @@ function createTiennuocCommand() {
       return { ok: true, request, currentAmount };
     },
     action: async (context, state, condition) => {
+      if (condition.request.kind === 'prompt') {
+        return { changed: false, code: 'TIENNUOC_PROMPT' };
+      }
+
       if (condition.request.kind === 'write') {
         return {
           changed: true,
@@ -82,7 +94,9 @@ function createTiennuocCommand() {
             amount: condition.currentAmount,
           };
     },
-    reply: async outcome => {
+    reply: async (outcome, context, state, authorization = {}) => {
+      const isAdmin = authorization.isAdmin === true;
+
       if (outcome.code === 'PERMISSION_DENIED') {
         return createDefaultResult(TIENNUOC_MESSAGES.permissionDenied);
       }
@@ -102,17 +116,35 @@ function createTiennuocCommand() {
         return createDefaultResult(TIENNUOC_MESSAGES.saveError);
       }
 
+      if (outcome.code === 'TIENNUOC_PROMPT') {
+        return createTextResult(TIENNUOC_MESSAGES.amountPrompt, [], {
+          input: { command: 'tiennuoc' },
+        });
+      }
+
       if (outcome.code === 'TIENNUOC_MISSING') {
-        return createDefaultResult(TIENNUOC_MESSAGES.empty);
+        return isAdmin
+          ? createTextResult(TIENNUOC_MESSAGES.adminMissing, [], {
+              input: { command: 'tiennuoc' },
+            })
+          : createDefaultResult(TIENNUOC_MESSAGES.empty);
       }
 
       if (outcome.code === 'TIENNUOC_CURRENT') {
-        return createDefaultResult(
-          TIENNUOC_MESSAGES.current.replace(
-            '{value}',
-            formatMoney(outcome.amount)
-          )
+        const text = TIENNUOC_MESSAGES.current.replace(
+          '{value}',
+          formatMoney(outcome.amount)
         );
+
+        return isAdmin
+          ? createTextResult(text, [
+              {
+                id: 'tiennuoc_edit',
+                label: '✏️ Đổi tiền nước',
+                command: '/tiennuoc --prompt',
+              },
+            ])
+          : createDefaultResult(text);
       }
 
       return createAnnouncementResult(

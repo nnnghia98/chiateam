@@ -6,8 +6,11 @@ const { createTextResult } = require('../../contracts/command-result');
 const SAN_MESSAGES = Object.freeze({
   usage: '⚠️ Dùng /san để xem sân hoặc /san [tên sân] để lưu.',
   permissionDenied: '⛔ Chỉ admin mới có quyền thay đổi sân.',
-  noSan: '⚠️ Chưa lưu sân nào. Dùng /san [tên sân] để lưu.',
+  noSan: '⚠️ Chưa lưu sân nào.',
   current: 'Sân: {value}',
+  adminMissing: '🏟️ Chưa lưu sân nào.\n\nNhập tên sân để lưu:',
+  adminCurrent: '🏟️ Sân hiện tại: {value}',
+  venuePrompt: '✏️ Nhập tên sân mới:',
   success: '✅ Đã lưu sân: {value}',
   loadError: '❌ Không thể tải sân hiện tại từ API.',
   saveError: '❌ Không thể lưu sân. Vui lòng thử lại.',
@@ -20,6 +23,10 @@ function parseSanRequest(args) {
 
   if (args.length === 0) {
     return { kind: 'read' };
+  }
+
+  if (args.length === 1 && args[0] === '--prompt') {
+    return { kind: 'prompt' };
   }
 
   const venue = args.join(' ').trim().replace(/\s+/g, ' ');
@@ -53,6 +60,7 @@ function createSanCommand() {
       description: 'Read or update the current venue',
       permission: 'player',
     },
+    needsAdminFlag: true,
     resolvePermission: context =>
       context.args.length > 0 ? 'admin' : 'player',
     stateKeys: ['san'],
@@ -72,6 +80,10 @@ function createSanCommand() {
       return { ok: true, request, currentSan };
     },
     action: async (context, state, condition) => {
+      if (condition.request.kind === 'prompt') {
+        return { changed: false, code: 'SAN_PROMPT' };
+      }
+
       if (condition.request.kind === 'write') {
         return {
           changed: true,
@@ -89,7 +101,9 @@ function createSanCommand() {
           }
         : { changed: false, code: 'SAN_MISSING' };
     },
-    reply: async outcome => {
+    reply: async (outcome, context, state, authorization = {}) => {
+      const isAdmin = authorization.isAdmin === true;
+
       if (outcome.code === 'PERMISSION_DENIED') {
         return createDefaultResult(SAN_MESSAGES.permissionDenied);
       }
@@ -109,13 +123,36 @@ function createSanCommand() {
         return createDefaultResult(SAN_MESSAGES.saveError);
       }
 
+      if (outcome.code === 'SAN_PROMPT') {
+        return createTextResult(SAN_MESSAGES.venuePrompt, [], {
+          input: { command: 'san' },
+        });
+      }
+
       if (outcome.code === 'SAN_MISSING') {
-        return createDefaultResult(SAN_MESSAGES.noSan);
+        return isAdmin
+          ? createTextResult(SAN_MESSAGES.adminMissing, [], {
+              input: { command: 'san' },
+            })
+          : createDefaultResult(SAN_MESSAGES.noSan);
       }
 
       if (outcome.code === 'SAN_CURRENT') {
-        return createAnnouncementResult(
-          SAN_MESSAGES.current.replace('{value}', outcome.venue)
+        if (!isAdmin) {
+          return createAnnouncementResult(
+            SAN_MESSAGES.current.replace('{value}', outcome.venue)
+          );
+        }
+
+        return createTextResult(
+          SAN_MESSAGES.adminCurrent.replace('{value}', outcome.venue),
+          [
+            {
+              id: 'san_edit',
+              label: '✏️ Đổi sân',
+              command: '/san --prompt',
+            },
+          ]
         );
       }
 

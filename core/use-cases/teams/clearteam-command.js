@@ -163,11 +163,13 @@ function createConfirmationActions(mode) {
       id: `clearteam_confirm_${mode}`,
       label: '✅ Xác nhận',
       command: `/clearteam ${mode} confirm`,
+      row: 'confirm',
     },
     {
       id: `clearteam_cancel_${mode}`,
-      label: 'Hủy',
+      label: '❌ Hủy',
       command: `/clearteam ${mode} cancel`,
+      row: 'confirm',
     },
   ];
 }
@@ -194,6 +196,7 @@ function createSelectionActions(entries, request) {
       id: `clearteam_page_${request.mode}_${request.teamType}_${pageIndex}`,
       label: '< Trước',
       command: `${commandPrefix} page ${pageIndex}`,
+      row: 'page',
     });
   }
 
@@ -202,6 +205,7 @@ function createSelectionActions(entries, request) {
       id: `clearteam_page_${request.mode}_${request.teamType}_${pageIndex + 2}`,
       label: 'Tiếp >',
       command: `${commandPrefix} page ${pageIndex + 2}`,
+      row: 'page',
     });
   }
 

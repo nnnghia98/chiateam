@@ -65,6 +65,7 @@ function createSelectionActions(entries, pageIndex) {
       id: `editbench_page_${currentPage}`,
       label: '< Trước',
       command: `/editbench page ${currentPage}`,
+      row: 'page',
     });
   }
 
@@ -73,6 +74,7 @@ function createSelectionActions(entries, pageIndex) {
       id: `editbench_page_${currentPage + 2}`,
       label: 'Tiếp >',
       command: `/editbench page ${currentPage + 2}`,
+      row: 'page',
     });
   }
 

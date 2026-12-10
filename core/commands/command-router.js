@@ -92,6 +92,13 @@ function createCommandRouter({
         context,
         requiredPermission
       );
+      let isAdmin = hasPermission && requiredPermission === 'admin';
+
+      if (hasPermission && definition.needsAdminFlag === true && !isAdmin) {
+        isAdmin = await activePermissionPolicy.isAllowed(context, 'admin');
+      }
+
+      const authorization = Object.freeze({ isAdmin, requiredPermission });
 
       if (!hasPermission) {
         const outcome = {
@@ -102,7 +109,7 @@ function createCommandRouter({
           requiredPermission,
         };
         const result = createCommandResult(
-          await definition.reply(outcome, context, {})
+          await definition.reply(outcome, context, {}, authorization)
         );
 
         return Object.freeze({
@@ -126,7 +133,7 @@ function createCommandRouter({
           error,
         };
         const result = createCommandResult(
-          await definition.reply(outcome, context, state)
+          await definition.reply(outcome, context, state, authorization)
         );
 
         return Object.freeze({
@@ -137,7 +144,7 @@ function createCommandRouter({
       }
 
       const condition = requireConditionResult(
-        await definition.condition(context, state)
+        await definition.condition(context, state, authorization)
       );
       let outcome;
 
@@ -150,7 +157,7 @@ function createCommandRouter({
         };
       } else {
         const action = requireActionResult(
-          await definition.action(context, state, condition)
+          await definition.action(context, state, condition, authorization)
         );
 
         if (action.changed === true) {
@@ -172,7 +179,8 @@ function createCommandRouter({
                   error,
                 },
                 context,
-                state
+                state,
+                authorization
               )
             );
 
@@ -194,7 +202,7 @@ function createCommandRouter({
       }
 
       const result = createCommandResult(
-        await definition.reply(outcome, context, state)
+        await definition.reply(outcome, context, state, authorization)
       );
 
       return Object.freeze({

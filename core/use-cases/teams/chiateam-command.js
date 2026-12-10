@@ -28,7 +28,7 @@ const CHIATEAM_MESSAGES = Object.freeze({
   usage: '⚠️ Lựa chọn chia team không hợp lệ.',
   permissionDenied: '⛔ Chỉ admin mới có quyền.',
   allAssigned:
-    '⚠️ Tất cả member đã có team rồi. Hãy dùng nút Xoá khỏi team để reset.',
+    '⚠️ Tất cả member đã có team rồi. Hãy dùng nút Xóa khỏi team để reset.',
   notEnough: '❗ Không đủ người để chia 2 team.',
   notEnoughThree: '❗ Cần ít nhất 3 người để chia 3 team.',
   manifestConflict:

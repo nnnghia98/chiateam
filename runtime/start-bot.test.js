@@ -1031,7 +1031,7 @@ test('bot runtime clears manifests through a confirmed Telegram action', async (
     'core:cmd:clearmanifests confirm'
   );
   assert.equal(
-    confirmationButtons[1][0].callback_data,
+    confirmationButtons[0][1].callback_data,
     'core:cmd:clearmanifests cancel'
   );
   const confirmCallback = confirmationButtons[0][0].callback_data;
@@ -1753,6 +1753,7 @@ test('Telegram runtime routes the complete shared command catalog', async () => 
     '/sync',
     '/clearvote confirm',
     '/reset',
+    '/reset confirm',
   ];
 
   for (const command of commands) {
@@ -1767,7 +1768,8 @@ test('Telegram runtime routes the complete shared command catalog', async () => 
   assert.match(bot.sentMessages[4].text, /06\/08\/2026/);
   assert.match(bot.sentMessages[5].text, /ĐÃ ĐỒNG BỘ TỪ VOTE/);
   assert.match(bot.sentMessages[6].text, /Đã đóng và xóa vote/);
-  assert.match(bot.sentMessages[7].text, /ĐÃ RESET/);
+  assert.match(bot.sentMessages[7].text, /Xác nhận reset/);
+  assert.match(bot.sentMessages[8].text, /ĐÃ RESET/);
   assert.deepEqual(bot.stoppedPolls, [{ chatId: '-100999', messageId: 77 }]);
   assert.deepEqual(state.bench, []);
   assert.equal(state.activeVote, null);

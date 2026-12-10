@@ -393,3 +393,45 @@ test('router returns a command reply when state save fails', async () => {
   assert.equal(routed.handled, true);
   assert.equal(routed.result.messages[0].text, 'Could not save bench.');
 });
+
+test('router resolves the admin role for opt-in read commands', async () => {
+  const authorizations = [];
+  const checked = [];
+  const makeRouter = isAdmin =>
+    createCommandRouter({
+      registry: createCommandRegistry([
+        {
+          name: 'san',
+          aliases: [],
+          instruction: {
+            usage: '/san',
+            description: 'Read the venue',
+            permission: 'player',
+          },
+          needsAdminFlag: true,
+          condition: async () => ({ ok: true }),
+          action: async () => ({ changed: false }),
+          reply: async (outcome, context, state, authorization) => {
+            authorizations.push(authorization);
+            return { messages: [{ text: 'ok' }] };
+          },
+        },
+      ]),
+      permissionPolicy: createPermissionPolicy({
+        isAllowed: async (context, permission) => {
+          checked.push(permission);
+          return permission !== 'admin' || isAdmin;
+        },
+      }),
+      stateRepository: createRepository(),
+    });
+
+  await makeRouter(false).run(createContext('san'));
+  await makeRouter(true).run(createContext('san'));
+
+  assert.deepEqual(authorizations, [
+    { isAdmin: false, requiredPermission: 'player' },
+    { isAdmin: true, requiredPermission: 'player' },
+  ]);
+  assert.deepEqual(checked, ['player', 'admin', 'player', 'admin']);
+});

@@ -31,14 +31,30 @@ function formatTelegramMessage(message) {
   }
 
   if (message.actions.length > 0) {
-    options.reply_markup = {
-      inline_keyboard: message.actions.map(action => [
-        {
-          text: action.label,
-          callback_data: getCallbackData(action),
-        },
-      ]),
-    };
+    const rows = [];
+    const groupedRows = new Map();
+
+    for (const action of message.actions) {
+      const button = {
+        text: action.label,
+        callback_data: getCallbackData(action),
+      };
+
+      if (action.row == null) {
+        rows.push([button]);
+        continue;
+      }
+
+      const key = String(action.row);
+      if (!groupedRows.has(key)) {
+        const row = [];
+        groupedRows.set(key, row);
+        rows.push(row);
+      }
+      groupedRows.get(key).push(button);
+    }
+
+    options.reply_markup = { inline_keyboard: rows };
   }
 
   return {

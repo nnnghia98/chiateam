@@ -176,3 +176,44 @@ test('independent /tiennuoc handles invalid state and repository failures', asyn
   assert.equal(loadResult.result.messages[0].text, TIENNUOC_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, TIENNUOC_MESSAGES.saveError);
 });
+
+test('admin /tiennuoc asks for a missing amount or offers an edit button', async () => {
+  const missing = createTiennuocRouter({ state: { tiennuoc: 0 } });
+  const current = createTiennuocRouter({ state: { tiennuoc: 60000 } });
+
+  const missingResult = await missing.router.run(createContext());
+  const currentResult = await current.router.run(createContext());
+
+  assert.equal(
+    missingResult.result.messages[0].text,
+    TIENNUOC_MESSAGES.adminMissing
+  );
+  assert.deepEqual(missingResult.result.messages[0].input, {
+    command: 'tiennuoc',
+    args: [],
+  });
+  assert.equal(
+    currentResult.result.messages[0].text,
+    '🧊 Tiền nước hiện tại: 60.000 VND'
+  );
+  assert.deepEqual(currentResult.result.messages[0].actions, [
+    {
+      id: 'tiennuoc_edit',
+      label: '✏️ Đổi tiền nước',
+      command: '/tiennuoc --prompt',
+    },
+  ]);
+});
+
+test('admin /tiennuoc --prompt opens the amount input without writing', async () => {
+  const { router, saves } = createTiennuocRouter({ state: { tiennuoc: 0 } });
+
+  const routed = await router.run(createContext(['--prompt']));
+
+  assert.equal(routed.result.messages[0].text, TIENNUOC_MESSAGES.amountPrompt);
+  assert.deepEqual(routed.result.messages[0].input, {
+    command: 'tiennuoc',
+    args: [],
+  });
+  assert.deepEqual(saves, []);
+});

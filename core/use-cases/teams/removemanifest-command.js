@@ -152,6 +152,7 @@ function createSelectionActions(manifests, pageIndex) {
       id: `removemanifest_page_${currentPage}`,
       label: '< Trước',
       command: `/removemanifest page ${currentPage}`,
+      row: 'page',
     });
   }
 
@@ -160,6 +161,7 @@ function createSelectionActions(manifests, pageIndex) {
       id: `removemanifest_page_${currentPage + 2}`,
       label: 'Tiếp >',
       command: `/removemanifest page ${currentPage + 2}`,
+      row: 'page',
     });
   }
 

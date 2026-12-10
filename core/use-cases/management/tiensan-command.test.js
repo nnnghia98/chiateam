@@ -176,3 +176,44 @@ test('independent /tiensan handles invalid state and repository failures', async
   assert.equal(loadResult.result.messages[0].text, TIENSAN_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, TIENSAN_MESSAGES.saveError);
 });
+
+test('admin /tiensan asks for a missing amount or offers an edit button', async () => {
+  const missing = createTiensanRouter({ state: { tiensan: 0 } });
+  const current = createTiensanRouter({ state: { tiensan: 500000 } });
+
+  const missingResult = await missing.router.run(createContext());
+  const currentResult = await current.router.run(createContext());
+
+  assert.equal(
+    missingResult.result.messages[0].text,
+    TIENSAN_MESSAGES.adminMissing
+  );
+  assert.deepEqual(missingResult.result.messages[0].input, {
+    command: 'tiensan',
+    args: [],
+  });
+  assert.equal(
+    currentResult.result.messages[0].text,
+    '💰 Tiền sân hiện tại: 500.000 VND'
+  );
+  assert.deepEqual(currentResult.result.messages[0].actions, [
+    {
+      id: 'tiensan_edit',
+      label: '✏️ Đổi tiền sân',
+      command: '/tiensan --prompt',
+    },
+  ]);
+});
+
+test('admin /tiensan --prompt opens the amount input without writing', async () => {
+  const { router, saves } = createTiensanRouter({ state: { tiensan: 0 } });
+
+  const routed = await router.run(createContext(['--prompt']));
+
+  assert.equal(routed.result.messages[0].text, TIENSAN_MESSAGES.amountPrompt);
+  assert.deepEqual(routed.result.messages[0].input, {
+    command: 'tiensan',
+    args: [],
+  });
+  assert.deepEqual(saves, []);
+});

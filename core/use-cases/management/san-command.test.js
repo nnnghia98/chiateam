@@ -134,3 +134,57 @@ test('independent /san handles invalid state and repository failures', async () 
   assert.equal(loadResult.result.messages[0].text, SAN_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, SAN_MESSAGES.saveError);
 });
+
+test('admin /san asks for a missing venue or offers an edit button', async () => {
+  const missing = createSanRouter({ state: { san: null } });
+  const current = createSanRouter({ state: { san: 'Sân số 8' } });
+
+  const missingResult = await missing.router.run(createContext());
+  const currentResult = await current.router.run(createContext());
+
+  assert.equal(
+    missingResult.result.messages[0].text,
+    SAN_MESSAGES.adminMissing
+  );
+  assert.deepEqual(missingResult.result.messages[0].input, {
+    command: 'san',
+    args: [],
+  });
+  assert.equal(
+    currentResult.result.messages[0].text,
+    '🏟️ Sân hiện tại: Sân số 8'
+  );
+  assert.deepEqual(currentResult.result.messages[0].actions, [
+    {
+      id: 'san_edit',
+      label: '✏️ Đổi sân',
+      command: '/san --prompt',
+    },
+  ]);
+});
+
+test('admin /san --prompt opens the venue input without writing', async () => {
+  const { router, saves } = createSanRouter({ state: { san: 'Sân cũ' } });
+
+  const routed = await router.run(createContext(['--prompt']));
+
+  assert.equal(routed.result.messages[0].text, SAN_MESSAGES.venuePrompt);
+  assert.deepEqual(routed.result.messages[0].input, {
+    command: 'san',
+    args: [],
+  });
+  assert.deepEqual(saves, []);
+});
+
+test('admin-only /san prompt is denied to players before loading state', async () => {
+  const { router, saves, getLoadCount } = createSanRouter({
+    state: { san: 'Sân cũ' },
+    isAdmin: false,
+  });
+
+  const routed = await router.run(createContext(['--prompt'], '999'));
+
+  assert.equal(routed.result.messages[0].text, SAN_MESSAGES.permissionDenied);
+  assert.equal(getLoadCount(), 0);
+  assert.deepEqual(saves, []);
+});

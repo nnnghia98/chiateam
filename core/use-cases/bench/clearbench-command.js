@@ -102,6 +102,7 @@ function createSelectionActions(entries, pageIndex) {
       id: `clearbench_page_${currentPage}`,
       label: '⬅️ Trước',
       command: `/clearbench page ${currentPage}`,
+      row: 'page',
     });
   }
 
@@ -110,6 +111,7 @@ function createSelectionActions(entries, pageIndex) {
       id: `clearbench_page_${currentPage + 2}`,
       label: 'Tiếp ➡️',
       command: `/clearbench page ${currentPage + 2}`,
+      row: 'page',
     });
   }
 

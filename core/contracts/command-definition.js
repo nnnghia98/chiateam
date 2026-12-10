@@ -95,6 +95,7 @@ function createCommandDefinition(input = {}) {
     name,
     aliases: Object.freeze(aliases),
     instruction,
+    needsAdminFlag: input.needsAdminFlag === true,
     resolvePermission: createPermissionResolver(
       input.resolvePermission,
       instruction.permission

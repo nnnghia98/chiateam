@@ -90,6 +90,7 @@ test('independent /clearbench lists paginated remove actions', async () => {
     id: 'clearbench_page_2',
     label: 'Tiếp ➡️',
     command: '/clearbench page 2',
+    row: 'page',
   });
   assert.equal(
     firstPage.result.messages[0].actions.at(-1).command,

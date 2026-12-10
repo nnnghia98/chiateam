@@ -90,6 +90,7 @@ test('independent /editbench lists members with paginated actions', async () => 
     id: 'editbench_page_2',
     label: 'Tiếp >',
     command: '/editbench page 2',
+    row: 'page',
   });
   assert.equal(secondPage.result.messages[0].actions[0].label, '11. Player 11');
   assert.equal(secondPage.result.messages[0].actions.at(-1).label, '< Trước');

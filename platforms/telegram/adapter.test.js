@@ -21,6 +21,13 @@ const { createAddCommand } = require('../../core/use-cases/bench/add-command');
 const {
   createTaovoteCommand,
 } = require('../../core/use-cases/management/taovote-command');
+const {
+  createEditpollCommand,
+} = require('../../core/use-cases/management/editpoll-command');
+const {
+  createSanCommand,
+} = require('../../core/use-cases/management/san-command');
+const { createHubCommand } = require('../../core/use-cases/common/hub-command');
 const { createTelegramPermissionPolicy } = require('./permission-policy');
 
 test('unified Telegram routing sends default replies and photos to the configured destination or source', async () => {
@@ -202,8 +209,13 @@ class MockTelegramBot extends EventEmitter {
     this.answeredCallbacks = [];
     this.sentPhotos = [];
     this.editedMessages = [];
+    this.editedMarkups = [];
+    this.deletedMessages = [];
     this.editAttempts = [];
+    this.markupAttempts = [];
     this.editError = null;
+    this.markupError = null;
+    this.deleteError = null;
   }
 
   async sendMessage(chatId, text, options) {
@@ -218,6 +230,26 @@ class MockTelegramBot extends EventEmitter {
 
   async sendPhoto(chatId, photo, options) {
     this.sentPhotos.push({ chatId, photo, options });
+    return { ok: true };
+  }
+
+  async editMessageReplyMarkup(markup, options) {
+    this.markupAttempts.push({ markup, options });
+
+    if (this.markupError) {
+      throw this.markupError;
+    }
+
+    this.editedMarkups.push({ markup, options });
+    return { ok: true, message_id: options.message_id };
+  }
+
+  async deleteMessage(chatId, messageId) {
+    if (this.deleteError) {
+      throw this.deleteError;
+    }
+
+    this.deletedMessages.push({ chatId, messageId });
     return { ok: true };
   }
 
@@ -572,7 +604,7 @@ test('Telegram removes the keyboard when an edit has no actions left', async () 
   assert.deepEqual(bot.sentMessages, []);
 });
 
-test('Telegram member selection edits the menu into the prompt and the reply into the result', async () => {
+test('Telegram keeps the tapped menu and sends a typed prompt as a second message', async () => {
   const bot = new MockTelegramBot();
   const contexts = [];
   const adapter = createTelegramAdapter({
@@ -605,8 +637,29 @@ test('Telegram member selection edits the menu into the prompt and the reply int
     message: {
       chat: { id: 123, type: 'private' },
       message_id: 77,
+      text: '📋 Chọn member:',
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+        ],
+      },
     },
   });
+
+  assert.deepEqual(
+    bot.sentMessages.map(message => message.text),
+    ['✏️ Nhập tên mới cho Minh.']
+  );
+  assert.deepEqual(bot.editedMessages, []);
+  assert.equal(bot.editedMarkups.length, 1);
+  assert.deepEqual(bot.editedMarkups[0].options, {
+    chat_id: '123',
+    message_id: 77,
+  });
+  const backButton = bot.editedMarkups[0].markup.inline_keyboard.at(-1)[0];
+  assert.equal(backButton.text, '◀️ Quay lại');
+  assert.match(backButton.callback_data, /^ib:/);
+  assert.ok(backButton.callback_data.length <= 64);
 
   assert.equal(
     await adapter.handleEvent({
@@ -617,21 +670,273 @@ test('Telegram member selection edits the menu into the prompt and the reply int
     true
   );
 
-  assert.deepEqual(bot.sentMessages, []);
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
   assert.deepEqual(
     bot.editedMessages.map(message => ({
       text: message.text,
       messageId: message.options.message_id,
     })),
-    [
-      { text: '✏️ Nhập tên mới cho Minh.', messageId: 77 },
-      { text: '✅ Đã đổi tên: Minh → Nam', messageId: 77 },
-    ]
+    [{ text: '✅ Đã đổi tên: Minh → Nam', messageId: 77 }]
   );
   assert.deepEqual(bot.editedMessages[0].options.reply_markup, {
     inline_keyboard: [],
   });
   assert.deepEqual(contexts[1].args, ['2', 'Nam']);
+});
+
+test('Telegram Back removes the temporary prompt and restores the menu', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới:', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        return { handled: true, result: createTextResult('Saved') };
+      },
+    },
+  });
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 77,
+    text: '📋 Chọn member:',
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+      ],
+    },
+  };
+  const from = createEvent().from;
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menu,
+  });
+  const back = bot.editedMarkups[0].markup.inline_keyboard.at(-1)[0];
+
+  assert.equal(
+    await adapter.handleAction({
+      id: 'back',
+      data: back.callback_data,
+      from,
+      message: menu,
+    }),
+    true
+  );
+
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, menu.reply_markup);
+  assert.equal(await adapter.handleEvent(typedEvent('Nam')), false);
+});
+
+test('Telegram dismisses a temporary prompt when another menu button is tapped', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        if (context.args[0] === 'page') {
+          return {
+            handled: true,
+            result: createTextResult('Trang 2', [
+              { id: 'next', label: 'Tiếp >', command: '/editbench page 3' },
+            ]),
+          };
+        }
+
+        return {
+          handled: true,
+          result: createTextResult('✏️ Nhập tên mới:', [], {
+            input: { command: 'editbench', args: ['2'] },
+          }),
+        };
+      },
+    },
+  });
+  const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+  const from = createEvent().from;
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menu,
+  });
+  await adapter.handleAction({
+    id: 'page',
+    data: 'core:cmd:editbench page 2',
+    from,
+    message: menu,
+  });
+
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
+  assert.match(bot.editedMessages.at(-1).text, /Trang 2/);
+  assert.equal(await adapter.handleEvent(typedEvent('Nam')), false);
+});
+
+test('Telegram dismisses a temporary prompt when a typed command starts', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        if (context.command === 'bench') {
+          return { handled: true, result: createTextResult('Bench') };
+        }
+
+        if (context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới:', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        return { handled: true, result: createTextResult('Saved') };
+      },
+    },
+  });
+
+  await adapter.handleEvent(typedEvent('/editbench'));
+  assert.equal(bot.sentMessages.length, 1);
+
+  await adapter.handleEvent(typedEvent('/bench'));
+
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
+  assert.equal(await adapter.handleEvent(typedEvent('Nam')), false);
+});
+
+test('Telegram survives missing or failing deleteMessage cleanup', async () => {
+  for (const mode of ['missing', 'failing']) {
+    const bot = new MockTelegramBot();
+    const adapter = createTelegramAdapter({
+      bot,
+      router: {
+        async run(context) {
+          if (context.args.length === 1) {
+            return {
+              handled: true,
+              result: createTextResult('✏️ Nhập tên mới:', [], {
+                input: { command: 'editbench', args: ['2'] },
+              }),
+            };
+          }
+
+          return { handled: true, result: createTextResult('Saved') };
+        },
+      },
+    });
+    const menu = { chat: { id: 123, type: 'private' }, message_id: 77 };
+
+    await adapter.handleAction({
+      id: `select-${mode}`,
+      data: 'core:cmd:editbench 2',
+      from: createEvent().from,
+      message: menu,
+    });
+
+    if (mode === 'missing') {
+      bot.deleteMessage = undefined;
+    } else {
+      bot.deleteError = new Error('message to delete not found');
+    }
+
+    assert.equal(await adapter.handleEvent(typedEvent('Nam')), true, mode);
+    assert.match(bot.editedMessages.at(-1).text, /Saved/, mode);
+  }
+});
+
+test('Telegram keeps short choices on inline buttons without a second message', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async () => ({
+        handled: true,
+        result: createTextResult('Chọn đội:', [
+          { id: 'home', label: 'HOME', command: '/chiateam home' },
+          { id: 'away', label: 'AWAY', command: '/chiateam away' },
+        ]),
+      }),
+    },
+  });
+
+  await adapter.handleAction({
+    id: 'choice',
+    data: 'core:cmd:chiateam',
+    from: createEvent().from,
+    message: { chat: { id: 123, type: 'private' }, message_id: 88 },
+  });
+
+  assert.deepEqual(bot.sentMessages, []);
+  assert.equal(bot.editedMessages.length, 1);
+  assert.match(bot.editedMessages[0].text, /Chọn đội/);
+  assert.equal(
+    bot.editedMessages[0].options.reply_markup.inline_keyboard.flat().length,
+    2
+  );
+  assert.deepEqual(bot.deletedMessages, []);
+  assert.deepEqual(bot.editedMarkups, []);
+});
+
+test('Telegram group prompts stay temporary and keep the shared menu intact', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới:', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        return { handled: true, result: createTextResult('Saved') };
+      },
+    },
+  });
+  const menu = {
+    chat: { id: -456, type: 'supergroup' },
+    message_thread_id: 10,
+    message_id: 77,
+  };
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from: createEvent().from,
+    message: menu,
+  });
+  assert.deepEqual(bot.editedMarkups, []);
+
+  assert.equal(
+    await adapter.handleEvent({
+      ...createEvent('Nam'),
+      chat: { id: -456, type: 'supergroup' },
+      message_thread_id: 10,
+    }),
+    true
+  );
+
+  assert.deepEqual(
+    bot.sentMessages.map(message => message.text),
+    ['✏️ Nhập tên mới:', 'Saved']
+  );
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '-456', messageId: 1 }]);
+  assert.deepEqual(bot.editedMessages, []);
 });
 
 test('Telegram posts a new message when a tap reply cannot replace the tapped one', async () => {
@@ -935,7 +1240,7 @@ test('Telegram edits keep the rendered MarkdownV2 text', async () => {
   assert.deepEqual(bot.sentMessages, []);
 });
 
-test('Telegram edits an invalid name retry into the same prompt and drops an expired reply', async () => {
+test('Telegram replaces an invalid retry prompt and drops an expired reply', async () => {
   const bot = new MockTelegramBot();
   let clock = 1000;
   const adapter = createTelegramAdapter({
@@ -988,20 +1293,26 @@ test('Telegram edits an invalid name retry into the same prompt and drops an exp
   assert.equal(await adapter.handleEvent(typed('Nam')), true);
 
   assert.deepEqual(
-    bot.editedMessages.map(message => message.text),
+    bot.sentMessages.map(message => message.text),
     [
       '✏️ Nhập tên mới cho Minh.',
       '⚠️ Tên mới không hợp lệ.\n\n✏️ Nhập tên mới cho Minh.',
-      '✅ Đã đổi tên: Minh → Nam',
     ]
+  );
+  assert.deepEqual(bot.deletedMessages, [
+    { chatId: '123', messageId: 1 },
+    { chatId: '123', messageId: 2 },
+  ]);
+  assert.deepEqual(
+    bot.editedMessages.map(message => message.text),
+    ['✅ Đã đổi tên: Minh → Nam']
   );
   assert.deepEqual(
     bot.editedMessages.map(message => message.options.message_id),
-    [77, 77, 77]
+    [77]
   );
 
-  // The bubble now shows a result, so a tap cannot replace it: the new prompt
-  // arrives as its own message.
+  // The linked menu now shows a result, so the next tap arms a fresh prompt.
   await adapter.handleAction({
     id: 'select-again',
     data: 'core:cmd:editbench 2',
@@ -1010,7 +1321,11 @@ test('Telegram edits an invalid name retry into the same prompt and drops an exp
   });
   assert.deepEqual(
     bot.sentMessages.map(message => message.text),
-    ['✏️ Nhập tên mới cho Minh.']
+    [
+      '✏️ Nhập tên mới cho Minh.',
+      '⚠️ Tên mới không hợp lệ.\n\n✏️ Nhập tên mới cho Minh.',
+      '✏️ Nhập tên mới cho Minh.',
+    ]
   );
 
   const editsBeforeExpiry = bot.editedMessages.length;
@@ -1243,13 +1558,18 @@ test('Telegram keeps a prompt input keyed to the chat it actually reached', asyn
   );
 
   assert.deepEqual(contexts[1], ['2', 'Nam']);
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
   assert.deepEqual(
-    bot.editedMessages.map(message => ({
+    bot.sentMessages.map(message => ({
       text: message.text,
       messageId: message.options.message_id,
     })),
-    [{ text: '✅ Đã đổi tên: Minh → Nam', messageId: 1 }]
+    [
+      { text: '✏️ Nhập tên mới cho Minh.', messageId: undefined },
+      { text: '✅ Đã đổi tên: Minh → Nam', messageId: undefined },
+    ]
   );
+  assert.deepEqual(bot.editedMessages, []);
 });
 
 test('Telegram compose confirmations keep reporting when another tap lands', async () => {
@@ -1370,12 +1690,13 @@ test('Telegram keeps a newer prompt answerable while a compose confirmation fini
   assert.deepEqual(contexts.at(-1), ['2', 'Nam']);
   assert.deepEqual(
     bot.sentMessages.map(message => message.text),
-    ['📤 Đã gửi 3 tin nhắn.']
+    ['✏️ Nhập tên mới cho Minh.', '📤 Đã gửi 3 tin nhắn.']
   );
   assert.deepEqual(
     bot.editedMessages.map(message => message.text),
-    ['✏️ Nhập tên mới cho Minh.', '✅ Đã đổi tên: Minh → Nam']
+    ['✅ Đã đổi tên: Minh → Nam']
   );
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
 });
 
 test('Telegram keeps an applied rename when a blocked tap arrives', async () => {
@@ -1740,7 +2061,7 @@ function benchTap(adapter, chat, messageId, number) {
   });
 }
 
-test('Telegram skips a queued prompt edit once a newer tap is admitted', async () => {
+test('Telegram skips a superseded prompt once a newer tap is admitted', async () => {
   const bot = new MockTelegramBot();
   const contexts = [];
   const adapter = createTelegramAdapter({
@@ -1783,15 +2104,10 @@ test('Telegram skips a queued prompt edit once a newer tap is admitted', async (
   await page;
   await pickM2;
 
+  assert.ok(!bot.sentMessages.some(message => /cho M2/.test(message.text)));
+  assert.ok(bot.sentMessages.some(message => /cho M3/.test(message.text)));
   assert.ok(
-    !bot.editedMessages.some(
-      message => message.options.message_id === 1 && /cho M2/.test(message.text)
-    )
-  );
-  assert.ok(
-    bot.editedMessages.some(
-      message => message.options.message_id === 2 && /cho M3/.test(message.text)
-    )
+    !bot.editedMessages.some(message => /cho M[23]/.test(message.text))
   );
 });
 
@@ -1877,7 +2193,7 @@ test('Telegram does not deliver a retry prompt from a superseded reply', async (
   assert.deepEqual(contexts.at(-1), ['3', 'Ten Moi']);
 });
 
-test('Telegram arms a late prompt sent as a new message', async () => {
+test('Telegram keeps the newer prompt when a late prompt lands as a new message', async () => {
   const bot = new MockTelegramBot();
   const contexts = [];
   const adapter = createTelegramAdapter({
@@ -1921,22 +2237,24 @@ test('Telegram arms a late prompt sent as a new message', async () => {
   const prompts = bot.sentMessages
     .map((message, index) => ({ ...message, messageId: index + 1 }))
     .filter(message => /Nhập tên mới cho/.test(message.text));
+  const m2Prompt = prompts.find(message => /cho M2/.test(message.text));
   const m3Prompt = prompts.find(message => /cho M3/.test(message.text));
-  assert.ok(prompts.some(message => /cho M2/.test(message.text)));
+  assert.ok(m2Prompt);
+  assert.ok(m3Prompt);
 
   await adapter.handleEvent(
     groupTyped('Old', {
-      message_id: m3Prompt.messageId,
+      message_id: m2Prompt.messageId,
       from: { id: 9, is_bot: true },
     })
   );
   assert.match(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
 
   await adapter.handleEvent(groupTyped('Ten Moi'));
-  assert.deepEqual(contexts.at(-1), ['2', 'Ten Moi']);
+  assert.deepEqual(contexts.at(-1), ['3', 'Ten Moi']);
 });
 
-test('Telegram warns about a prompt edit that landed after being superseded', async () => {
+test('Telegram warns about a prompt message that landed after being superseded', async () => {
   const bot = new MockTelegramBot();
   const contexts = [];
   const adapter = createTelegramAdapter({
@@ -1948,7 +2266,7 @@ test('Telegram warns about a prompt edit that landed after being superseded', as
   await adapter.handleEvent(typedEvent('/editbench'));
   await adapter.handleEvent(typedEvent('/editbench'));
 
-  const edit = bot.editMessageText.bind(bot);
+  const send = bot.sendMessage.bind(bot);
   let releaseM2;
   let m2Started;
   const m2Gate = new Promise(resolve => {
@@ -1957,13 +2275,13 @@ test('Telegram warns about a prompt edit that landed after being superseded', as
   const m2StartedPromise = new Promise(resolve => {
     m2Started = resolve;
   });
-  bot.editMessageText = async (text, options) => {
-    if (options.message_id === 1 && /cho M2/.test(text)) {
+  bot.sendMessage = async (chatId, text, options) => {
+    if (/cho M2/.test(text)) {
       m2Started();
       await m2Gate;
     }
 
-    return edit(text, options);
+    return send(chatId, text, options);
   };
 
   const pickM2 = benchTap(adapter, privateChat, 1, 2);
@@ -1972,8 +2290,19 @@ test('Telegram warns about a prompt edit that landed after being superseded', as
   releaseM2();
   await pickM2;
 
+  const prompts = bot.sentMessages
+    .map((message, index) => ({ ...message, messageId: index + 1 }))
+    .filter(message => /Nhập tên mới cho/.test(message.text));
+  const m2Prompt = prompts.find(message => /cho M2/.test(message.text));
+  const m3Prompt = prompts.find(message => /cho M3/.test(message.text));
+  assert.ok(m2Prompt);
+  assert.ok(m3Prompt);
+
   await adapter.handleEvent(
-    typedEvent('Old', { message_id: 1, from: { id: 9, is_bot: true } })
+    typedEvent('Old', {
+      message_id: m2Prompt.messageId,
+      from: { id: 9, is_bot: true },
+    })
   );
   assert.match(bot.sentMessages.at(-1).text, /Câu hỏi này đã cũ/);
 
@@ -2019,7 +2348,7 @@ test('Telegram keeps a retry when the pause gate rejects a tap', async () => {
   await retry;
 
   assert.ok(
-    bot.editedMessages.some(message => /không hợp lệ/.test(message.text))
+    bot.sentMessages.some(message => /không hợp lệ/.test(message.text))
   );
 
   await adapter.handleEvent(typedEvent('Ten Moi'));
@@ -2351,7 +2680,7 @@ test('Telegram group clearpoll keeps the confirmation result separate', async ()
   runtime.stop();
 });
 
-test('Telegram private add and taopoll prompts edit in place', async () => {
+test('Telegram keeps private add and taopoll menus while prompting', async () => {
   const add = createFlowRuntime();
   const addMenu = { chat: { id: 123, type: 'private' }, message_id: 60 };
   const from = createEvent().from;
@@ -2367,11 +2696,11 @@ test('Telegram private add and taopoll prompts edit in place', async () => {
     from,
     message: addMenu,
   });
-  assert.match(add.bot.editedMessages[0].text, /Nhập tên cầu ngoài/);
+  assert.match(add.bot.sentMessages[0].text, /Nhập tên cầu ngoài/);
 
   assert.equal(await add.runtime.adapter.handleEvent(typed('Nam')), true);
-  assert.match(add.bot.editedMessages[1].text, /Đã thêm 1 member/);
-  assert.deepEqual(add.bot.sentMessages, []);
+  assert.match(add.bot.editedMessages[0].text, /Đã thêm 1 member/);
+  assert.deepEqual(add.bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
   add.runtime.stop();
 
   const poll = createFlowRuntime({ activeVote: null });
@@ -2383,15 +2712,733 @@ test('Telegram private add and taopoll prompts edit in place', async () => {
     from,
     message: pollMenu,
   });
-  assert.match(poll.bot.editedMessages[0].text, /Nhập câu hỏi cho vote/);
+  assert.match(poll.bot.sentMessages[0].text, /Nhập câu hỏi cho vote/);
 
   assert.equal(
     await poll.runtime.adapter.handleEvent(typed('Sân A 20h')),
     true
   );
-  assert.match(poll.bot.editedMessages[1].text, /Đã tạo vote: Sân A 20h/);
-  assert.deepEqual(poll.bot.sentMessages, []);
+  assert.match(poll.bot.editedMessages[0].text, /Đã tạo vote: Sân A 20h/);
+  assert.deepEqual(poll.bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
   poll.runtime.stop();
+});
+
+test('Telegram editpoll question keeps its menu, adds Back, and restores it', async () => {
+  const { runtime, bot } = createFlowRuntime();
+  const from = createEvent().from;
+  const message = {
+    chat: { id: 123, type: 'private' },
+    message_id: 80,
+    text: '🗳️ QUẢN LÝ POLL',
+    reply_markup: { inline_keyboard: [] },
+  };
+
+  await runtime.adapter.handleAction({
+    id: 'open',
+    data: 'core:cmd:editpoll',
+    from,
+    message,
+  });
+  const menuMarkup = bot.editedMessages[0].options.reply_markup;
+  const questionButton = menuMarkup.inline_keyboard
+    .flat()
+    .find(button => button.callback_data === 'core:cmd:editpoll question');
+  assert.ok(questionButton);
+  const menu = { ...message, reply_markup: menuMarkup };
+
+  await runtime.adapter.handleAction({
+    id: 'question',
+    data: questionButton.callback_data,
+    from,
+    message: menu,
+  });
+  assert.match(bot.sentMessages[0].text, /Nhập câu hỏi mới/);
+  const back = bot.editedMarkups
+    .at(-1)
+    .markup.inline_keyboard.flat()
+    .find(button => button.text === '◀️ Quay lại');
+  assert.ok(back);
+
+  await runtime.adapter.handleAction({
+    id: 'back',
+    data: back.callback_data,
+    from,
+    message: menu,
+  });
+  assert.deepEqual(bot.deletedMessages.at(-1), {
+    chatId: '123',
+    messageId: 1,
+  });
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, menuMarkup);
+
+  await runtime.adapter.handleAction({
+    id: 'question-again',
+    data: questionButton.callback_data,
+    from,
+    message: menu,
+  });
+  assert.equal(
+    await runtime.adapter.handleEvent({
+      ...createEvent('Sân B 21h'),
+      chat: { id: 123, type: 'private' },
+      message_thread_id: undefined,
+    }),
+    true
+  );
+  assert.match(bot.editedMessages.at(-1).text, /Đã cập nhật câu hỏi poll/);
+  assert.deepEqual(bot.deletedMessages.at(-1), {
+    chatId: '123',
+    messageId: 2,
+  });
+  runtime.stop();
+});
+
+test('Telegram editpoll add keeps two choices inline before the name prompt', async () => {
+  const { runtime, bot, store } = createFlowRuntime();
+  const from = createEvent().from;
+  const message = {
+    chat: { id: 123, type: 'private' },
+    message_id: 81,
+    text: '🗳️ QUẢN LÝ POLL',
+    reply_markup: { inline_keyboard: [] },
+  };
+
+  await runtime.adapter.handleAction({
+    id: 'open',
+    data: 'core:cmd:editpoll',
+    from,
+    message,
+  });
+  const rootMarkup = bot.editedMessages[0].options.reply_markup;
+  const addButton = rootMarkup.inline_keyboard
+    .flat()
+    .find(button => button.callback_data === 'core:cmd:editpoll add');
+  assert.ok(addButton);
+  const rootMenu = { ...message, reply_markup: rootMarkup };
+
+  await runtime.adapter.handleAction({
+    id: 'add',
+    data: addButton.callback_data,
+    from,
+    message: rootMenu,
+  });
+  const choiceMarkup = bot.editedMessages[1].options.reply_markup;
+  assert.equal(choiceMarkup.inline_keyboard.flat().length, 2);
+  assert.deepEqual(bot.sentMessages, []);
+  const choiceButton = choiceMarkup.inline_keyboard
+    .flat()
+    .find(button => /add-choice .* 1$/.test(button.callback_data));
+  assert.ok(choiceButton);
+  const choiceMenu = { ...message, reply_markup: choiceMarkup };
+
+  await runtime.adapter.handleAction({
+    id: 'choice',
+    data: choiceButton.callback_data,
+    from,
+    message: choiceMenu,
+  });
+  assert.match(bot.sentMessages[0].text, /Nhập tên người cần thêm/);
+  const back = bot.editedMarkups
+    .at(-1)
+    .markup.inline_keyboard.flat()
+    .find(button => button.text === '◀️ Quay lại');
+  assert.ok(back);
+
+  await runtime.adapter.handleAction({
+    id: 'back',
+    data: back.callback_data,
+    from,
+    message: choiceMenu,
+  });
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, choiceMarkup);
+  assert.deepEqual(bot.deletedMessages.at(-1), {
+    chatId: '123',
+    messageId: 1,
+  });
+
+  await runtime.adapter.handleAction({
+    id: 'choice-again',
+    data: choiceButton.callback_data,
+    from,
+    message: choiceMenu,
+  });
+  assert.equal(
+    await runtime.adapter.handleEvent({
+      ...createEvent('Khách A'),
+      chat: { id: 123, type: 'private' },
+      message_thread_id: undefined,
+    }),
+    true
+  );
+  assert.match(bot.editedMessages.at(-1).text, /Đã thêm Khách A/);
+  assert.ok(
+    Object.values(store.activeVote.votes).some(
+      voter => voter.name === 'Khách A' && voter.choice === '1'
+    )
+  );
+  runtime.stop();
+});
+
+test('Telegram rejects Back tokens from another actor, chat, or message', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        if (context.args.length === 1) {
+          return {
+            handled: true,
+            result: createTextResult('✏️ Nhập tên mới:', [], {
+              input: { command: 'editbench', args: ['2'] },
+            }),
+          };
+        }
+
+        return { handled: true, result: createTextResult('Saved') };
+      },
+    },
+  });
+  const from = createEvent().from;
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 77,
+    text: '📋 Menu',
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+      ],
+    },
+  };
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menu,
+  });
+  const back = bot.editedMarkups.at(-1).markup.inline_keyboard.at(-1)[0];
+  assert.match(back.callback_data, /^ib:[0-9a-f]{12}$/);
+
+  const attempts = [
+    {
+      id: 'other-actor',
+      from: { ...from, id: 999 },
+      message: menu,
+    },
+    {
+      id: 'other-chat',
+      from,
+      message: { ...menu, chat: { id: 124, type: 'private' } },
+    },
+    {
+      id: 'other-message',
+      from,
+      message: { ...menu, message_id: 78 },
+    },
+  ];
+
+  for (const attempt of attempts) {
+    assert.equal(
+      await adapter.handleAction({
+        id: attempt.id,
+        data: back.callback_data,
+        from: attempt.from,
+        message: attempt.message,
+      }),
+      true
+    );
+    assert.deepEqual(bot.deletedMessages, [], attempt.id);
+    assert.equal(bot.editedMarkups.length, 1, attempt.id);
+  }
+
+  assert.equal(
+    await adapter.handleAction({
+      id: 'owner-back',
+      data: back.callback_data,
+      from,
+      message: menu,
+    }),
+    true
+  );
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, menu.reply_markup);
+});
+
+test('Telegram never stacks Back buttons when prompts change on one menu', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        return {
+          handled: true,
+          result: createTextResult(`✏️ Nhập tên cho ${context.args[1]}:`, [], {
+            input: { command: 'editbench', args: context.args },
+          }),
+        };
+      },
+    },
+  });
+  const from = createEvent().from;
+  const originalMarkup = {
+    inline_keyboard: [
+      [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+      [{ text: '3. Nam', callback_data: 'core:cmd:editbench 3' }],
+    ],
+  };
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 77,
+    text: '📋 Menu',
+    reply_markup: originalMarkup,
+  };
+
+  await adapter.handleAction({
+    id: 'select-a',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menu,
+  });
+  const menuWithA = {
+    ...menu,
+    reply_markup: bot.editedMarkups.at(-1).markup,
+  };
+
+  await adapter.handleAction({
+    id: 'select-b',
+    data: 'core:cmd:editbench 3',
+    from,
+    message: menuWithA,
+  });
+  const menuWithB = {
+    ...menu,
+    reply_markup: bot.editedMarkups.at(-1).markup,
+  };
+  const backRows = menuWithB.reply_markup.inline_keyboard.filter(row =>
+    row.some(button => /^ib:/.test(button.callback_data))
+  );
+  assert.equal(backRows.length, 1);
+  assert.deepEqual(
+    menuWithB.reply_markup.inline_keyboard.slice(0, 2),
+    originalMarkup.inline_keyboard
+  );
+
+  const back = backRows[0][0];
+  await adapter.handleAction({
+    id: 'back-b',
+    data: back.callback_data,
+    from,
+    message: menuWithB,
+  });
+
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, originalMarkup);
+});
+
+test('Telegram keeps a newer Back button through a deferred old deletion', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        return {
+          handled: true,
+          result: createTextResult(`✏️ Nhập tên cho ${context.args[1]}:`, [], {
+            input: { command: 'editbench', args: context.args },
+          }),
+        };
+      },
+    },
+  });
+  const from = createEvent().from;
+  const originalMarkup = {
+    inline_keyboard: [
+      [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+      [{ text: '3. Nam', callback_data: 'core:cmd:editbench 3' }],
+    ],
+  };
+  const menuA = {
+    chat: { id: 123, type: 'private' },
+    message_id: 77,
+    text: 'Menu A',
+    reply_markup: originalMarkup,
+  };
+
+  await adapter.handleAction({
+    id: 'select-a',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menuA,
+  });
+  const backA = bot.editedMarkups.at(-1).markup.inline_keyboard.at(-1)[0];
+  const menuWithA = {
+    ...menuA,
+    reply_markup: bot.editedMarkups.at(-1).markup,
+  };
+
+  // Force the text fallback so a stale restore would also rewrite the menu.
+  bot.editMessageReplyMarkup = undefined;
+  const deleteMessage = bot.deleteMessage.bind(bot);
+  let releaseDelete;
+  let deleteStarted;
+  const deleteGate = new Promise(resolve => {
+    releaseDelete = resolve;
+  });
+  const deleteStartedPromise = new Promise(resolve => {
+    deleteStarted = resolve;
+  });
+  bot.deleteMessage = async (chatId, messageId) => {
+    deleteStarted();
+    await deleteGate;
+    return deleteMessage(chatId, messageId);
+  };
+
+  const oldBack = adapter.handleAction({
+    id: 'back-a',
+    data: backA.callback_data,
+    from,
+    message: menuWithA,
+  });
+  await deleteStartedPromise;
+
+  await adapter.handleAction({
+    id: 'select-b',
+    data: 'core:cmd:editbench 3',
+    from,
+    message: { ...menuWithA, text: 'Menu B' },
+  });
+
+  releaseDelete();
+  await oldBack;
+
+  const lastEdit = bot.editedMessages.at(-1);
+  const lastRow = lastEdit.options.reply_markup.inline_keyboard.at(-1)[0];
+  assert.equal(lastEdit.text, 'Menu B');
+  assert.match(lastRow.callback_data, /^ib:/);
+  assert.equal(
+    bot.editedMessages.filter(message => message.text === 'Menu A').length,
+    0
+  );
+
+  await adapter.handleAction({
+    id: 'back-b',
+    data: lastRow.callback_data,
+    from,
+    message: { ...menuWithA, text: 'Menu B' },
+  });
+  assert.deepEqual(
+    bot.editedMessages.at(-1).options.reply_markup,
+    originalMarkup
+  );
+});
+
+test('Telegram rejects an expired Back token without touching the menu', async () => {
+  const bot = new MockTelegramBot();
+  let clock = 1000;
+  const adapter = createTelegramAdapter({
+    bot,
+    now: () => clock,
+    interactionTtlMs: 1000,
+    router: {
+      async run() {
+        return {
+          handled: true,
+          result: createTextResult('✏️ Nhập tên mới:', [], {
+            input: { command: 'editbench', args: ['2'] },
+          }),
+        };
+      },
+    },
+  });
+  const from = createEvent().from;
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 77,
+    text: '📋 Menu',
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+      ],
+    },
+  };
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menu,
+  });
+  const back = bot.editedMarkups.at(-1).markup.inline_keyboard.at(-1)[0];
+  const editsBefore = bot.editedMarkups.length;
+  clock += 2000;
+
+  assert.equal(
+    await adapter.handleAction({
+      id: 'expired-back',
+      data: back.callback_data,
+      from,
+      message: menu,
+    }),
+    true
+  );
+  assert.deepEqual(bot.deletedMessages, []);
+  assert.equal(bot.editedMarkups.length, editsBefore);
+});
+
+test('Telegram command gate blocks Back taps while paused', async () => {
+  const bot = new MockTelegramBot();
+  let paused = false;
+  const adapter = createTelegramAdapter({
+    bot,
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: !paused }),
+    },
+    router: {
+      async run() {
+        return {
+          handled: true,
+          result: createTextResult('✏️ Nhập tên mới:', [], {
+            input: { command: 'editbench', args: ['2'] },
+          }),
+        };
+      },
+    },
+  });
+  const from = createEvent().from;
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 77,
+    text: '📋 Menu',
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+      ],
+    },
+  };
+
+  await adapter.handleAction({
+    id: 'select',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menu,
+  });
+  const back = bot.editedMarkups.at(-1).markup.inline_keyboard.at(-1)[0];
+  paused = true;
+
+  assert.equal(
+    await adapter.handleAction({
+      id: 'paused-back',
+      data: back.callback_data,
+      from,
+      message: menu,
+    }),
+    true
+  );
+  assert.match(bot.sentMessages.at(-1).text, /paused/i);
+  assert.deepEqual(bot.deletedMessages, []);
+  assert.equal(bot.editedMarkups.length, 1);
+
+  paused = false;
+  assert.equal(
+    await adapter.handleAction({
+      id: 'resumed-back',
+      data: back.callback_data,
+      from,
+      message: menu,
+    }),
+    true
+  );
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
+});
+
+test('Telegram slow prompt A cannot remove the Back button displayed by B', async () => {
+  const bot = new MockTelegramBot();
+  let releaseA;
+  let aStarted;
+  const aGate = new Promise(resolve => {
+    releaseA = resolve;
+  });
+  const aStartedPromise = new Promise(resolve => {
+    aStarted = resolve;
+  });
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      async run(context) {
+        if (context.args[0] === '2') {
+          aStarted();
+          await aGate;
+        }
+
+        return {
+          handled: true,
+          result: createTextResult(`✏️ Nhập tên cho M${context.args[0]}:`, [], {
+            input: { command: 'editbench', args: context.args },
+          }),
+        };
+      },
+    },
+  });
+  const from = createEvent().from;
+  const originalMarkup = {
+    inline_keyboard: [
+      [{ text: '2. Minh', callback_data: 'core:cmd:editbench 2' }],
+      [{ text: '3. Nam', callback_data: 'core:cmd:editbench 3' }],
+    ],
+  };
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 77,
+    text: '📋 Menu',
+    reply_markup: originalMarkup,
+  };
+
+  const slowA = adapter.handleAction({
+    id: 'slow-a',
+    data: 'core:cmd:editbench 2',
+    from,
+    message: menu,
+  });
+  await aStartedPromise;
+
+  await adapter.handleAction({
+    id: 'fast-b',
+    data: 'core:cmd:editbench 3',
+    from,
+    message: menu,
+  });
+  const menuB = {
+    ...menu,
+    reply_markup: bot.editedMarkups.at(-1).markup,
+  };
+  const backB = menuB.reply_markup.inline_keyboard.at(-1)[0];
+
+  releaseA();
+  await slowA;
+
+  assert.deepEqual(
+    bot.sentMessages.map(message => message.text),
+    ['✏️ Nhập tên cho M3:']
+  );
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, menuB.reply_markup);
+
+  await adapter.handleAction({
+    id: 'back-b',
+    data: backB.callback_data,
+    from,
+    message: menuB,
+  });
+
+  assert.deepEqual(bot.deletedMessages, [{ chatId: '123', messageId: 1 }]);
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, originalMarkup);
+  assert.equal(await adapter.handleEvent(typedEvent('Nam')), false);
+});
+
+test('Telegram san card keeps its menu while the edit prompt is temporary', async () => {
+  const { runtime, bot, store } = createFlowRuntime({ san: 'Sân A' });
+  const from = createEvent().from;
+  const typed = text => ({
+    ...createEvent(text),
+    chat: { id: 123, type: 'private' },
+    message_thread_id: undefined,
+  });
+
+  await runtime.adapter.handleEvent(typed('/san'));
+  const card = bot.sentMessages[0];
+  assert.match(card.text, /Sân hiện tại: Sân A/);
+  const editButton = card.options.reply_markup.inline_keyboard
+    .flat()
+    .find(button => button.callback_data === 'core:cmd:san --prompt');
+  assert.ok(editButton);
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 1,
+    text: card.text,
+    reply_markup: card.options.reply_markup,
+  };
+
+  await runtime.adapter.handleAction({
+    id: 'edit-san',
+    data: editButton.callback_data,
+    from,
+    message: menu,
+  });
+  assert.match(bot.sentMessages[1].text, /Nhập tên sân mới/);
+  const back = bot.editedMarkups.at(-1).markup.inline_keyboard.at(-1)[0];
+  assert.equal(back.text, '◀️ Quay lại');
+
+  await runtime.adapter.handleAction({
+    id: 'back-san',
+    data: back.callback_data,
+    from,
+    message: menu,
+  });
+  assert.deepEqual(bot.deletedMessages.at(-1), {
+    chatId: '123',
+    messageId: 2,
+  });
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, card.options.reply_markup);
+
+  await runtime.adapter.handleAction({
+    id: 'edit-san-again',
+    data: editButton.callback_data,
+    from,
+    message: menu,
+  });
+  assert.equal(await runtime.adapter.handleEvent(typed('Sân B')), true);
+  assert.equal(store.san, 'Sân B');
+  assert.match(bot.editedMessages.at(-1).text, /Đã lưu sân: Sân B/);
+  assert.deepEqual(bot.deletedMessages.at(-1), {
+    chatId: '123',
+    messageId: 3,
+  });
+  runtime.stop();
+});
+
+test('Telegram venue hub routes its edit button through the prompt flow', async () => {
+  const { runtime, bot } = createFlowRuntime({ san: 'Sân A' });
+  const from = createEvent().from;
+  const typed = text => ({
+    ...createEvent(text),
+    chat: { id: 123, type: 'private' },
+    message_thread_id: undefined,
+  });
+
+  await runtime.adapter.handleEvent(typed('🏟️ Sân & Chi phí'));
+  const card = bot.sentMessages[0];
+  assert.match(card.text, /SÂN & CHI PHÍ/);
+  const editButton = card.options.reply_markup.inline_keyboard
+    .flat()
+    .find(button => button.callback_data === 'core:cmd:san --prompt');
+  assert.ok(editButton);
+  const menu = {
+    chat: { id: 123, type: 'private' },
+    message_id: 1,
+    text: card.text,
+    reply_markup: card.options.reply_markup,
+  };
+
+  await runtime.adapter.handleAction({
+    id: 'hub-edit-venue',
+    data: editButton.callback_data,
+    from,
+    message: menu,
+  });
+  assert.match(bot.sentMessages[1].text, /Nhập tên sân mới/);
+  const back = bot.editedMarkups.at(-1).markup.inline_keyboard.at(-1)[0];
+  assert.equal(back.text, '◀️ Quay lại');
+
+  await runtime.adapter.handleAction({
+    id: 'hub-back',
+    data: back.callback_data,
+    from,
+    message: menu,
+  });
+  assert.deepEqual(bot.deletedMessages.at(-1), {
+    chatId: '123',
+    messageId: 2,
+  });
+  assert.deepEqual(bot.editedMarkups.at(-1).markup, card.options.reply_markup);
+  runtime.stop();
 });
 
 function createFlowRuntime(state = {}) {
@@ -2405,6 +3452,7 @@ function createFlowRuntime(state = {}) {
       votes: {},
     },
     bench: [['guest', 'Minh']],
+    san: null,
     ...state,
   };
   const runtime = startBotRuntime({
@@ -2435,6 +3483,9 @@ function createFlowRuntime(state = {}) {
         },
         now: () => new Date('2026-08-10T10:00:00.000Z'),
       }),
+      createEditpollCommand(),
+      createSanCommand(),
+      createHubCommand(),
     ],
     telegramChannelConfig: { chatId: '-100999', threads: { default: '7' } },
     commandGate: {
@@ -2442,7 +3493,7 @@ function createFlowRuntime(state = {}) {
     },
   });
 
-  return { runtime, bot };
+  return { runtime, bot, store };
 }
 
 test('Telegram adapter encodes action fallback commands in buttons', async () => {
@@ -2528,7 +3579,7 @@ test('Telegram gate blocks menu buttons, inline actions, and pending replies', a
       }),
     },
   });
-  assert.equal(await adapter.handleEvent(createEvent('📋 Bench')), true);
+  assert.equal(await adapter.handleEvent(createEvent('⚙️ Quản trị')), true);
   assert.equal(
     await adapter.handleAction({
       id: 'paused',
@@ -2539,7 +3590,7 @@ test('Telegram gate blocks menu buttons, inline actions, and pending replies', a
     true
   );
   assert.equal(await adapter.handleEvent(createEvent('pending text')), true);
-  assert.deepEqual(calls, ['bench', 'bench', 'bench']);
+  assert.deepEqual(calls, ['hub', 'bench', 'bench']);
   assert.equal(bot.sentMessages.length, 3);
   assert.match(bot.sentMessages[1].text, /paused/i);
   assert.match(bot.sentMessages[2].text, /paused/i);

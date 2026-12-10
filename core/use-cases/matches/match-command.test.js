@@ -92,6 +92,7 @@ function createMatchRouter({
   state = {},
   isAdmin = true,
   loadError,
+  now = NOW,
 } = {}) {
   const loads = [];
   let saveCount = 0;
@@ -103,7 +104,7 @@ function createMatchRouter({
         summaryGenerator: createMatchSummaryGenerator({
           generate: generateSummary,
         }),
-        now: NOW,
+        now,
       }),
     ]),
     permissionPolicy: createPermissionPolicy({
@@ -144,8 +145,33 @@ function createDetailedMatch(overrides = {}) {
   };
 }
 
-test('shared /match parser requires explicit actions', () => {
-  assert.deepEqual(parseMatchRequest([], NOW), { kind: 'help' });
+test('shared /match parser defaults to the current match view', () => {
+  assert.deepEqual(parseMatchRequest([], NOW), {
+    kind: 'view',
+    date: '2026-08-06',
+  });
+  assert.deepEqual(parseMatchRequest(['--prompt-score'], NOW), {
+    kind: 'score-prompt',
+    date: '2026-08-06',
+  });
+  assert.deepEqual(parseMatchRequest(['--winner-menu'], NOW), {
+    kind: 'winner-menu',
+    date: '2026-08-06',
+  });
+  assert.deepEqual(parseMatchRequest(['--prompt-score', '03/12/2026'], NOW), {
+    kind: 'score-prompt',
+    date: '2026-12-03',
+  });
+  assert.deepEqual(parseMatchRequest(['--score', '03/12/2026', '2-0'], NOW), {
+    kind: 'score',
+    date: '2026-12-03',
+    score: { home: 2, away: 0 },
+  });
+  assert.deepEqual(parseMatchRequest(['--score', '2-0'], NOW), {
+    kind: 'score',
+    date: '2026-08-06',
+    score: { home: 2, away: 0 },
+  });
   assert.deepEqual(parseMatchRequest(['view'], NOW), {
     kind: 'view',
     date: '2026-08-06',
@@ -632,4 +658,235 @@ test('independent /match validates save data and reports state/API failures', as
     MATCH_MESSAGES.loadStateError
   );
   assert.equal(actionResult.result.messages[0].text, MATCH_MESSAGES.error);
+});
+
+test('admin /match shows the current view with compact management actions', async () => {
+  const matches = createMatches({
+    async findWithPlayers() {
+      return createDetailedMatch();
+    },
+  });
+  const admin = createMatchRouter({ matches });
+  const player = createMatchRouter({ matches, isAdmin: false });
+
+  const adminResult = await admin.router.run(createContext());
+  const playerResult = await player.router.run(createContext());
+  const expectedActions = [
+    {
+      id: 'match_save',
+      label: '💾 Lưu trận',
+      command: '/match save 06/08/2026',
+      row: 'a',
+    },
+    {
+      id: 'match_score',
+      label: '⚽ Cập nhật tỷ số',
+      command: '/match --prompt-score 06/08/2026',
+      row: 'a',
+    },
+    {
+      id: 'match_winner',
+      label: '🏆 Team thắng',
+      command: '/match --winner-menu 06/08/2026',
+      row: 'b',
+    },
+    {
+      id: 'match_sync',
+      label: '🔄 Đồng bộ cầu thủ',
+      command: '/match sync 06/08/2026',
+      row: 'b',
+    },
+    {
+      id: 'match_history',
+      label: '🗂️ Các trận gần đây',
+      command: '/matches',
+      row: 'c',
+    },
+  ];
+
+  assert.match(adminResult.result.messages[0].text, /Trận đấu 06\/08\/2026/);
+  assert.deepEqual(adminResult.result.messages[0].actions, expectedActions);
+  assert.deepEqual(
+    playerResult.result.messages[0].actions.map(action => action.command),
+    ['/matches']
+  );
+  assert.equal(admin.loads.length, 0);
+});
+
+test('admin /match keeps management actions when the match is missing', async () => {
+  const admin = createMatchRouter();
+  const player = createMatchRouter({ isAdmin: false });
+
+  const adminResult = await admin.router.run(createContext());
+  const playerResult = await player.router.run(createContext());
+
+  assert.equal(adminResult.result.messages[0].text, MATCH_MESSAGES.noMatch);
+  assert.equal(adminResult.result.messages[0].actions.length, 5);
+  assert.equal(playerResult.result.messages[0].text, MATCH_MESSAGES.noMatch);
+  assert.deepEqual(
+    playerResult.result.messages[0].actions.map(action => action.command),
+    ['/matches']
+  );
+});
+
+test('admin /match prompt and winner menu use inline flow', async () => {
+  const { router } = createMatchRouter();
+
+  const score = await router.run(createContext(['--prompt-score']));
+  const winner = await router.run(createContext(['--winner-menu']));
+
+  assert.deepEqual(score.result.messages[0].input, {
+    command: 'match',
+    args: ['--score', '06/08/2026'],
+  });
+  assert.match(score.result.messages[0].text, /Nhập tỷ số/);
+  assert.deepEqual(winner.result.messages[0].actions, [
+    {
+      id: 'match_home',
+      label: '⚪ HOME',
+      command: '/match winner HOME 06/08/2026',
+      row: 'side',
+    },
+    {
+      id: 'match_away',
+      label: '⚫ AWAY',
+      command: '/match winner AWAY 06/08/2026',
+      row: 'side',
+    },
+  ]);
+});
+
+test('admin /match --score updates the current match from prompt input', async () => {
+  const calls = [];
+  const matches = createMatches({
+    async findByDate() {
+      return { id: 1 };
+    },
+    async updateScore(date, home, away) {
+      calls.push([date, home, away]);
+      return createDetailedMatch({ home_score: home, away_score: away });
+    },
+  });
+  const { router } = createMatchRouter({ matches });
+
+  const routed = await router.run(createContext(['--score', '2-0']));
+
+  assert.deepEqual(calls, [['2026-08-06', 2, 0]]);
+  assert.match(routed.result.messages[0].text, /Đã cập nhật tỷ số/);
+});
+
+test('admin-only /match prompt actions are denied to players', async () => {
+  const { router } = createMatchRouter({ isAdmin: false });
+
+  const score = await router.run(createContext(['--prompt-score'], '999'));
+  const winner = await router.run(createContext(['--winner-menu'], '999'));
+
+  assert.equal(score.result.messages[0].text, MATCH_MESSAGES.permissionDenied);
+  assert.equal(winner.result.messages[0].text, MATCH_MESSAGES.permissionDenied);
+});
+
+test('historical /match cards pin the displayed date into admin actions', async () => {
+  const now = () => new Date(2026, 11, 10, 12);
+  const matches = createMatches({
+    async findWithPlayers(date) {
+      return createDetailedMatch({ match_date: date });
+    },
+  });
+  const { router } = createMatchRouter({ matches, now });
+
+  const viewed = await router.run(createContext(['view', '03/12/2026']));
+  const actions = viewed.result.messages[0].actions;
+  const commands = actions.map(action => action.command);
+
+  assert.deepEqual(commands, [
+    '/match save 03/12/2026',
+    '/match --prompt-score 03/12/2026',
+    '/match --winner-menu 03/12/2026',
+    '/match sync 03/12/2026',
+    '/matches',
+  ]);
+
+  const prompt = await router.run(
+    createContext(['--prompt-score', '03/12/2026'])
+  );
+  const winnerMenu = await router.run(
+    createContext(['--winner-menu', '03/12/2026'])
+  );
+
+  assert.deepEqual(prompt.result.messages[0].input, {
+    command: 'match',
+    args: ['--score', '03/12/2026'],
+  });
+  assert.deepEqual(
+    winnerMenu.result.messages[0].actions.map(action => action.command),
+    ['/match winner HOME 03/12/2026', '/match winner AWAY 03/12/2026']
+  );
+
+  for (const command of [
+    ...commands,
+    ...winnerMenu.result.messages[0].actions.map(action => action.command),
+  ]) {
+    const callback = `core:cmd:${command.slice(1)}`;
+    assert.ok(callback.length <= 64, callback);
+  }
+});
+
+test('historical /match writes target the pinned date, not the current Thursday', async () => {
+  const now = () => new Date(2026, 11, 10, 12);
+  const writes = [];
+  const matches = createMatches({
+    async findByDate(date) {
+      writes.push(['findByDate', date]);
+      return { id: 1 };
+    },
+    async findWithPlayers(date) {
+      writes.push(['findWithPlayers', date]);
+      return createDetailedMatch({ match_date: date });
+    },
+    async updateScore(date, home, away) {
+      writes.push(['updateScore', date, home, away]);
+      return createDetailedMatch({
+        match_date: date,
+        home_score: home,
+        away_score: away,
+      });
+    },
+    async applyResult(date, side) {
+      writes.push(['applyResult', date, side]);
+      return { unchanged: false, winners: 1, losers: 1 };
+    },
+    async syncPlayerLinks(date) {
+      writes.push(['sync', date]);
+      return { linked: 0, unmatched: 0, ambiguous: 0 };
+    },
+    async save(payload) {
+      writes.push(['save', payload.matchDate]);
+      return createDetailedMatch({ match_date: payload.matchDate });
+    },
+  });
+  const { router } = createMatchRouter({
+    matches,
+    now,
+    state: {
+      san: 'Sân A',
+      tiensan: 500000,
+      teamA: [['1', { name: 'Alice' }]],
+      teamB: [['2', { name: 'Bob' }]],
+      team3C: [],
+    },
+  });
+
+  await router.run(createContext(['--score', '03/12/2026', '2-0']));
+  await router.run(createContext(['winner', 'HOME', '03/12/2026']));
+  await router.run(createContext(['sync', '03/12/2026']));
+  await router.run(createContext(['save', '03/12/2026']));
+
+  assert.deepEqual(writes, [
+    ['findByDate', '2026-12-03'],
+    ['updateScore', '2026-12-03', 2, 0],
+    ['findWithPlayers', '2026-12-03'],
+    ['applyResult', '2026-12-03', 'HOME'],
+    ['sync', '2026-12-03'],
+    ['save', '2026-12-03'],
+  ]);
 });

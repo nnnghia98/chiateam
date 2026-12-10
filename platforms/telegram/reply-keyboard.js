@@ -2,88 +2,72 @@ function action(command, args = []) {
   return Object.freeze({ command, args: Object.freeze([...args]) });
 }
 
-// Every supported Telegram command except `/start` and the deprecated `/loser`
-// redirect. Keep two buttons per row, grouped by the command manifest order.
 const REPLY_KEYBOARD_ROWS = Object.freeze([
   Object.freeze([
-    Object.freeze(['🗳️ Vote ngay', 'vote']),
-    Object.freeze(['🗳️ Tạo poll', 'taopoll']),
+    Object.freeze(['🗳️ Bình chọn', 'hub', ['vote']]),
+    Object.freeze(['📋 Bench', 'hub', ['bench']]),
   ]),
   Object.freeze([
-    Object.freeze(['📊 Kết quả poll', 'dempoll']),
-    Object.freeze(['🗳️ Quản lý poll', 'editpoll']),
+    Object.freeze(['⚽ Chia team', 'hub', ['team']]),
+    Object.freeze(['🏟️ Sân & Chi phí', 'hub', ['venue']]),
   ]),
   Object.freeze([
-    Object.freeze(['🔒 Đóng poll', 'clearpoll']),
-    Object.freeze(['🔄 Đồng bộ bench', 'sync']),
-  ]),
-  Object.freeze([
-    Object.freeze(['📋 Bench', 'bench']),
-    Object.freeze(['➕ Thêm mình', 'addme']),
-  ]),
-  Object.freeze([
-    Object.freeze(['👤 Thêm người', 'add']),
-    Object.freeze(['✏️ Sửa bench', 'editbench']),
-  ]),
-  Object.freeze([Object.freeze(['🗑️ Xoá khỏi bench', 'clearbench'])]),
-  Object.freeze([
-    Object.freeze(['🎲 Chia team', 'chiateam']),
-    Object.freeze(['⚽ Team', 'team']),
-  ]),
-  Object.freeze([
-    Object.freeze(['👥➕ Thêm vào team', 'addtoteam']),
-    Object.freeze(['🗑️ Xoá khỏi team', 'clearteam']),
-  ]),
-  Object.freeze([
-    Object.freeze(['🧩 Điều kiện team', 'manifest']),
-    Object.freeze(['📑 DS điều kiện', 'manifests']),
-  ]),
-  Object.freeze([
-    Object.freeze(['❌ Xoá điều kiện', 'removemanifest']),
-    Object.freeze(['🧹 Xoá mọi điều kiện', 'clearmanifests']),
-  ]),
-  Object.freeze([
-    Object.freeze(['🏟️ Sân', 'san']),
-    Object.freeze(['🚫 Xoá sân', 'clearsan']),
-  ]),
-  Object.freeze([
-    Object.freeze(['💰 Tiền sân', 'tiensan']),
-    Object.freeze(['💧 Tiền nước', 'tiennuoc']),
-  ]),
-  Object.freeze([
-    Object.freeze(['🏆 Team thắng', 'winner']),
-    Object.freeze(['🧾 Chia tiền', 'chiatien']),
-  ]),
-  Object.freeze([
-    Object.freeze(['👕 Số áo', 'register']),
-    Object.freeze(['🙋 Tôi', 'me']),
-  ]),
-  Object.freeze([
-    Object.freeze(['📅 Trận hiện tại', 'match']),
-    Object.freeze(['🗂️ Các trận', 'matches']),
+    Object.freeze(['🏆 Trận đấu', 'match']),
+    Object.freeze(['👤 Cá nhân', 'me']),
   ]),
   Object.freeze([
     Object.freeze(['📣 Gửi Zalo', 'zalosay']),
-    Object.freeze(['♻️ Reset', 'reset']),
+    Object.freeze(['⚙️ Quản trị', 'hub', ['admin']]),
   ]),
 ]);
 
-// Older keyboards may still be open in a chat, so keep their labels working.
 const LEGACY_REPLY_KEYBOARD_ACTIONS = Object.freeze({
-  '🗳️ Tạo vote': 'taopoll',
-  '📊 Kết quả vote': 'dempoll',
+  '🗳️ Vote ngay': action('vote'),
+  '🗳️ Tạo vote': action('taopoll'),
+  '🗳️ Tạo poll': action('taopoll'),
+  '📊 Kết quả vote': action('dempoll'),
+  '📊 Kết quả poll': action('dempoll'),
+  '🗳️ Quản lý poll': action('editpoll'),
+  '🔒 Đóng poll': action('clearpoll'),
+  '🔄 Đồng bộ bench': action('sync'),
+  '➕ Thêm mình': action('addme'),
+  '👤 Thêm người': action('add'),
+  '✏️ Sửa bench': action('editbench'),
+  '🗑️ Xoá khỏi bench': action('clearbench'),
+  '🗑️ Xóa khỏi bench': action('clearbench'),
+  '🎲 Chia team': action('chiateam'),
+  '⚽ Team': action('team'),
+  '👥➕ Thêm vào team': action('addtoteam'),
+  '➕ Thêm vào team': action('addtoteam'),
+  '🗑️ Xoá khỏi team': action('clearteam'),
+  '🗑️ Xóa khỏi team': action('clearteam'),
+  '🧩 Điều kiện team': action('manifest'),
+  '📑 DS điều kiện': action('manifests'),
+  '❌ Xoá điều kiện': action('removemanifest'),
+  '❌ Xóa điều kiện': action('removemanifest'),
+  '🧹 Xoá mọi điều kiện': action('clearmanifests'),
+  '🧹 Xóa mọi điều kiện': action('clearmanifests'),
+  '🏟️ Sân': action('san'),
+  '🚫 Xoá sân': action('clearsan'),
+  '🚫 Xóa sân': action('clearsan'),
+  '💰 Tiền sân': action('tiensan'),
+  '💧 Tiền nước': action('tiennuoc'),
+  '🏆 Team thắng': action('winner'),
+  '🧾 Chia tiền': action('chiatien'),
+  '👕 Số áo': action('register'),
+  '🙋 Tôi': action('me'),
+  '📅 Trận hiện tại': action('match'),
+  '🗂️ Các trận': action('matches'),
+  '♻️ Reset': action('reset'),
 });
 
 const REPLY_KEYBOARD_ACTIONS = Object.freeze(
   Object.fromEntries([
-    ...REPLY_KEYBOARD_ROWS.flat().map(([label, command]) => [
+    ...REPLY_KEYBOARD_ROWS.flat().map(([label, command, args]) => [
       label,
-      action(command),
+      action(command, args),
     ]),
-    ...Object.entries(LEGACY_REPLY_KEYBOARD_ACTIONS).map(([label, command]) => [
-      label,
-      action(command),
-    ]),
+    ...Object.entries(LEGACY_REPLY_KEYBOARD_ACTIONS),
   ])
 );
 

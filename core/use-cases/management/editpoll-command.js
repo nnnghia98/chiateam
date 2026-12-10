@@ -478,6 +478,7 @@ function createVoterListActions(votes, page, pollToken, mode) {
       id: 'editpoll_prev',
       label: '⬅️ Trước',
       command: `/editpoll ${mode} ${page}`,
+      row: 'page',
     });
   }
 
@@ -486,6 +487,7 @@ function createVoterListActions(votes, page, pollToken, mode) {
       id: 'editpoll_next',
       label: 'Tiếp ➡️',
       command: `/editpoll ${mode} ${page + 2}`,
+      row: 'page',
     });
   }
 
@@ -518,7 +520,7 @@ function createVoterMenuActions(pollToken, key) {
     },
     {
       id: 'editpoll_back',
-      label: '⬅️ Danh sách',
+      label: '◀️ Quay lại',
       command: '/editpoll voters',
     },
   ];
@@ -532,11 +534,13 @@ function createRemoveConfirmActions(pollToken, key) {
       id: 'editpoll_remove_confirm',
       label: '✅ Xác nhận xóa',
       command: `/editpoll remove-do ${pollToken} ${token}`,
+      row: 'confirm',
     },
     {
       id: 'editpoll_remove_cancel',
-      label: 'Hủy',
+      label: '❌ Hủy',
       command: '/editpoll remove-list',
+      row: 'confirm',
     },
   ];
 }

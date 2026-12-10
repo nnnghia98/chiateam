@@ -22,7 +22,8 @@ const WINNER_STATE_KEYS = Object.freeze([
 const WINNER_MESSAGES = Object.freeze({
   usage: '⚠️ Dùng /winner HOME hoặc /winner AWAY.',
   permissionDenied: '⛔ Chỉ admin mới có quyền thay đổi team thắng.',
-  noWinner: '⚠️ Chưa chọn team thắng. Dùng /winner HOME hoặc /winner AWAY.',
+  noWinner: '⚠️ Chưa chọn team thắng.',
+  chooseWinner: '🏆 Chọn team thắng:',
   current: '📋 Team thắng hiện tại: ',
   success: '✅ Đã chọn team thắng: ',
   threeTeamUnsupported:
@@ -95,6 +96,7 @@ function createWinnerCommand() {
       description: 'Read or update the winning team',
       permission: 'player',
     },
+    needsAdminFlag: true,
     resolvePermission: context =>
       context.args.length > 0 ? 'admin' : 'player',
     stateKeys: WINNER_STATE_KEYS,
@@ -163,7 +165,23 @@ function createWinnerCommand() {
         breakdown,
       };
     },
-    reply: async outcome => {
+    reply: async (outcome, context, state, authorization = {}) => {
+      const isAdmin = authorization.isAdmin === true;
+      const pickActions = [
+        {
+          id: 'winner_home',
+          label: '⚪ HOME',
+          command: '/winner HOME',
+          row: 'side',
+        },
+        {
+          id: 'winner_away',
+          label: '⚫ AWAY',
+          command: '/winner AWAY',
+          row: 'side',
+        },
+      ];
+
       if (outcome.code === 'PERMISSION_DENIED') {
         return createDefaultResult(WINNER_MESSAGES.permissionDenied);
       }
@@ -188,12 +206,24 @@ function createWinnerCommand() {
       }
 
       if (outcome.code === 'WINNER_MISSING') {
-        return createDefaultResult(WINNER_MESSAGES.noWinner);
+        return isAdmin
+          ? createTextResult(
+              `${WINNER_MESSAGES.noWinner}\n\n${WINNER_MESSAGES.chooseWinner}`,
+              pickActions
+            )
+          : createDefaultResult(WINNER_MESSAGES.noWinner);
       }
 
       if (outcome.code === 'WINNER_CURRENT') {
-        return createRichDefaultResult(
-          createTeamResultSegments(WINNER_MESSAGES.current, outcome.winner)
+        if (!isAdmin) {
+          return createRichDefaultResult(
+            createTeamResultSegments(WINNER_MESSAGES.current, outcome.winner)
+          );
+        }
+
+        return createTextResult(
+          `${WINNER_MESSAGES.current}${outcome.winner}\n\n${WINNER_MESSAGES.chooseWinner}`,
+          pickActions
         );
       }
 

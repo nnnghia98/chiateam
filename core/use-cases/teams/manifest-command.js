@@ -199,6 +199,7 @@ function createMemberActions(entries, request) {
       id: `manifest_${isSecondSelection ? 'second' : 'first'}_page_${pageIndex}`,
       label: '< Trước',
       command: pageCommand(pageIndex),
+      row: 'page',
     });
   }
 
@@ -207,6 +208,7 @@ function createMemberActions(entries, request) {
       id: `manifest_${isSecondSelection ? 'second' : 'first'}_page_${pageIndex + 2}`,
       label: 'Tiếp >',
       command: pageCommand(pageIndex + 2),
+      row: 'page',
     });
   }
 

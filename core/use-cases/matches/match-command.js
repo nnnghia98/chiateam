@@ -41,6 +41,9 @@ const MATCH_WRITE_ACTIONS = new Set([
   'assist',
   'mvp',
   'delete',
+  '--score',
+  '--prompt-score',
+  '--winner-menu',
 ]);
 
 const MATCH_MESSAGES = Object.freeze({
@@ -76,6 +79,8 @@ const MATCH_MESSAGES = Object.freeze({
   syncResultPartial:
     '⚠️ Đã liên kết cầu thủ nhưng chưa đồng bộ được kết quả trận đấu.',
   scoreUpdated: '✅ Đã cập nhật tỷ số!',
+  scorePrompt: '⚽ Nhập tỷ số trận đấu, ví dụ: 3-1',
+  winnerPrompt: '🏆 Chọn team thắng:',
   resultUpdated:
     '✅ Đã cập nhật kết quả: {winner} thắng, {loser} thua.\n' +
     '📊 Đã ghi nhận {wins} cầu thủ thắng, {losses} cầu thủ thua trong trận.',
@@ -142,11 +147,53 @@ function getScoreWinner(match) {
 }
 
 function parseMatchRequest(args, now = () => new Date()) {
-  if (!Array.isArray(args) || args.length === 0) {
-    return { kind: 'help' };
+  if (!Array.isArray(args)) {
+    return { error: 'INVALID_ARGUMENTS' };
+  }
+
+  if (args.length === 0) {
+    return { kind: 'view', date: getThursdayDate(now()) };
   }
 
   const action = String(args[0]).trim().toLowerCase();
+
+  if (action === '--prompt-score') {
+    if (args.length > 2) {
+      return { error: 'INVALID_ARGUMENTS' };
+    }
+
+    const resolved = resolveRequestDate(args[1], now);
+    return resolved.error
+      ? resolved
+      : { kind: 'score-prompt', date: resolved.date };
+  }
+
+  if (action === '--winner-menu') {
+    if (args.length > 2) {
+      return { error: 'INVALID_ARGUMENTS' };
+    }
+
+    const resolved = resolveRequestDate(args[1], now);
+    return resolved.error
+      ? resolved
+      : { kind: 'winner-menu', date: resolved.date };
+  }
+
+  if (action === '--score') {
+    if (args.length < 2 || args.length > 3) {
+      return { error: 'INVALID_ARGUMENTS' };
+    }
+
+    const dateValue = args.length === 3 ? args[1] : null;
+    const scoreValue = args.length === 3 ? args[2] : args[1];
+    const resolved = resolveRequestDate(dateValue, now);
+    if (resolved.error) return resolved;
+
+    const score = parseScore(scoreValue);
+    return score
+      ? { kind: 'score', date: resolved.date, score }
+      : { error: 'INVALID_SCORE' };
+  }
 
   if (action === 'view' || action === 'save' || action === 'sync') {
     if (args.length > 2) return { error: 'INVALID_ARGUMENTS' };
@@ -393,6 +440,7 @@ function createMatchCommand({
       description: 'View or manage one match with explicit actions',
       permission: 'player',
     },
+    needsAdminFlag: true,
     resolvePermission: context =>
       MATCH_WRITE_ACTIONS.has(String(context.args[0] ?? '').toLowerCase())
         ? 'admin'
@@ -432,12 +480,32 @@ function createMatchCommand({
         return { changed: false, code: 'MATCH_HELP' };
       }
 
+      if (request.kind === 'score-prompt') {
+        return {
+          changed: false,
+          code: 'MATCH_SCORE_PROMPT',
+          date: request.date,
+        };
+      }
+
+      if (request.kind === 'winner-menu') {
+        return {
+          changed: false,
+          code: 'MATCH_WINNER_MENU',
+          date: request.date,
+        };
+      }
+
       try {
         if (request.kind === 'view') {
           const match = await matches.findWithPlayers(request.date);
 
           if (!match) {
-            return { changed: false, code: 'MATCH_MISSING' };
+            return {
+              changed: false,
+              code: 'MATCH_MISSING',
+              date: request.date,
+            };
           }
 
           return {
@@ -475,7 +543,11 @@ function createMatchCommand({
           const sync = await matches.syncPlayerLinks(request.date);
 
           if (!sync) {
-            return { changed: false, code: 'MATCH_MISSING' };
+            return {
+              changed: false,
+              code: 'MATCH_MISSING',
+              date: request.date,
+            };
           }
 
           let resultSynced = false;
@@ -503,7 +575,11 @@ function createMatchCommand({
 
         if (request.kind === 'score') {
           if (!(await matches.findByDate(request.date))) {
-            return { changed: false, code: 'MATCH_MISSING' };
+            return {
+              changed: false,
+              code: 'MATCH_MISSING',
+              date: request.date,
+            };
           }
 
           const match = await matches.updateScore(
@@ -525,7 +601,11 @@ function createMatchCommand({
           const match = await matches.findWithPlayers(request.date);
 
           if (!match) {
-            return { changed: false, code: 'MATCH_MISSING' };
+            return {
+              changed: false,
+              code: 'MATCH_MISSING',
+              date: request.date,
+            };
           }
 
           const scoreWinner = getScoreWinner(match);
@@ -575,7 +655,11 @@ function createMatchCommand({
         const match = await matches.findByDate(request.date);
 
         if (!match) {
-          return { changed: false, code: 'MATCH_MISSING' };
+          return {
+            changed: false,
+            code: 'MATCH_MISSING',
+            date: request.date,
+          };
         }
 
         if (!(await matches.containsPlayer(match.id, player.id))) {
@@ -604,7 +688,44 @@ function createMatchCommand({
         return { changed: false, code: 'MATCH_ACTION_FAILED', error };
       }
     },
-    reply: async outcome => {
+    reply: async (outcome, context, state, authorization = {}) => {
+      const isAdmin = authorization.isAdmin === true;
+      const displayDate = outcome.date ? formatDisplayDate(outcome.date) : null;
+      const datedCommand = command =>
+        displayDate ? `${command} ${displayDate}` : command;
+      const adminActions = [
+        {
+          id: 'match_save',
+          label: '💾 Lưu trận',
+          command: datedCommand('/match save'),
+          row: 'a',
+        },
+        {
+          id: 'match_score',
+          label: '⚽ Cập nhật tỷ số',
+          command: datedCommand('/match --prompt-score'),
+          row: 'a',
+        },
+        {
+          id: 'match_winner',
+          label: '🏆 Team thắng',
+          command: datedCommand('/match --winner-menu'),
+          row: 'b',
+        },
+        {
+          id: 'match_sync',
+          label: '🔄 Đồng bộ cầu thủ',
+          command: datedCommand('/match sync'),
+          row: 'b',
+        },
+      ];
+      const matchesAction = {
+        id: 'match_history',
+        label: '🗂️ Các trận gần đây',
+        command: '/matches',
+        row: 'c',
+      };
+
       if (outcome.code === 'PERMISSION_DENIED') {
         return createTextResult(MATCH_MESSAGES.permissionDenied);
       }
@@ -636,8 +757,37 @@ function createMatchCommand({
         return createTextResult(MATCH_MESSAGES.invalidCount);
       }
 
+      if (outcome.code === 'MATCH_SCORE_PROMPT') {
+        return createTextResult(MATCH_MESSAGES.scorePrompt, [], {
+          input: {
+            command: 'match',
+            args: ['--score', ...(displayDate ? [displayDate] : [])],
+          },
+        });
+      }
+
+      if (outcome.code === 'MATCH_WINNER_MENU') {
+        return createTextResult(MATCH_MESSAGES.winnerPrompt, [
+          {
+            id: 'match_home',
+            label: '⚪ HOME',
+            command: datedCommand('/match winner HOME'),
+            row: 'side',
+          },
+          {
+            id: 'match_away',
+            label: '⚫ AWAY',
+            command: datedCommand('/match winner AWAY'),
+            row: 'side',
+          },
+        ]);
+      }
+
       if (outcome.code === 'MATCH_MISSING') {
-        return createTextResult(MATCH_MESSAGES.noMatch);
+        return createTextResult(
+          MATCH_MESSAGES.noMatch,
+          isAdmin ? [...adminActions, matchesAction] : [matchesAction]
+        );
       }
 
       if (outcome.code === 'NO_DATA_TO_SAVE') {
@@ -729,6 +879,13 @@ function createMatchCommand({
           ),
           [],
           { channel: 'announcement' }
+        );
+      }
+
+      if (outcome.code === 'MATCH_VIEW') {
+        return createRichTextResult(
+          buildMatchSegments(outcome.match, outcome.date, outcome.summary),
+          isAdmin ? [...adminActions, matchesAction] : [matchesAction]
         );
       }
 

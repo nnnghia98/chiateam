@@ -1,3 +1,4 @@
+const { randomBytes } = require('node:crypto');
 const {
   createCommandContext,
 } = require('../../core/contracts/command-context');
@@ -24,6 +25,7 @@ const STALE_PROMPT_MESSAGE =
   '⚠️ Câu hỏi này đã cũ. Vui lòng trả lời câu hỏi mới nhất của bot.';
 
 const MAX_REMEMBERED_PROMPTS = 5;
+const MAX_PROMPT_SESSIONS = 100;
 
 const COMPOSE_COMMANDS = Object.freeze(['zalosay', 'say']);
 
@@ -159,6 +161,8 @@ function createTelegramAdapter({
   const pendingInputs = new Map();
   const interactionVersions = new Map();
   const promptMessages = new Map();
+  const promptSessions = new Map();
+  const menuOwners = new Map();
   const admittedTapSequences = new Map();
   const editChains = new Map();
   const messageButtons = new Map();
@@ -270,6 +274,353 @@ function createTelegramAdapter({
     );
   }
 
+  function menuKey(chatId, messageId) {
+    return `${chatId}:${messageId}`;
+  }
+
+  function releaseMenuOwner(session, token) {
+    if (!session) {
+      return;
+    }
+
+    const key = menuKey(session.chatId, session.menuMessageId);
+    if (menuOwners.get(key) === token) {
+      menuOwners.delete(key);
+    }
+  }
+
+  function normalizeInlineMarkup(markup) {
+    const rows =
+      markup && Array.isArray(markup.inline_keyboard)
+        ? markup.inline_keyboard
+        : [];
+
+    return {
+      // The adapter's own Back row is never part of the menu a prompt should
+      // restore. Dropping it here prevents stacked `ib:` buttons when the user
+      // opens another prompt from an already-armed menu.
+      inline_keyboard: rows
+        .filter(
+          row => !row.some(button => isPromptBackData(button?.callback_data))
+        )
+        .map(row => row.map(button => ({ ...button }))),
+    };
+  }
+
+  function createPromptToken() {
+    let token;
+
+    do {
+      token = `ib:${randomBytes(6).toString('hex')}`;
+    } while (promptSessions.has(token));
+
+    return token;
+  }
+
+  function sweepPromptSessions() {
+    const current = now();
+
+    for (const [token, session] of promptSessions) {
+      if (session.expiresAt <= current) {
+        promptSessions.delete(token);
+        releaseMenuOwner(session, token);
+      }
+    }
+
+    while (promptSessions.size >= MAX_PROMPT_SESSIONS) {
+      let oldestToken = null;
+      let oldestExpiry = Infinity;
+
+      for (const [token, session] of promptSessions) {
+        if (session.expiresAt < oldestExpiry) {
+          oldestExpiry = session.expiresAt;
+          oldestToken = token;
+        }
+      }
+
+      if (oldestToken == null) {
+        break;
+      }
+
+      const session = promptSessions.get(oldestToken);
+      promptSessions.delete(oldestToken);
+      releaseMenuOwner(session, oldestToken);
+    }
+  }
+
+  function withBackButton(markup, token) {
+    return {
+      inline_keyboard: [
+        ...markup.inline_keyboard.map(row =>
+          row.map(button => ({ ...button }))
+        ),
+        [{ text: '◀️ Quay lại', callback_data: token }],
+      ],
+    };
+  }
+
+  async function deleteMessageBestEffort(chatId, messageId) {
+    const id = Number(messageId);
+
+    if (
+      typeof bot.deleteMessage !== 'function' ||
+      chatId == null ||
+      !Number.isSafeInteger(id) ||
+      id <= 0
+    ) {
+      return false;
+    }
+
+    try {
+      await bot.deleteMessage(chatId, id);
+      return true;
+    } catch {
+      // The prompt may already be gone or too old to delete. The reply flow
+      // must still finish, so cleanup stays best-effort.
+      return false;
+    }
+  }
+
+  async function setReplyMarkup(
+    chatId,
+    messageId,
+    markup,
+    fallbackText,
+    { token = null, isFresh = null } = {}
+  ) {
+    const key = menuKey(chatId, messageId);
+    const canApply = () =>
+      (token == null || menuOwners.get(key) === token) &&
+      (isFresh == null || isFresh());
+
+    if (typeof bot.editMessageReplyMarkup === 'function') {
+      try {
+        const edited = await queueEdit(key, () =>
+          canApply()
+            ? bot.editMessageReplyMarkup(
+                { inline_keyboard: markup.inline_keyboard },
+                { chat_id: String(chatId), message_id: messageId }
+              )
+            : false
+        );
+        if (edited !== false) {
+          return true;
+        }
+      } catch {
+        // Older or restricted clients cannot edit markup alone; fall back to
+        // rewriting the same text with the new markup when possible.
+      }
+    }
+
+    if (
+      typeof bot.editMessageText === 'function' &&
+      typeof fallbackText === 'string'
+    ) {
+      try {
+        const edited = await queueEdit(key, () =>
+          canApply()
+            ? bot.editMessageText(fallbackText, {
+                chat_id: String(chatId),
+                message_id: messageId,
+                reply_markup: markup,
+              })
+            : false
+        );
+        return edited !== false;
+      } catch {
+        return false;
+      }
+    }
+
+    return false;
+  }
+
+  async function dismissPromptArtifacts(pending) {
+    const prompt = pending?.prompt;
+    if (!prompt) {
+      return;
+    }
+
+    const menu = prompt.menu;
+    if (!menu || !menu.backToken) {
+      if (String(prompt.messageId) !== String(menu?.messageId)) {
+        await deleteMessageBestEffort(prompt.chatId, prompt.messageId);
+      }
+      return;
+    }
+
+    if (String(prompt.messageId) !== String(menu.messageId)) {
+      await deleteMessageBestEffort(prompt.chatId, prompt.messageId);
+    }
+
+    const session = promptSessions.get(menu.backToken);
+    promptSessions.delete(menu.backToken);
+
+    if (session) {
+      const restored = await setReplyMarkup(
+        session.chatId,
+        session.menuMessageId,
+        session.originalMarkup,
+        session.menuText,
+        { token: menu.backToken }
+      );
+      if (restored) {
+        releaseMenuOwner(session, menu.backToken);
+      }
+    }
+  }
+
+  function clearInputState(context) {
+    const key = getInteractionKey(context);
+    pendingInputs.delete(key);
+    interactionVersions.set(key, Symbol());
+  }
+
+  async function dismissInput(context) {
+    const key = getInteractionKey(context);
+    const pending = pendingInputs.get(key);
+    pendingInputs.delete(key);
+    interactionVersions.set(key, Symbol());
+
+    if (pending && COMPOSE_COMMANDS.includes(pending.command)) {
+      return;
+    }
+
+    await dismissPromptArtifacts(pending);
+  }
+
+  function withoutPromptActions(result) {
+    return {
+      ...result,
+      messages: result.messages.map(message =>
+        message.input != null ? { ...message, actions: [] } : message
+      ),
+    };
+  }
+
+  // A typed-input step launched from an inline menu keeps that menu as the
+  // context card and adds a Back button. The prompt itself is a second,
+  // button-free message that can be deleted without losing the menu.
+  async function armPromptMenu(query, context, isSuperseded = () => false) {
+    if (isSuperseded()) {
+      return null;
+    }
+
+    const source = query?.message;
+    const menuMessageId = Number(source?.message_id);
+
+    if (
+      context.conversation.type !== 'private' ||
+      !Number.isSafeInteger(menuMessageId) ||
+      menuMessageId <= 0 ||
+      source?.date === 0 ||
+      source?.chat?.id == null
+    ) {
+      return null;
+    }
+
+    const originalMarkup = normalizeInlineMarkup(source.reply_markup);
+    sweepPromptSessions();
+
+    for (const [token, session] of promptSessions) {
+      if (
+        session.key === getInteractionKey(context) &&
+        session.menuMessageId === menuMessageId
+      ) {
+        promptSessions.delete(token);
+        releaseMenuOwner(session, token);
+      }
+    }
+
+    const token = createPromptToken();
+    const session = {
+      key: getInteractionKey(context),
+      actorId: String(context.actor.externalId),
+      chatId: String(source.chat.id),
+      threadId: source.message_thread_id ?? null,
+      menuMessageId,
+      menuText: source.text,
+      originalMarkup,
+      promptChatId: null,
+      promptMessageId: null,
+      expiresAt: now() + interactionTtlMs,
+    };
+    promptSessions.set(token, session);
+    menuOwners.set(menuKey(session.chatId, menuMessageId), token);
+
+    const edited = await setReplyMarkup(
+      session.chatId,
+      menuMessageId,
+      withBackButton(originalMarkup, token),
+      source.text,
+      { token, isFresh: () => !isSuperseded() }
+    );
+
+    if (!edited) {
+      promptSessions.delete(token);
+      releaseMenuOwner(session, token);
+      return null;
+    }
+
+    return {
+      chatId: session.chatId,
+      threadId: session.threadId,
+      messageId: menuMessageId,
+      backToken: token,
+      originalMarkup,
+    };
+  }
+
+  async function handlePromptBack(query) {
+    const token = String(query?.data ?? '');
+    const session = promptSessions.get(token);
+
+    if (!session) {
+      return true;
+    }
+
+    const matchesOwner =
+      String(session.actorId) === String(query?.from?.id) &&
+      String(session.chatId) === String(query?.message?.chat?.id) &&
+      String(session.threadId ?? '') ===
+        String(query?.message?.message_thread_id ?? '') &&
+      Number(session.menuMessageId) === Number(query?.message?.message_id);
+
+    if (!matchesOwner) {
+      return true;
+    }
+
+    if (session.expiresAt <= now()) {
+      promptSessions.delete(token);
+      releaseMenuOwner(session, token);
+      return true;
+    }
+
+    const pending = pendingInputs.get(session.key);
+    if (pending?.prompt?.menu?.backToken === token) {
+      pendingInputs.delete(session.key);
+      interactionVersions.set(session.key, Symbol());
+    }
+    await deleteMessageBestEffort(
+      session.promptChatId,
+      session.promptMessageId
+    );
+    const restored = await setReplyMarkup(
+      session.chatId,
+      session.menuMessageId,
+      session.originalMarkup,
+      session.menuText,
+      { token }
+    );
+    promptSessions.delete(token);
+
+    if (restored) {
+      releaseMenuOwner(session, token);
+    }
+
+    return true;
+  }
+
   function rememberInput(context, input, prompt) {
     if (!input) {
       return;
@@ -289,13 +640,17 @@ function createTelegramAdapter({
 
     if (Number.isSafeInteger(promptMessageId) && promptMessageId > 0) {
       rememberPromptMessage(context, promptMessageId);
-    }
-  }
 
-  function clearInput(context) {
-    const key = getInteractionKey(context);
-    pendingInputs.delete(key);
-    interactionVersions.set(key, Symbol());
+      const menu = prompt?.menu;
+      const session = menu?.backToken
+        ? promptSessions.get(menu.backToken)
+        : null;
+      if (session) {
+        session.promptChatId = prompt.chatId;
+        session.promptMessageId = promptMessageId;
+        session.expiresAt = now() + interactionTtlMs;
+      }
+    }
   }
 
   function currentVersion(context) {
@@ -466,7 +821,8 @@ function createTelegramAdapter({
     context,
     result,
     version,
-    isSuperseded = () => false
+    isSuperseded = () => false,
+    promptMenu = null
   ) {
     let replyKeyboardAttached = false;
     for (const message of result.messages) {
@@ -538,13 +894,29 @@ function createTelegramAdapter({
       );
 
       // A prompt sent as a new message is the newest prompt on screen once the
-      // send completes, even when its interaction was superseded meanwhile.
-      if (isCurrent(context, version))
+      // send completes, unless a newer interaction or Back already dismissed it.
+      const superseded = isSuperseded();
+      if (promptMenu?.backToken && !promptSessions.has(promptMenu.backToken)) {
+        await deleteMessageBestEffort(chatId, sent?.message_id);
+        continue;
+      }
+
+      if (isCurrent(context, version) && !superseded)
         rememberInput(inputContext, message.input, {
           chatId,
           threadId: promptThreadId,
           messageId: sent?.message_id,
+          ...(promptMenu ? { menu: promptMenu } : {}),
         });
+      else if (message.input != null) {
+        // The prompt landed after its interaction was superseded. Remember it
+        // so a reply to this bubble gets the stale-prompt warning instead of
+        // being applied to the newer prompt.
+        const promptId = Number(sent?.message_id);
+        if (Number.isSafeInteger(promptId) && promptId > 0) {
+          rememberPromptMessage(inputContext, promptId);
+        }
+      }
     }
   }
 
@@ -623,15 +995,21 @@ function createTelegramAdapter({
     messageId,
     version,
     isSuperseded = () => false,
-    requireButtons = false
+    requireButtons = false,
+    menuToken = null
   ) {
     if (message.photoUrl || needsReplyKeyboard(context, message)) {
       return false;
     }
 
+    const ownsMenu = () =>
+      menuToken == null ||
+      menuOwners.get(menuKey(destination.chatId, messageId)) === menuToken;
+
     if (
       !isCurrent(context, version) ||
       isSuperseded() ||
+      !ownsMenu() ||
       !canReplaceMessage(destination.chatId, messageId, requireButtons)
     ) {
       return false;
@@ -641,9 +1019,11 @@ function createTelegramAdapter({
     const edited = await queueEdit(`${destination.chatId}:${messageId}`, () => {
       // The edit may have waited behind another one; a newer interaction means
       // this message now belongs to something the person has moved past, and a
-      // confirmation that replaced the menu must stay readable.
+      // confirmation that replaced the menu must stay readable. A newer prompt
+      // may also have taken ownership of the same menu while this edit waited.
       if (
         isSuperseded() ||
+        !ownsMenu() ||
         !canReplaceMessage(destination.chatId, messageId, requireButtons)
       ) {
         return false;
@@ -780,6 +1160,122 @@ function createTelegramAdapter({
     );
   }
 
+  async function editLinkedMenu(
+    pending,
+    context,
+    result,
+    version,
+    isSuperseded
+  ) {
+    const menu = pending?.pending?.prompt?.menu;
+
+    if (
+      !menu ||
+      result.messages.length !== 1 ||
+      result.messages[0]?.input != null ||
+      usesComposeDelivery(context) ||
+      context.conversation.type !== 'private'
+    ) {
+      return false;
+    }
+
+    const [message] = result.messages;
+    const destination = resolveTelegramDestination(
+      channelConfig,
+      context,
+      message.channel
+    );
+
+    if (!isSameDestination(destination, menu)) {
+      return false;
+    }
+
+    const edited = await editSingleMessage(
+      context,
+      message,
+      destination,
+      menu.messageId,
+      version,
+      isSuperseded,
+      true,
+      menu.backToken ?? null
+    );
+
+    if (edited && menu.backToken) {
+      promptSessions.delete(menu.backToken);
+      const key = menuKey(menu.chatId, menu.messageId);
+      if (menuOwners.get(key) === menu.backToken) {
+        menuOwners.delete(key);
+      }
+    }
+
+    return edited;
+  }
+
+  function isPromptBackData(data) {
+    return typeof data === 'string' && data.startsWith('ib:');
+  }
+
+  async function deliverTappedInputPrompt(
+    query,
+    context,
+    result,
+    version,
+    isSuperseded
+  ) {
+    if (!isCurrent(context, version) || isSuperseded()) {
+      return;
+    }
+
+    const [message] = result.messages;
+    const destination = resolveTelegramDestination(
+      channelConfig,
+      context,
+      message.channel
+    );
+    const source = query?.message;
+    const sameDestination =
+      source?.chat?.id != null &&
+      isSameDestination(destination, {
+        chatId: source.chat.id,
+        threadId: source.message_thread_id,
+      });
+
+    const menu = sameDestination
+      ? await armPromptMenu(query, context, isSuperseded)
+      : null;
+
+    await sendResult(
+      context,
+      withoutPromptActions(result),
+      version,
+      isSuperseded,
+      menu
+    );
+
+    if (!menu) {
+      return;
+    }
+
+    const stored = pendingInputs.get(getInteractionKey(context));
+    const armed = stored?.prompt?.menu?.backToken === menu.backToken;
+
+    if (!armed) {
+      const session = promptSessions.get(menu.backToken);
+      promptSessions.delete(menu.backToken);
+      const restored = await setReplyMarkup(
+        menu.chatId,
+        menu.messageId,
+        menu.originalMarkup,
+        source?.text,
+        { token: menu.backToken }
+      );
+      if (restored) {
+        releaseMenuOwner(session, menu.backToken);
+      }
+    }
+  }
+
   async function handleEvent(event) {
     const explicitContext = toCommandContext(event);
     const pending = explicitContext ? null : takeInput(event);
@@ -838,14 +1334,18 @@ function createTelegramAdapter({
     if (commandGate) {
       const control = await commandGate.check(context);
       if (!control?.available || !control.commandsEnabled) {
-        if (explicitContext) clearInput(context);
+        if (explicitContext) clearInputState(context);
         await reportControl(context, control);
         return true;
       }
     }
 
     if (explicitContext) {
-      clearInput(context);
+      if (usesComposeDelivery(context)) {
+        clearInputState(context);
+      } else {
+        await dismissInput(context);
+      }
     }
     const version = composeVersion(context);
     const routed = await router.run(context);
@@ -860,15 +1360,67 @@ function createTelegramAdapter({
     }
 
     try {
-      const edited =
-        pending &&
-        (await editPendingPrompt(
+      let edited = false;
+
+      if (pending && COMPOSE_COMMANDS.includes(pending.pending.command)) {
+        // The zalosay compose flow keeps its original preview behaviour.
+        edited = await editPendingPrompt(
           pending,
           context,
           routed.result,
           version,
           isSuperseded
-        ));
+        );
+      } else if (pending) {
+        const prompt = pending.pending.prompt;
+        if (prompt) {
+          await deleteMessageBestEffort(prompt.chatId, prompt.messageId);
+        }
+
+        const reprompt = routed.result.messages.some(
+          message => message.input != null
+        );
+
+        if (reprompt) {
+          await sendResult(
+            context,
+            withoutPromptActions(routed.result),
+            version,
+            isSuperseded,
+            prompt?.menu ?? null
+          );
+          return true;
+        }
+
+        edited = await editLinkedMenu(
+          pending,
+          context,
+          routed.result,
+          version,
+          isSuperseded
+        );
+
+        if (
+          !edited &&
+          prompt?.menu &&
+          !isSuperseded() &&
+          canReplaceMessage(prompt.menu.chatId, prompt.menu.messageId, true)
+        ) {
+          const session = promptSessions.get(prompt.menu.backToken);
+          promptSessions.delete(prompt.menu.backToken);
+          const restored = await setReplyMarkup(
+            prompt.menu.chatId,
+            prompt.menu.messageId,
+            prompt.menu.originalMarkup,
+            undefined,
+            { token: prompt.menu.backToken }
+          );
+          if (restored) {
+            releaseMenuOwner(session, prompt.menu.backToken);
+          }
+        }
+      }
+
       if (!edited) {
         await sendResult(context, routed.result, version, isSuperseded);
       }
@@ -886,7 +1438,48 @@ function createTelegramAdapter({
     return true;
   }
 
+  async function acknowledgeCallback(query) {
+    if (typeof bot.answerCallbackQuery !== 'function' || query?.id == null) {
+      return;
+    }
+
+    try {
+      await bot.answerCallbackQuery(query.id, {
+        text: '',
+        show_alert: false,
+      });
+    } catch (error) {
+      onError(error);
+    }
+  }
+
   async function handleAction(query) {
+    if (isPromptBackData(query?.data)) {
+      await acknowledgeCallback(query);
+      const backContext = createContext(
+        {
+          ...query?.message,
+          text: '',
+          from: query?.from,
+        },
+        { command: 'input-back', args: [], rawArgs: '' }
+      );
+
+      if (!backContext) {
+        return true;
+      }
+
+      if (commandGate) {
+        const control = await commandGate.check(backContext);
+        if (!control?.available || !control.commandsEnabled) {
+          await reportControl(backContext, control);
+          return true;
+        }
+      }
+
+      return handlePromptBack(query);
+    }
+
     const parsed = parseTelegramCommandAction(query?.data);
     const context = createContext(
       {
@@ -908,16 +1501,7 @@ function createTelegramAdapter({
 
     // Acknowledge the Telegram click before permission or state API work.
     // This prevents the button from appearing frozen during a slow request.
-    if (typeof bot.answerCallbackQuery === 'function' && query?.id != null) {
-      try {
-        await bot.answerCallbackQuery(query.id, {
-          text: '',
-          show_alert: false,
-        });
-      } catch (error) {
-        onError(error);
-      }
-    }
+    await acknowledgeCallback(query);
 
     if (commandGate) {
       const control = await commandGate.check(context);
@@ -933,7 +1517,11 @@ function createTelegramAdapter({
       return true;
     }
 
-    clearInput(context);
+    if (usesComposeDelivery(context)) {
+      clearInputState(context);
+    } else {
+      await dismissInput(context);
+    }
     const version = composeVersion(context);
     const routed = await router.run(context);
 
@@ -941,6 +1529,22 @@ function createTelegramAdapter({
 
     if (!routed.handled) {
       return false;
+    }
+
+    const tappedInput =
+      !usesComposeDelivery(context) &&
+      routed.result.messages.length === 1 &&
+      routed.result.messages[0]?.input != null;
+
+    if (tappedInput) {
+      await deliverTappedInputPrompt(
+        query,
+        context,
+        routed.result,
+        version,
+        isSuperseded
+      );
+      return true;
     }
 
     const edited = await editTappedMessage(
@@ -1096,6 +1700,8 @@ function createTelegramAdapter({
     }
 
     pendingInputs.clear();
+    promptSessions.clear();
+    menuOwners.clear();
     naturalLanguage?.stop();
     interactionVersions.clear();
     unregisterActionHandler = null;

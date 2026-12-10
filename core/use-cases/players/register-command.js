@@ -31,11 +31,56 @@ const REGISTER_MESSAGES = Object.freeze({
   deleteSuccess: '✅ Đã xóa cầu thủ số áo {number}.',
   deleteNotFound: '⚠️ Không tìm thấy cầu thủ số áo {number}.',
   error: '❌ Có lỗi xảy ra khi đăng ký. Vui lòng thử lại.',
+  selfPrompt: '🔢 Nhập số áo của bạn (số nguyên dương):',
+  addPrompt: '➕ Nhập tên và số áo, ví dụ: Nam 12',
+  deletePrompt: '🗑️ Nhập số áo cầu thủ cần xóa:',
+  adminMenu: '📋 Quản lý cầu thủ:\n\nChọn thao tác bên dưới.',
 });
 
 function parseRegisterRequest(args) {
   if (!Array.isArray(args) || args.length === 0) {
     return { kind: 'help' };
+  }
+
+  const internal = String(args[0]).trim().toLowerCase();
+
+  if (internal === '--prompt-self') {
+    return args.length === 1 ? { kind: 'prompt-self' } : null;
+  }
+
+  if (internal === '--prompt-add') {
+    return args.length === 1 ? { kind: 'prompt-add' } : null;
+  }
+
+  if (internal === '--prompt-delete') {
+    return args.length === 1 ? { kind: 'prompt-delete' } : null;
+  }
+
+  if (internal === '--self') {
+    const number = parsePositiveInteger(args[1]);
+    return args.length === 2 && number != null
+      ? { kind: 'self', number }
+      : null;
+  }
+
+  if (internal === '--add') {
+    const rest = args.slice(1).join(' ').trim();
+    const match = rest.match(/^(.*?)\s+(\d+)$/);
+
+    if (!match) {
+      return null;
+    }
+
+    const number = parsePositiveInteger(match[2]);
+    const name = match[1].trim();
+    return number != null && name ? { kind: 'add', name, number } : null;
+  }
+
+  if (internal === '--delete') {
+    const number = parsePositiveInteger(args[1]);
+    return args.length === 2 && number != null
+      ? { kind: 'delete', number }
+      : null;
   }
 
   if (args.length === 1) {
@@ -77,10 +122,20 @@ function createRegisterCommand({ playerRepository } = {}) {
       description: 'Register or manage a football player',
       permission: 'player',
     },
+    needsAdminFlag: true,
     resolvePermission: context => {
       const action = String(context.args[0] ?? '').toLowerCase();
 
-      return ['add', 'delete'].includes(action) ? 'admin' : 'player';
+      return [
+        'add',
+        'delete',
+        '--add',
+        '--delete',
+        '--prompt-add',
+        '--prompt-delete',
+      ].includes(action)
+        ? 'admin'
+        : 'player';
     },
     stateKeys: [],
     condition: async context => {
@@ -95,6 +150,13 @@ function createRegisterCommand({ playerRepository } = {}) {
 
       if (request.kind === 'help') {
         return { changed: false, code: 'REGISTER_HELP' };
+      }
+
+      if (request.kind.startsWith('prompt-')) {
+        return {
+          changed: false,
+          code: `REGISTER_${request.kind.replace('-', '_').toUpperCase()}`,
+        };
       }
 
       try {
@@ -129,15 +191,76 @@ function createRegisterCommand({ playerRepository } = {}) {
         return { changed: false, code: 'REGISTER_FAILED', error };
       }
     },
-    reply: async outcome => {
+    reply: async (outcome, context, state, authorization = {}) => {
+      const isAdmin = authorization.isAdmin === true;
+
       if (outcome.code === 'PERMISSION_DENIED') {
         return createTextResult(REGISTER_MESSAGES.permissionDenied);
       }
 
-      if (
-        outcome.code === 'REGISTER_HELP' ||
-        outcome.code === 'INVALID_REQUEST'
-      ) {
+      if (outcome.code === 'REGISTER_PROMPT_SELF') {
+        return createTextResult(REGISTER_MESSAGES.selfPrompt, [], {
+          input: { command: 'register' },
+        });
+      }
+
+      if (outcome.code === 'REGISTER_PROMPT_ADD') {
+        return createTextResult(REGISTER_MESSAGES.addPrompt, [], {
+          input: { command: 'register', args: ['--add'] },
+        });
+      }
+
+      if (outcome.code === 'REGISTER_PROMPT_DELETE') {
+        return createTextResult(REGISTER_MESSAGES.deletePrompt, [], {
+          input: { command: 'register', args: ['--delete'] },
+        });
+      }
+
+      if (outcome.code === 'REGISTER_HELP') {
+        if (!isAdmin) {
+          return createTextResult(REGISTER_MESSAGES.selfPrompt, [], {
+            input: { command: 'register' },
+          });
+        }
+
+        return createTextResult(REGISTER_MESSAGES.adminMenu, [
+          {
+            id: 'register_self',
+            label: '🔢 Đăng ký số áo của tôi',
+            command: '/register --prompt-self',
+          },
+          {
+            id: 'register_add',
+            label: '➕ Tạo slot cầu thủ',
+            command: '/register --prompt-add',
+          },
+          {
+            id: 'register_delete',
+            label: '🗑️ Xóa cầu thủ',
+            command: '/register --prompt-delete',
+          },
+        ]);
+      }
+
+      if (outcome.code === 'INVALID_REQUEST') {
+        const action = String(context?.args?.[0] ?? '').toLowerCase();
+
+        if (action === '--add') {
+          return createTextResult(
+            `${REGISTER_MESSAGES.addPrompt}\n\n${REGISTER_MESSAGES.invalidName}`,
+            [],
+            { input: { command: 'register', args: ['--add'] } }
+          );
+        }
+
+        if (action === '--delete') {
+          return createTextResult(
+            `${REGISTER_MESSAGES.deletePrompt}\n\n${REGISTER_MESSAGES.invalidNumber}`,
+            [],
+            { input: { command: 'register', args: ['--delete'] } }
+          );
+        }
+
         return createTextResult(REGISTER_MESSAGES.usage);
       }
 

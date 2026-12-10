@@ -37,7 +37,9 @@ const RESET_CHANGES = Object.freeze({
 });
 
 const RESET_MESSAGES = Object.freeze({
-  usage: '⚠️ Dùng /reset.',
+  usage: '⚠️ Dùng /reset, /reset confirm hoặc /reset cancel.',
+  confirmation: '⚠️ Xác nhận reset toàn bộ dữ liệu trận kế tiếp?',
+  cancelled: '✅ Đã hủy reset.',
   permissionDenied: '⛔ Chỉ admin mới có quyền reset dữ liệu.',
   success:
     '🔄 ĐÃ RESET TOÀN BỘ DỮ LIỆU TRẬN KẾ TIẾP\n\n' +
@@ -68,20 +70,48 @@ function createResetCommand({ voteController } = {}) {
     aliases: [],
     instruction: {
       usage: '/reset',
-      description: 'Reset all next-match state immediately',
+      description: 'Reset all next-match state after a confirmation',
       permission: 'admin',
     },
     stateKeys: [],
     resolveStateKeys: context =>
-      context.args.length === 0 ? RESET_STATE_KEYS : [],
+      String(context.args[0] ?? '').toLowerCase() === 'confirm'
+        ? RESET_STATE_KEYS
+        : [],
     condition: async (context, state) => {
-      if (context.args.length > 0) {
+      if (context.args.length === 0) {
+        return { ok: true, request: { kind: 'confirm-card' } };
+      }
+
+      if (context.args.length !== 1) {
         return { ok: false, code: 'INVALID_REQUEST' };
       }
 
-      return { ok: true, activeVote: state.activeVote ?? null };
+      const action = String(context.args[0]).toLowerCase();
+
+      if (action === 'cancel') {
+        return { ok: true, request: { kind: 'cancel' } };
+      }
+
+      if (action !== 'confirm') {
+        return { ok: false, code: 'INVALID_REQUEST' };
+      }
+
+      return {
+        ok: true,
+        request: { kind: 'confirm' },
+        activeVote: state.activeVote ?? null,
+      };
     },
     action: async (context, state, condition) => {
+      if (condition.request.kind === 'confirm-card') {
+        return { changed: false, code: 'RESET_CONFIRM' };
+      }
+
+      if (condition.request.kind === 'cancel') {
+        return { changed: false, code: 'RESET_CANCELLED' };
+      }
+
       let closeFailed = false;
 
       if (condition.activeVote) {
@@ -105,6 +135,33 @@ function createResetCommand({ voteController } = {}) {
 
       if (outcome.code === 'INVALID_REQUEST') {
         return createTextResult(RESET_MESSAGES.usage);
+      }
+
+      if (outcome.code === 'RESET_CONFIRM') {
+        return createTextResult(RESET_MESSAGES.confirmation, [
+          {
+            id: 'reset_confirm',
+            label: '✅ Xác nhận Reset',
+            command: '/reset confirm',
+            row: 'reset',
+          },
+          {
+            id: 'reset_cancel',
+            label: '❌ Hủy',
+            command: '/reset cancel',
+            row: 'reset',
+          },
+        ]);
+      }
+
+      if (outcome.code === 'RESET_CANCELLED') {
+        return createTextResult(RESET_MESSAGES.cancelled, [
+          {
+            id: 'reset_back',
+            label: '◀️ Quay lại',
+            command: '/hub admin',
+          },
+        ]);
       }
 
       if (outcome.code === 'STATE_LOAD_FAILED') {

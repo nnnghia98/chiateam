@@ -53,11 +53,13 @@ function createConfirmationActions() {
       id: 'clearmanifests_confirm',
       label: '✅ Xác nhận',
       command: '/clearmanifests confirm',
+      row: 'confirm',
     },
     {
       id: 'clearmanifests_cancel',
-      label: 'Hủy',
+      label: '❌ Hủy',
       command: '/clearmanifests cancel',
+      row: 'confirm',
     },
   ];
 }

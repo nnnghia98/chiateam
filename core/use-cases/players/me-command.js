@@ -76,7 +76,14 @@ function createMeCommand({ playerRepository } = {}) {
       }
 
       return createRichTextResult(
-        buildMeSegments(outcome.actor, outcome.player)
+        buildMeSegments(outcome.actor, outcome.player),
+        [
+          {
+            id: 'me_register',
+            label: '👕 Đăng ký số áo',
+            command: '/register',
+          },
+        ]
       );
     },
   });

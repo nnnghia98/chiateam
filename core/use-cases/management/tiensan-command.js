@@ -12,6 +12,9 @@ const TIENSAN_MESSAGES = Object.freeze({
   invalid: '⚠️ Vui lòng nhập số tiền nguyên không âm. Ví dụ: /tiensan 500000',
   permissionDenied: '⛔ Chỉ admin mới có quyền thay đổi tiền sân.',
   empty: '⚠️ Chưa thêm tiền sân.',
+  adminMissing:
+    '💰 Chưa thêm tiền sân.\n\nNhập số tiền sân (VND), ví dụ 500000:',
+  amountPrompt: '💰 Nhập số tiền sân (VND), ví dụ 500000:',
   current: '💰 Tiền sân hiện tại: {value} VND',
   success: '✅ Đã cập nhật tiền sân: {value} VND',
   loadError: '❌ Không thể tải tiền sân hiện tại từ API.',
@@ -25,6 +28,10 @@ function parseTiensanRequest(args) {
 
   if (args.length === 0) {
     return { kind: 'read' };
+  }
+
+  if (args.length === 1 && args[0] === '--prompt') {
+    return { kind: 'prompt' };
   }
 
   const amount = parseMoneyAmount(args.join(' '));
@@ -46,6 +53,7 @@ function createTiensanCommand() {
       description: 'Read or update the current venue fee',
       permission: 'player',
     },
+    needsAdminFlag: true,
     resolvePermission: context =>
       context.args.length > 0 ? 'admin' : 'player',
     stateKeys: ['tiensan'],
@@ -65,6 +73,10 @@ function createTiensanCommand() {
       return { ok: true, request, currentAmount };
     },
     action: async (context, state, condition) => {
+      if (condition.request.kind === 'prompt') {
+        return { changed: false, code: 'TIENSAN_PROMPT' };
+      }
+
       if (condition.request.kind === 'write') {
         return {
           changed: true,
@@ -82,7 +94,9 @@ function createTiensanCommand() {
             amount: condition.currentAmount,
           };
     },
-    reply: async outcome => {
+    reply: async (outcome, context, state, authorization = {}) => {
+      const isAdmin = authorization.isAdmin === true;
+
       if (outcome.code === 'PERMISSION_DENIED') {
         return createDefaultResult(TIENSAN_MESSAGES.permissionDenied);
       }
@@ -102,17 +116,35 @@ function createTiensanCommand() {
         return createDefaultResult(TIENSAN_MESSAGES.saveError);
       }
 
+      if (outcome.code === 'TIENSAN_PROMPT') {
+        return createTextResult(TIENSAN_MESSAGES.amountPrompt, [], {
+          input: { command: 'tiensan' },
+        });
+      }
+
       if (outcome.code === 'TIENSAN_MISSING') {
-        return createDefaultResult(TIENSAN_MESSAGES.empty);
+        return isAdmin
+          ? createTextResult(TIENSAN_MESSAGES.adminMissing, [], {
+              input: { command: 'tiensan' },
+            })
+          : createDefaultResult(TIENSAN_MESSAGES.empty);
       }
 
       if (outcome.code === 'TIENSAN_CURRENT') {
-        return createDefaultResult(
-          TIENSAN_MESSAGES.current.replace(
-            '{value}',
-            formatMoney(outcome.amount)
-          )
+        const text = TIENSAN_MESSAGES.current.replace(
+          '{value}',
+          formatMoney(outcome.amount)
         );
+
+        return isAdmin
+          ? createTextResult(text, [
+              {
+                id: 'tiensan_edit',
+                label: '✏️ Đổi tiền sân',
+                command: '/tiensan --prompt',
+              },
+            ])
+          : createDefaultResult(text);
       }
 
       return createAnnouncementResult(

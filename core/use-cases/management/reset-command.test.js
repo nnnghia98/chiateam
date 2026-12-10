@@ -77,10 +77,27 @@ function createResetRouter({ isAdmin = true, loadError, saveError } = {}) {
   return { router, state, loads, saves, closes };
 }
 
-test('independent /reset immediately closes vote and saves one full reset', async () => {
-  const { router, state, loads, saves, closes } = createResetRouter();
+test('/reset shows a two-step confirmation before resetting', async () => {
+  const { router, loads, saves, closes } = createResetRouter();
 
   const routed = await router.run(createContext());
+  const message = routed.result.messages[0];
+
+  assert.deepEqual(loads, []);
+  assert.deepEqual(saves, []);
+  assert.deepEqual(closes, []);
+  assert.equal(message.text, RESET_MESSAGES.confirmation);
+  assert.deepEqual(
+    message.actions.map(action => action.command),
+    ['/reset confirm', '/reset cancel']
+  );
+  assert.equal(message.actions[0].row, message.actions[1].row);
+});
+
+test('/reset confirm closes vote and saves one full reset', async () => {
+  const { router, state, loads, saves, closes } = createResetRouter();
+
+  const routed = await router.run(createContext(['confirm']));
 
   assert.deepEqual(loads, [RESET_STATE_KEYS]);
   assert.equal(closes.length, 1);
@@ -94,11 +111,27 @@ test('independent /reset immediately closes vote and saves one full reset', asyn
   assert.equal(routed.result.messages[0].text, RESET_MESSAGES.success);
 });
 
-test('independent /reset is admin-only and rejects arguments', async () => {
+test('/reset cancel changes nothing and returns to the admin hub', async () => {
+  const { router, state, loads, saves, closes } = createResetRouter();
+
+  const routed = await router.run(createContext(['cancel']));
+  const message = routed.result.messages[0];
+
+  assert.deepEqual(loads, []);
+  assert.deepEqual(saves, []);
+  assert.deepEqual(closes, []);
+  assert.equal(state.san, 'Sân A');
+  assert.equal(message.text, RESET_MESSAGES.cancelled);
+  assert.deepEqual(message.actions, [
+    { id: 'reset_back', label: '◀️ Quay lại', command: '/hub admin' },
+  ]);
+});
+
+test('/reset stays admin-only and rejects unknown actions', async () => {
   const invalid = createResetRouter();
   const denied = createResetRouter({ isAdmin: false });
 
-  const invalidResult = await invalid.router.run(createContext(['confirm']));
+  const invalidResult = await invalid.router.run(createContext(['nope']));
   const deniedResult = await denied.router.run(createContext([], '999'));
 
   assert.equal(invalidResult.result.messages[0].text, RESET_MESSAGES.usage);
@@ -112,7 +145,7 @@ test('independent /reset is admin-only and rejects arguments', async () => {
   assert.deepEqual(denied.saves, []);
 });
 
-test('independent /reset handles storage errors', async () => {
+test('/reset confirm handles storage errors', async () => {
   const loadFailure = createResetRouter({
     loadError: new Error('storage unavailable'),
   });
@@ -120,8 +153,8 @@ test('independent /reset handles storage errors', async () => {
     saveError: new Error('storage unavailable'),
   });
 
-  const loadResult = await loadFailure.router.run(createContext());
-  const saveResult = await saveFailure.router.run(createContext());
+  const loadResult = await loadFailure.router.run(createContext(['confirm']));
+  const saveResult = await saveFailure.router.run(createContext(['confirm']));
 
   assert.equal(loadResult.result.messages[0].text, RESET_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, RESET_MESSAGES.saveError);

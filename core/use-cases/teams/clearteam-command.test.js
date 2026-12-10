@@ -133,11 +133,13 @@ test('independent /clearteam requires confirmation before stack deletion', async
       id: 'clearteam_confirm_2',
       label: '✅ Xác nhận',
       command: '/clearteam 2 confirm',
+      row: 'confirm',
     },
     {
       id: 'clearteam_cancel_2',
-      label: 'Hủy',
+      label: '❌ Hủy',
       command: '/clearteam 2 cancel',
+      row: 'confirm',
     },
   ]);
   assert.equal(saves.length, 0);
