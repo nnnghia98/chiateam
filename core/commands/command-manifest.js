@@ -8,6 +8,13 @@ const COMMAND_MANIFEST = Object.freeze(
       permission: 'player',
     },
     {
+      name: 'thanhtoan',
+      category: 'Sân & Chi phí',
+      usage: '/thanhtoan',
+      description: 'Theo dõi đóng tiền trận hiện tại',
+      permission: 'player',
+    },
+    {
       name: 'zalosay',
       aliases: ['say'],
       category: 'Thông báo',

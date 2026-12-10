@@ -19,6 +19,7 @@ const RESET_STATE_KEYS = Object.freeze([
   'tiennuoc',
   'teamThua',
   'activeVote',
+  'paymentSession',
 ]);
 
 const RESET_CHANGES = Object.freeze({
@@ -34,6 +35,7 @@ const RESET_CHANGES = Object.freeze({
   tiennuoc: 0,
   teamThua: null,
   activeVote: null,
+  paymentSession: null,
 });
 
 const RESET_MESSAGES = Object.freeze({

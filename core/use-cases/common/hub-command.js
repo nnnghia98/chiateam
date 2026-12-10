@@ -2,6 +2,7 @@ const {
   createCommandDefinition,
 } = require('../../contracts/command-definition');
 const { createTextResult } = require('../../contracts/command-result');
+const { paymentProgress } = require('../management/payment-session');
 
 const HUB_CATEGORIES = Object.freeze([
   'vote',
@@ -22,7 +23,13 @@ const HUB_STATE_KEYS = Object.freeze({
     'team3C',
     'manifest',
   ]),
-  venue: Object.freeze(['san', 'tiensan', 'tiennuoc', 'teamThua']),
+  venue: Object.freeze([
+    'san',
+    'tiensan',
+    'tiennuoc',
+    'teamThua',
+    'paymentSession',
+  ]),
   admin: Object.freeze([]),
 });
 
@@ -96,12 +103,19 @@ function venueSummary(state) {
         ? 'HOME'
         : null;
 
-  return [
+  const progress = paymentProgress(state.paymentSession);
+  const lines = [
     `Sân: ${state.san || 'Chưa lưu'}`,
     `Tiền sân: ${formatMoney(state.tiensan)} VND`,
     `Tiền nước: ${formatMoney(state.tiennuoc)} VND`,
     `Team thắng: ${winner || 'Chưa chọn'}`,
-  ].join(' • ');
+  ];
+
+  if (progress.total > 0) {
+    lines.push(`Thanh toán: ${progress.paid}/${progress.total} đã đóng`);
+  }
+
+  return lines.join(' • ');
 }
 
 function createHubActions(category, isAdmin) {
@@ -248,6 +262,12 @@ function createHubActions(category, isAdmin) {
   if (category === 'venue') {
     return [
       {
+        id: 'hub_venue_payment',
+        label: '💳 Thanh toán',
+        command: '/thanhtoan',
+        row: 'a',
+      },
+      {
         id: 'hub_venue_split',
         label: '🧾 Chia tiền',
         command: '/chiatien',
@@ -283,12 +303,6 @@ function createHubActions(category, isAdmin) {
               id: 'hub_venue_winner',
               label: '🏆 Team thắng',
               command: '/winner',
-              row: 'd',
-            },
-            {
-              id: 'hub_venue_split_admin',
-              label: '🧾 Chia tiền',
-              command: '/chiatien',
               row: 'd',
             },
           ]

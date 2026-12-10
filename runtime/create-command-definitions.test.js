@@ -81,7 +81,7 @@ test('shared runtime definitions match the approved command manifest', () => {
     COMMAND_MANIFEST.map(entry => entry.name)
   );
   assert.deepEqual(supportedNames.sort(), listSupportedCommandNames().sort());
-  assert.equal(definitions.length, 34);
+  assert.equal(definitions.length, 35);
   publicDefinitions.forEach((definition, index) => {
     assert.equal(
       COMMAND_MANIFEST[index].usage,

@@ -154,3 +154,22 @@ test('independent /chiatien handles invalid input and repository errors', async 
   assert.equal(invalidInput.result.messages[0].text, CHIATIEN_MESSAGES.usage);
   assert.equal(loadError.result.messages[0].text, CHIATIEN_MESSAGES.loadError);
 });
+
+test('/chiatien links players to payment tracking', async () => {
+  const router = createChiatienRouter(async () => ({
+    ...EMPTY_FEE_STATE,
+    tiensan: 300000,
+    teamA: [[1, { name: 'Alice' }]],
+    teamB: [[2, { name: 'Bob' }]],
+  }));
+
+  const routed = await router.run(createContext());
+
+  assert.deepEqual(routed.result.messages[0].actions, [
+    {
+      id: 'chiatien_payment',
+      label: '💳 Thanh toán',
+      command: '/thanhtoan',
+    },
+  ]);
+});

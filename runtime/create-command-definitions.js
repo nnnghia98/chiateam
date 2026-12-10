@@ -95,11 +95,15 @@ const {
   createMatchCommand,
 } = require('../core/use-cases/matches/match-command');
 const {
+  createThanhtoanCommand,
+} = require('../core/use-cases/management/thanhtoan-command');
+const {
   createMatchesCommand,
 } = require('../core/use-cases/matches/matches-command');
 
 function createCommandDefinitions({
   env = process.env,
+  paymentClient,
   announcementPublisher,
   broadcastService,
   benchIdentityPolicy,
@@ -121,6 +125,7 @@ function createCommandDefinitions({
       menuOnly: true,
     }),
     createHubCommand(),
+    createThanhtoanCommand({ paymentClient }),
     announcementCommand,
     createAddmeCommand({ identityPolicy: benchIdentityPolicy }),
     createAddCommand(),

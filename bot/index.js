@@ -30,6 +30,7 @@ const { startBotRuntime } = require('../runtime/start-bot');
 const {
   createApiStateRepository,
 } = require('../runtime/repositories/api-state-repository');
+const { createPaymentClient } = require('./utils/payment-client');
 const {
   createCommandDefinitions,
 } = require('../runtime/create-command-definitions');
@@ -222,6 +223,7 @@ async function bootstrapBot() {
       playerRepository,
       matchRepository,
       matchSummaryGenerator,
+      paymentClient: createPaymentClient(),
     }),
   });
 

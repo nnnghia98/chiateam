@@ -1,0 +1,52 @@
+const { requestJson } = require('./api-client');
+
+function createPaymentClient({ request = requestJson } = {}) {
+  if (typeof request !== 'function') {
+    throw new TypeError('Payment client requires a request function.');
+  }
+
+  async function call(body) {
+    try {
+      return await request('/api/payment-session', {
+        method: 'POST',
+        body,
+      });
+    } catch (error) {
+      if (error.statusCode >= 400 && error.statusCode < 500) {
+        return {
+          ok: false,
+          error: error.responseBody?.error || 'PAYMENT_ACTION_FAILED',
+        };
+      }
+      throw error;
+    }
+  }
+
+  return {
+    async getSession() {
+      const response = await request('/api/payment-session', {
+        method: 'GET',
+      });
+      return response?.session ?? null;
+    },
+    async start({ chatId, threadId, sessionId } = {}) {
+      return call({ action: 'start', chatId, threadId, sessionId });
+    },
+    async mark(sessionId, playerKey, paid) {
+      return call({ action: 'mark', sessionId, playerKey, paid });
+    },
+    async assign(sessionId, reviewId, playerKey) {
+      return call({ action: 'assign', sessionId, reviewId, playerKey });
+    },
+    async dismiss(sessionId, reviewId) {
+      return call({ action: 'dismiss', sessionId, reviewId });
+    },
+    async post(sessionId) {
+      return call({ action: 'post', sessionId });
+    },
+  };
+}
+
+module.exports = {
+  createPaymentClient,
+};

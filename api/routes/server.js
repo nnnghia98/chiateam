@@ -13,6 +13,7 @@ const {
 const {
   readBotStorage,
   writeBotStorage,
+  updatePaymentSession,
   resetBotStorage,
   syncBotStorageFromVote,
 } = require('../services/bot-storage-service');
@@ -67,6 +68,25 @@ const DEFAULT_PORT = Number(
   process.env.API_PORT || process.env.UI_API_PORT || process.env.PORT || 8787
 );
 const defaultWebhookEventService = createWebhookEventService();
+const {
+  createPaymentSessionService,
+} = require('../services/payment-session-service');
+const {
+  createIncomingPaymentWebhookService,
+} = require('../services/incoming-payment-webhook-service');
+const {
+  createPaymentTelegramNotifier,
+} = require('../services/payment-telegram-notifier');
+const defaultPaymentSessionService = createPaymentSessionService({
+  readBotStorage,
+  updatePaymentSession,
+  getAllPlayers,
+  notifier: createPaymentTelegramNotifier(),
+});
+const defaultIncomingPaymentWebhookService =
+  createIncomingPaymentWebhookService({
+    paymentSessions: defaultPaymentSessionService,
+  });
 const {
   OPERATIONS: ZALO_ANNOUNCEMENT_OPERATIONS,
   createZaloAnnouncementService,
@@ -717,6 +737,8 @@ function createUiApiServer({
   zaloGreetingService = defaultZaloGreetingService,
   botControlsService = defaultBotControlsService,
   paymentService = defaultPaymentService,
+  paymentSessionService = defaultPaymentSessionService,
+  incomingPaymentService = defaultIncomingPaymentWebhookService,
   managementService,
 } = {}) {
   if (
@@ -757,6 +779,36 @@ function createUiApiServer({
       `http://${req.headers.host || 'localhost'}`
     );
     const path = url.pathname;
+
+    if (path === '/webhooks/payments/incoming') {
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false }, headers);
+      }
+
+      try {
+        const payload = await readJson(req);
+        const result = await incomingPaymentService.handleWebhook({
+          headers: req.headers,
+          payload,
+        });
+        return sendJson(res, result.statusCode, result.body, {
+          ...headers,
+          'Cache-Control': 'no-store',
+        });
+      } catch (error) {
+        const errorCode =
+          error instanceof SyntaxError
+            ? 'INVALID_JSON'
+            : String(error?.code || 'WEBHOOK_ERROR');
+        console.error(`Incoming payment webhook rejected: ${errorCode}`);
+        return sendJson(
+          res,
+          400,
+          { ok: false, error: 'INVALID_PAYLOAD' },
+          headers
+        );
+      }
+    }
 
     if (path.startsWith('/webhooks/payments/')) {
       if (req.method !== 'POST') {
@@ -2027,6 +2079,95 @@ function createUiApiServer({
           res,
           500,
           { error: 'Failed to update webhook event' },
+          headers
+        );
+      }
+    }
+
+    if (path === '/api/payment-session' && req.method === 'GET') {
+      if (!requireAdmin(req, res, headers)) return;
+      try {
+        return sendJson(
+          res,
+          200,
+          { ok: true, session: await paymentSessionService.getSession() },
+          headers
+        );
+      } catch (error) {
+        console.error('Error reading payment session:', error);
+        return sendJson(
+          res,
+          500,
+          { ok: false, error: 'PAYMENT_SESSION_READ_FAILED' },
+          headers
+        );
+      }
+    }
+
+    if (path === '/api/payment-session' && req.method === 'POST') {
+      if (!requireAdmin(req, res, headers)) return;
+      try {
+        const payload = (await readJson(req)) || {};
+        const action = String(payload.action || '');
+        let result;
+
+        if (action === 'start') {
+          result = await paymentSessionService.startSession({
+            chatId: payload.chatId,
+            threadId: payload.threadId,
+            sessionId: payload.sessionId,
+          });
+        } else if (action === 'mark') {
+          result = await paymentSessionService.markPlayerPaid(
+            payload.sessionId,
+            payload.playerKey,
+            payload.paid === true
+          );
+        } else if (action === 'assign') {
+          result = await paymentSessionService.assignReviewToPlayer(
+            payload.sessionId,
+            payload.reviewId,
+            payload.playerKey
+          );
+        } else if (action === 'dismiss') {
+          result = await paymentSessionService.dismissReviewTransfer(
+            payload.sessionId,
+            payload.reviewId
+          );
+        } else if (action === 'post') {
+          result = await paymentSessionService.postChecklist(payload.sessionId);
+        } else {
+          return sendJson(
+            res,
+            400,
+            { ok: false, error: 'INVALID_ACTION' },
+            headers
+          );
+        }
+
+        if (!result.ok) {
+          return sendJson(
+            res,
+            ['NO_SESSION', 'NO_FEE_ROWS', 'STALE_SESSION'].includes(result.code)
+              ? 409
+              : 404,
+            { ok: false, error: result.code },
+            headers
+          );
+        }
+
+        return sendJson(
+          res,
+          200,
+          { ok: true, session: result.session },
+          headers
+        );
+      } catch (error) {
+        console.error('Error updating payment session:', error);
+        return sendJson(
+          res,
+          500,
+          { ok: false, error: 'PAYMENT_SESSION_WRITE_FAILED' },
           headers
         );
       }

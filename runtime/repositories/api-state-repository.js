@@ -62,6 +62,13 @@ function createApiStateRepository({
       }
 
       const body = { ...currentState, ...changes };
+      const clearPaymentSession =
+        Object.hasOwn(changes, 'paymentSession') &&
+        changes.paymentSession == null;
+      delete body.paymentSession;
+      if (clearPaymentSession) {
+        body.clearPaymentSession = true;
+      }
       if (options?.expectedActiveVoteId != null) {
         body.expectedActiveVoteId = options.expectedActiveVoteId;
       }

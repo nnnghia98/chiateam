@@ -606,3 +606,37 @@ test('field patch rejects a voter removed before the locked write', async () => 
     false
   );
 });
+
+test('ordinary writes preserve the payment column unless an explicit clear is sent', async t => {
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  let savedValues = null;
+  let savedSql = null;
+  db.query = async (statement, values = []) => {
+    const sql = String(statement);
+    if (sql.includes('INSERT INTO storage')) {
+      savedValues = values;
+      savedSql = sql;
+      return {
+        rows: [
+          {
+            san: values[8],
+            paymentSession: values[13] ? JSON.parse(values[13]) : null,
+          },
+        ],
+      };
+    }
+    return { rows: [] };
+  };
+  t.after(() => {
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await writeBotStorage({ san: 'Sân mới' });
+  assert.equal(savedValues[15], false);
+
+  await writeBotStorage({ san: 'Sân mới', clearPaymentSession: true });
+  assert.equal(savedValues[15], true);
+  assert.match(savedSql, /CASE[\s\S]*storage\."paymentSession"/);
+});

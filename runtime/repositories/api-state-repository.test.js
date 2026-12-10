@@ -139,3 +139,26 @@ test('API repository forwards a field-level voter patch', async () => {
 
   assert.deepEqual(written.vote, vote);
 });
+
+test('API repository preserves payment sessions on ordinary saves and clears only on reset', async () => {
+  const current = {
+    bench: [],
+    paymentSession: { id: 'pay-1', sessionId: 'abc123' },
+  };
+  const writes = [];
+  const repository = createApiStateRepository({
+    read: async () => current,
+    write: async state => {
+      writes.push(state);
+      return state;
+    },
+  });
+
+  await repository.save({ bench: [['1', { name: 'Nghia' }]] });
+  await repository.save({ paymentSession: null });
+
+  assert.equal('paymentSession' in writes[0], false);
+  assert.equal(writes[0].clearPaymentSession, undefined);
+  assert.equal(writes[1].clearPaymentSession, true);
+  assert.equal('paymentSession' in writes[1], false);
+});

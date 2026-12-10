@@ -179,3 +179,25 @@ test('hub shows a 3-team split as three separate counts', async () => {
   assert.match(routed.result.messages[0].text, /Team: 5 \/ 5 \/ 5 người/);
   assert.doesNotMatch(routed.result.messages[0].text, /0 \/ 0 \/ 15/);
 });
+
+test('venue hub shows payment progress and a payment button', async () => {
+  const { router } = createHubRouter({
+    state: {
+      ...STATE,
+      paymentSession: {
+        players: [
+          { key: 'p1', status: 'paid' },
+          { key: 'p2', status: 'unpaid' },
+        ],
+      },
+    },
+  });
+
+  const routed = await router.run(context(['venue']));
+  const commands = routed.result.messages[0].actions.map(
+    action => action.command
+  );
+
+  assert.match(routed.result.messages[0].text, /Thanh toán: 1\/2/);
+  assert.ok(commands.includes('/thanhtoan'));
+});

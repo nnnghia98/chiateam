@@ -21,8 +21,13 @@ const CHIATIEN_MESSAGES = Object.freeze({
 
 const createDefaultResult = text =>
   createTextResult(text, [], { channel: 'default' });
+const paymentAction = Object.freeze({
+  id: 'chiatien_payment',
+  label: '💳 Thanh toán',
+  command: '/thanhtoan',
+});
 const createAnnouncementResult = text =>
-  createTextResult(text, [], { channel: 'announcement' });
+  createTextResult(text, [paymentAction], { channel: 'announcement' });
 function createDetailedFeeRows(breakdown) {
   return [
     ...breakdown.winnerMembers.map(name => ({

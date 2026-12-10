@@ -19,6 +19,7 @@ const STORAGE_SELECT_COLUMNS = `
   tiennuoc,
   "teamThua",
   "activeVote",
+  "paymentSession",
   "lastUpdated"
 `;
 
@@ -36,6 +37,7 @@ function createDefaultBotStorage() {
     tiennuoc: 0,
     teamThua: null,
     activeVote: null,
+    paymentSession: null,
     lastUpdated: null,
   };
 }
@@ -80,6 +82,7 @@ function storageRowToPayload(row) {
     tiennuoc: row.tiennuoc ?? 0,
     teamThua: row.teamThua ?? null,
     activeVote: row.activeVote ?? null,
+    paymentSession: row.paymentSession ?? null,
     lastUpdated: row.lastUpdated ?? null,
   };
 }
@@ -121,6 +124,7 @@ async function ensureStorageTableUncached(query) {
       tiennuoc INTEGER,
       "teamThua" TEXT,
       "activeVote" JSONB,
+      "paymentSession" JSONB,
       "lastUpdated" TEXT
     )
   `);
@@ -138,6 +142,9 @@ async function ensureStorageTableUncached(query) {
   await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamThua" TEXT');
   await query(
     'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "activeVote" JSONB'
+  );
+  await query(
+    'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "paymentSession" JSONB'
   );
   await query(
     'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "lastUpdated" TEXT'
@@ -254,7 +261,11 @@ function mergeActiveVotePatch(currentVote, patch) {
   return next;
 }
 
-async function writeBotStorageToDb(storage, queryable = db) {
+async function writeBotStorageToDb(
+  storage,
+  queryable = db,
+  { writePaymentSession = false } = {}
+) {
   if (queryable === db) {
     await ensureStorageTable();
   }
@@ -274,6 +285,7 @@ async function writeBotStorageToDb(storage, queryable = db) {
         tiennuoc,
         "teamThua",
         "activeVote",
+        "paymentSession",
         "lastUpdated"
       )
       VALUES (
@@ -290,7 +302,8 @@ async function writeBotStorageToDb(storage, queryable = db) {
         $11,
         $12,
         $13::jsonb,
-        $14
+        $14::jsonb,
+        $15
       )
       ON CONFLICT (id)
       DO UPDATE SET
@@ -306,6 +319,10 @@ async function writeBotStorageToDb(storage, queryable = db) {
         tiennuoc = EXCLUDED.tiennuoc,
         "teamThua" = EXCLUDED."teamThua",
         "activeVote" = EXCLUDED."activeVote",
+        "paymentSession" = CASE
+          WHEN $16 THEN EXCLUDED."paymentSession"
+          ELSE storage."paymentSession"
+        END,
         "lastUpdated" = EXCLUDED."lastUpdated"
       RETURNING ${STORAGE_SELECT_COLUMNS}
     `,
@@ -323,7 +340,9 @@ async function writeBotStorageToDb(storage, queryable = db) {
       storage.tiennuoc ?? null,
       storage.teamThua ?? null,
       serializeJsonColumn(storage.activeVote),
+      serializeJsonColumn(storage.paymentSession),
       storage.lastUpdated ?? null,
+      writePaymentSession,
     ]
   );
 
@@ -387,6 +406,8 @@ async function readBotStorage() {
 async function writeBotStorage(payload) {
   requireStorageDatabase();
   const storagePayload = { ...payload };
+  const clearPaymentSession = storagePayload.clearPaymentSession === true;
+  delete storagePayload.clearPaymentSession;
   delete storagePayload.expectedActiveVoteId;
   delete storagePayload.vote;
   delete storagePayload.question;
@@ -394,7 +415,9 @@ async function writeBotStorage(payload) {
 
   if (expectedActiveVoteId == null) {
     const toSave = buildStoragePayload(storagePayload);
-    await writeBotStorageToDb(toSave);
+    await writeBotStorageToDb(toSave, db, {
+      writePaymentSession: clearPaymentSession,
+    });
     try {
       await writeActiveVoteToDb(toSave.activeVote ?? null);
     } catch (error) {
@@ -449,10 +472,68 @@ async function writeBotStorage(payload) {
   }
 }
 
+async function updatePaymentSession(mutator) {
+  requireStorageDatabase();
+
+  if (typeof mutator !== 'function') {
+    throw new TypeError('Payment session mutator must be a function.');
+  }
+
+  await ensureStorageTable();
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `
+        SELECT ${STORAGE_SELECT_COLUMNS}
+        FROM storage
+        WHERE id = $1
+        FOR UPDATE
+      `,
+      [STORAGE_ROW_ID]
+    );
+    const current = storageRowToPayload(result.rows[0]);
+    const outcome = await mutator(current.paymentSession ?? null, current);
+    const session =
+      outcome && Object.hasOwn(outcome, 'session') ? outcome.session : outcome;
+    const extra = outcome?.result ?? null;
+    const lastUpdated = getCurrentVietnamTimestamp();
+
+    await client.query(
+      `
+        UPDATE storage
+        SET
+          "paymentSession" = $2::jsonb,
+          "lastUpdated" = $3
+        WHERE id = $1
+      `,
+      [STORAGE_ROW_ID, serializeJsonColumn(session), lastUpdated]
+    );
+    await client.query('COMMIT');
+
+    return { session: session ?? null, result: extra, lastUpdated };
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* Keep the original storage error. */
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function writePaymentSession(session) {
+  const saved = await updatePaymentSession(() => ({ session }));
+  return saved.session;
+}
+
 async function resetBotStorage() {
   requireStorageDatabase();
   const defaultStorage = createDefaultBotStorage();
-  await writeBotStorageToDb(defaultStorage);
+  await writeBotStorageToDb(defaultStorage, db, { writePaymentSession: true });
   try {
     await writeActiveVoteToDb(null);
   } catch (error) {
@@ -537,6 +618,8 @@ module.exports = {
   ensureCurrentMatchTable,
   readBotStorage,
   writeBotStorage,
+  updatePaymentSession,
+  writePaymentSession,
   resetBotStorage,
   syncBotStorageFromVote,
 };

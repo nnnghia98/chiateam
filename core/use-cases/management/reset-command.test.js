@@ -37,6 +37,7 @@ function createResetRouter({ isAdmin = true, loadError, saveError } = {}) {
     tiennuoc: 80000,
     teamThua: 'AWAY',
     activeVote: { platform: 'telegram', chatId: '456', messageId: 77 },
+    paymentSession: { id: 'pay-1', players: [] },
   };
   const loads = [];
   const saves = [];
@@ -107,6 +108,7 @@ test('/reset confirm closes vote and saves one full reset', async () => {
   assert.equal(state.san, null);
   assert.equal(state.tiensan, 0);
   assert.equal(state.activeVote, null);
+  assert.equal(state.paymentSession, null);
   assert.equal(routed.result.messages[0].channel, 'announcement');
   assert.equal(routed.result.messages[0].text, RESET_MESSAGES.success);
 });

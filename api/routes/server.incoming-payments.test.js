@@ -1,0 +1,183 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const TOKEN = 'incoming-payment-routes-test-token';
+const ADMIN_HEADERS = {
+  'x-internal-api-auth': TOKEN,
+  'x-admin-role': 'admin',
+  'content-type': 'application/json',
+};
+
+async function startServer(t, overrides) {
+  const previous = {
+    INTERNAL_API_AUTH_TOKEN: process.env.INTERNAL_API_AUTH_TOKEN,
+    MAINTENANCE_MODE: process.env.MAINTENANCE_MODE,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.INTERNAL_API_AUTH_TOKEN = TOKEN;
+  process.env.MAINTENANCE_MODE = 'false';
+
+  const { createUiApiServer } = require('./server');
+  const application = createUiApiServer({
+    paymentService: {
+      async handleWebhook() {
+        throw new Error('wrong route');
+      },
+    },
+    ...overrides,
+  });
+  t.after(() => application.stop());
+  const { port } = await application.start(0, '127.0.0.1');
+  return `http://127.0.0.1:${port}`;
+}
+
+test('incoming payment webhook bypasses admin auth and returns structured results', async t => {
+  const calls = [];
+  const baseUrl = await startServer(t, {
+    incomingPaymentService: {
+      async handleWebhook({ headers, payload }) {
+        calls.push({ headers, payload });
+        return {
+          statusCode: 200,
+          body: { ok: true, matched: true, review: false, duplicate: false },
+        };
+      },
+    },
+  });
+
+  const response = await fetch(`${baseUrl}/webhooks/payments/incoming`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer webhook-secret',
+    },
+    body: JSON.stringify({ text: 'bank transfer +50,000 VND ND: Alice' }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    matched: true,
+    review: false,
+    duplicate: false,
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.text, 'bank transfer +50,000 VND ND: Alice');
+  assert.equal(calls[0].headers.authorization, 'Bearer webhook-secret');
+
+  const wrongMethod = await fetch(`${baseUrl}/webhooks/payments/incoming`);
+  assert.equal(wrongMethod.status, 405);
+});
+
+test('payment session API requires admin and dispatches actions', async t => {
+  const actions = [];
+  const baseUrl = await startServer(t, {
+    incomingPaymentService: {
+      async handleWebhook() {
+        return { statusCode: 200, body: { ok: true } };
+      },
+    },
+    paymentSessionService: {
+      async getSession() {
+        return { id: 'pay-1' };
+      },
+      async startSession(payload) {
+        actions.push(['start', payload]);
+        return { ok: true, session: { id: 'pay-1' } };
+      },
+      async markPlayerPaid(sessionId, playerKey, paid) {
+        actions.push(['mark', sessionId, playerKey, paid]);
+        return { ok: true, session: { id: 'pay-1' } };
+      },
+      async assignReviewToPlayer(sessionId, reviewId, playerKey) {
+        actions.push(['assign', sessionId, reviewId, playerKey]);
+        return { ok: true, session: { id: 'pay-1' } };
+      },
+      async dismissReviewTransfer(sessionId, reviewId) {
+        actions.push(['dismiss', sessionId, reviewId]);
+        return { ok: true, session: { id: 'pay-1' } };
+      },
+      async postChecklist(sessionId) {
+        actions.push(['post', sessionId]);
+        return { ok: true, session: { id: 'pay-1' } };
+      },
+    },
+  });
+
+  const denied = await fetch(`${baseUrl}/api/payment-session`);
+  assert.equal(denied.status, 403);
+
+  const read = await fetch(`${baseUrl}/api/payment-session`, {
+    headers: ADMIN_HEADERS,
+  });
+  assert.equal(read.status, 200);
+  assert.deepEqual(await read.json(), {
+    ok: true,
+    session: { id: 'pay-1' },
+  });
+
+  for (const body of [
+    { action: 'start', chatId: '-100', threadId: '10', sessionId: 'abc123' },
+    { action: 'mark', sessionId: 'abc123', playerKey: 'p1', paid: true },
+    {
+      action: 'assign',
+      sessionId: 'abc123',
+      reviewId: 'r1',
+      playerKey: 'p1',
+    },
+    { action: 'dismiss', sessionId: 'abc123', reviewId: 'r1' },
+    { action: 'post', sessionId: 'abc123' },
+  ]) {
+    const response = await fetch(`${baseUrl}/api/payment-session`, {
+      method: 'POST',
+      headers: ADMIN_HEADERS,
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+  }
+
+  assert.deepEqual(actions, [
+    ['start', { chatId: '-100', threadId: '10', sessionId: 'abc123' }],
+    ['mark', 'abc123', 'p1', true],
+    ['assign', 'abc123', 'r1', 'p1'],
+    ['dismiss', 'abc123', 'r1'],
+    ['post', 'abc123'],
+  ]);
+});
+
+test('invalid webhook JSON is logged by code without bank content', async t => {
+  const baseUrl = await startServer(t, {
+    incomingPaymentService: {
+      async handleWebhook() {
+        return { statusCode: 200, body: { ok: true } };
+      },
+    },
+  });
+  const previousError = console.error;
+  const logs = [];
+  console.error = (...args) => logs.push(args.join(' '));
+  t.after(() => {
+    console.error = previousError;
+  });
+
+  const response = await fetch(`${baseUrl}/webhooks/payments/incoming`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{"text":"bank transfer secret bank content"',
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(
+    logs.some(line => line.includes('INVALID_JSON')),
+    true
+  );
+  assert.equal(
+    logs.some(line => line.includes('bank transfer secret bank content')),
+    false
+  );
+});

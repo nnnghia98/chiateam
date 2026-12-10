@@ -1,0 +1,347 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createCommandRegistry } = require('../../commands/command-registry');
+const { createCommandRouter } = require('../../commands/command-router');
+const { createPermissionPolicy } = require('../../ports/permission-policy');
+const { createStateRepository } = require('../../ports/state-repository');
+const {
+  THANHTOAN_MESSAGES,
+  createThanhtoanCommand,
+  parseThanhtoanRequest,
+} = require('./thanhtoan-command');
+
+function makeSession(overrides = {}) {
+  return {
+    id: 'pay-1',
+    sessionId: 'abc123',
+    matchDate: '2026-08-06',
+    active: true,
+    players: [
+      {
+        key: 'p1',
+        name: 'Alice',
+        team: 'HOME',
+        expectedAmount: 300000,
+        paidAmount: 0,
+        status: 'unpaid',
+      },
+      {
+        key: 'p2',
+        name: 'Bob',
+        team: 'AWAY',
+        expectedAmount: 200000,
+        paidAmount: 200000,
+        status: 'paid',
+      },
+    ],
+    review: [
+      {
+        id: 'r1',
+        amount: 50000,
+        memo: 'Unknown payer',
+        status: 'pending',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function createHarness({ session = makeSession(), isAdmin = true } = {}) {
+  const calls = [];
+  let current = session;
+  const paymentClient = {
+    async getSession() {
+      return current;
+    },
+    async start(payload) {
+      calls.push(['start', payload]);
+      current = makeSession();
+      return { ok: true, session: current };
+    },
+    async mark(sessionId, playerKey, paid) {
+      calls.push(['mark', sessionId, playerKey, paid]);
+      return { ok: true, session: current };
+    },
+    async assign(sessionId, reviewId, playerKey) {
+      calls.push(['assign', sessionId, reviewId, playerKey]);
+      return { ok: true, session: current };
+    },
+    async dismiss(sessionId, reviewId) {
+      calls.push(['dismiss', sessionId, reviewId]);
+      return { ok: true, session: current };
+    },
+    async post(sessionId) {
+      calls.push(['post', sessionId]);
+      return { ok: true, session: current };
+    },
+  };
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      createThanhtoanCommand({ paymentClient }),
+    ]),
+    permissionPolicy: createPermissionPolicy({
+      isAllowed: async (context, permission) =>
+        permission === 'admin' ? isAdmin : true,
+    }),
+    stateRepository: createStateRepository({
+      async load() {
+        return {};
+      },
+      async save() {},
+    }),
+  });
+
+  return { router, calls, getSession: () => current };
+}
+
+function context(args = [], actorId = '123') {
+  return {
+    command: 'thanhtoan',
+    args,
+    actor: { platform: 'telegram', externalId: actorId },
+    conversation: { externalId: '-100', threadId: '10' },
+  };
+}
+
+test('thanhtoan parser accepts read, page, and admin actions', () => {
+  assert.deepEqual(parseThanhtoanRequest([]), { kind: 'view', page: 1 });
+  assert.deepEqual(parseThanhtoanRequest(['--page', '2']), {
+    kind: 'view',
+    page: 2,
+  });
+  assert.deepEqual(parseThanhtoanRequest(['--mark', 'abc123', 'p1', 'paid']), {
+    kind: 'mark',
+    sessionId: 'abc123',
+    playerKey: 'p1',
+    paid: true,
+  });
+  assert.deepEqual(parseThanhtoanRequest(['--assign', 'abc123', 'r1', 'p1']), {
+    kind: 'assign',
+    sessionId: 'abc123',
+    reviewId: 'r1',
+    playerKey: 'p1',
+  });
+  assert.equal(
+    parseThanhtoanRequest(['--mark', 'abc123', 'p1', 'maybe']),
+    null
+  );
+});
+
+test('players see the checklist without admin controls', async () => {
+  const { router } = createHarness({ isAdmin: false });
+
+  const routed = await router.run(context([], '999'));
+  const message = routed.result.messages[0];
+
+  assert.match(message.text, /THANH TOÁN/);
+  assert.match(message.text, /Alice/);
+  assert.deepEqual(message.actions, []);
+});
+
+test('admins see mark, review, start, and post actions', async () => {
+  const { router } = createHarness();
+  const routed = await router.run(context());
+  const commands = routed.result.messages[0].actions.map(
+    action => action.command
+  );
+
+  assert.ok(commands.includes('/thanhtoan --mark abc123 p1 paid'));
+  assert.ok(commands.includes('/thanhtoan --mark abc123 p2 unpaid'));
+  assert.ok(commands.includes('/thanhtoan --review abc123 r1'));
+  assert.ok(commands.includes('/thanhtoan --dismiss abc123 r1'));
+  assert.ok(commands.includes('/thanhtoan --start abc123'));
+  assert.ok(commands.includes('/thanhtoan --post abc123'));
+  for (const action of routed.result.messages[0].actions) {
+    assert.ok(
+      `core:cmd:${action.command.slice(1)}`.length <= 64,
+      action.command
+    );
+  }
+});
+
+test('admin actions call the payment client with prompt context', async () => {
+  const start = createHarness();
+  const mark = createHarness();
+  const assign = createHarness();
+  const dismiss = createHarness();
+
+  await start.router.run(context(['--start']));
+  await mark.router.run(context(['--mark', 'abc123', 'p1', 'paid']));
+  await assign.router.run(context(['--assign', 'abc123', 'r1', 'p1']));
+  await dismiss.router.run(context(['--dismiss', 'abc123', 'r1']));
+
+  assert.deepEqual(start.calls[0], ['start', { sessionId: null }]);
+  assert.deepEqual(mark.calls[0], ['mark', 'abc123', 'p1', true]);
+  assert.deepEqual(assign.calls[0], ['assign', 'abc123', 'r1', 'p1']);
+  assert.deepEqual(dismiss.calls[0], ['dismiss', 'abc123', 'r1']);
+});
+
+test('review view lists players for one-tap assignment', async () => {
+  const { router } = createHarness();
+
+  const routed = await router.run(context(['--review', 'abc123', 'r1']));
+  const commands = routed.result.messages[0].actions.map(
+    action => action.command
+  );
+
+  assert.match(routed.result.messages[0].text, /Unknown payer/);
+  assert.deepEqual(commands, [
+    '/thanhtoan --assign abc123 r1 p1',
+    '/thanhtoan --dismiss abc123 r1',
+  ]);
+});
+
+test('no session shows a start action to admins and a plain notice to players', async () => {
+  const admin = createHarness({ session: null });
+  const player = createHarness({ session: null, isAdmin: false });
+
+  const adminResult = await admin.router.run(context());
+  const playerResult = await player.router.run(context([], '999'));
+
+  assert.equal(
+    adminResult.result.messages[0].text,
+    THANHTOAN_MESSAGES.noSession
+  );
+  assert.deepEqual(
+    adminResult.result.messages[0].actions.map(action => action.command),
+    ['/thanhtoan --start']
+  );
+  assert.equal(
+    playerResult.result.messages[0].text,
+    THANHTOAN_MESSAGES.noSession
+  );
+  assert.deepEqual(playerResult.result.messages[0].actions, []);
+});
+
+test('write actions stay admin-only', async () => {
+  const { router, calls } = createHarness({ isAdmin: false });
+
+  const routed = await router.run(
+    context(['--mark', 'abc123', 'p1', 'paid'], '999')
+  );
+
+  assert.equal(
+    routed.result.messages[0].text,
+    THANHTOAN_MESSAGES.permissionDenied
+  );
+  assert.deepEqual(calls, []);
+});
+
+test('long checklists paginate with two-column page controls', async () => {
+  const players = Array.from({ length: 10 }, (_, index) => ({
+    key: `p${index + 1}`,
+    name: `Player ${index + 1}`,
+    team: index < 5 ? 'HOME' : 'AWAY',
+    expectedAmount: 100000,
+    paidAmount: 0,
+    status: 'unpaid',
+  }));
+  const { router } = createHarness({
+    session: makeSession({ players, review: [] }),
+  });
+
+  const first = await router.run(context());
+  const second = await router.run(context(['--page', '2']));
+
+  assert.ok(
+    first.result.messages[0].actions.some(
+      action => action.command === '/thanhtoan --page 2'
+    )
+  );
+  assert.ok(
+    second.result.messages[0].actions.some(
+      action => action.command === '/thanhtoan --page 1'
+    )
+  );
+});
+
+test('missing fee data returns a clear start error', async () => {
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      createThanhtoanCommand({
+        paymentClient: {
+          async getSession() {
+            return null;
+          },
+          async start() {
+            return { ok: false, error: 'NO_FEE_ROWS' };
+          },
+        },
+      }),
+    ]),
+    permissionPolicy: createPermissionPolicy({
+      isAllowed: async () => true,
+    }),
+    stateRepository: createStateRepository({
+      async load() {
+        return {};
+      },
+      async save() {},
+    }),
+  });
+
+  const routed = await router.run(context(['--start']));
+
+  assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.noFees);
+});
+
+test('large review queues cap inline buttons and paginate', async () => {
+  const review = Array.from({ length: 6 }, (_, index) => ({
+    id: `r${index + 1}`,
+    amount: 50000,
+    memo: `payer ${index + 1}`,
+    status: 'pending',
+  }));
+  const { router } = createHarness({
+    session: makeSession({ review }),
+  });
+
+  const first = await router.run(context());
+  const reviewButtons = first.result.messages[0].actions.filter(action =>
+    action.command.includes('--review ')
+  );
+  const all = await router.run(context(['--reviews', 'abc123', '2']));
+
+  assert.equal(reviewButtons.length, 5);
+  assert.ok(
+    first.result.messages[0].actions.some(
+      action => action.command === '/thanhtoan --reviews abc123 1'
+    )
+  );
+  assert.ok(
+    all.result.messages[0].actions.some(
+      action => action.command === '/thanhtoan --reviews abc123 1'
+    )
+  );
+});
+
+test('stale session callbacks show a friendly refresh message', async () => {
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      createThanhtoanCommand({
+        paymentClient: {
+          async getSession() {
+            return makeSession();
+          },
+          async mark() {
+            return { ok: false, error: 'STALE_SESSION' };
+          },
+        },
+      }),
+    ]),
+    permissionPolicy: createPermissionPolicy({
+      isAllowed: async () => true,
+    }),
+    stateRepository: createStateRepository({
+      async load() {
+        return {};
+      },
+      async save() {},
+    }),
+  });
+
+  const routed = await router.run(context(['--mark', 'abc123', 'p1', 'paid']));
+
+  assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.staleSession);
+});
