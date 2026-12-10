@@ -6,6 +6,7 @@ const {
   createPaymentSession,
   createShortId,
   dismissReview,
+  hasThreeTeamEntries,
   markPlayer,
   matchPaymentToPlayer,
   normalizeText,
@@ -231,6 +232,64 @@ function createPaymentSessionService({
 
     const session = await persistChecklist(saved.session);
     return { ok: true, session };
+  }
+
+  async function ensureSessionForQr({ chatId = null, threadId = null } = {}) {
+    const numbers = await loadPlayerNumbers();
+    const matchDate = getThursdayDate(now());
+    const saved = await updatePaymentSession((current, storage) => {
+      if (hasThreeTeamEntries(storage)) {
+        return {
+          session: current,
+          result: { ok: false, code: 'THREE_TEAM_UNSUPPORTED' },
+        };
+      }
+
+      if (
+        current &&
+        current.active !== false &&
+        Array.isArray(current.players) &&
+        current.players.length > 0
+      ) {
+        return { session: current, result: { ok: true, created: false } };
+      }
+
+      const feeRows = buildFeeRowsFromState(storage);
+
+      if (!feeRows) {
+        return {
+          session: current,
+          result: { ok: false, code: 'NO_FEE_ROWS' },
+        };
+      }
+
+      const rows = feeRows.map(row => ({
+        ...row,
+        number: numbers.get(normalizeText(row.name)) ?? null,
+      }));
+      const fresh = createPaymentSession({
+        feeRows: rows,
+        matchDate,
+        chatId,
+        threadId,
+        now,
+      });
+
+      return {
+        session: {
+          ...fresh,
+          review: current?.review || [],
+          processed: current?.processed || [],
+        },
+        result: { ok: true, created: true },
+      };
+    });
+
+    if (!saved.result?.ok) {
+      return { ok: false, code: saved.result?.code || 'NO_FEE_ROWS' };
+    }
+
+    return { ok: true, session: saved.session };
   }
 
   async function recordTransfer(
@@ -472,6 +531,7 @@ function createPaymentSessionService({
   return {
     assignReviewToPlayer,
     dismissReviewTransfer,
+    ensureSessionForQr,
     getSession,
     markPlayerPaid,
     postChecklist,

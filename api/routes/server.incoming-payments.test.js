@@ -181,3 +181,71 @@ test('invalid webhook JSON is logged by code without bank content', async t => {
     false
   );
 });
+
+test('payment QR action returns a QR target and paid notice', async t => {
+  const calls = [];
+  const baseUrl = await startServer(t, {
+    iosShortcutPaymentService: {
+      async handleWebhook() {
+        return { statusCode: 200, body: { ok: true } };
+      },
+    },
+    incomingPaymentService: {
+      async handleWebhook() {
+        return { statusCode: 200, body: { ok: true } };
+      },
+    },
+    paymentQrService: {
+      async resolveQrTarget(payload) {
+        calls.push(payload);
+        if (payload.playerKey === 'paid') {
+          return {
+            ok: false,
+            code: 'ALREADY_PAID',
+            player: { name: 'Alice', expectedAmount: 150000 },
+          };
+        }
+        return {
+          ok: true,
+          caption: 'QR caption',
+          qrImageBase64:
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          filename: 'vietqr.png',
+          contentType: 'image/png',
+        };
+      },
+    },
+  });
+
+  const qr = await fetch(`${baseUrl}/api/payment-session`, {
+    method: 'POST',
+    headers: ADMIN_HEADERS,
+    body: JSON.stringify({
+      action: 'qr',
+      rosterFingerprint: 'deadbeef',
+      playerKey: 'p1a2b3',
+      sessionId: 'abc123',
+    }),
+  });
+  assert.equal(qr.status, 200);
+  const qrBody = await qr.json();
+  assert.equal(
+    Buffer.from(qrBody.qr.qrImageBase64, 'base64')
+      .subarray(0, 4)
+      .toString('hex'),
+    '89504e47'
+  );
+
+  const paid = await fetch(`${baseUrl}/api/payment-session`, {
+    method: 'POST',
+    headers: ADMIN_HEADERS,
+    body: JSON.stringify({
+      action: 'qr',
+      rosterFingerprint: 'deadbeef',
+      playerKey: 'paid',
+    }),
+  });
+  assert.equal(paid.status, 200);
+  assert.equal((await paid.json()).alreadyPaid, true);
+  assert.equal(calls.length, 2);
+});

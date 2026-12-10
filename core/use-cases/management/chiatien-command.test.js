@@ -165,11 +165,8 @@ test('/chiatien links players to payment tracking', async () => {
 
   const routed = await router.run(createContext());
 
-  assert.deepEqual(routed.result.messages[0].actions, [
-    {
-      id: 'chiatien_payment',
-      label: '💳 Thanh toán',
-      command: '/thanhtoan',
-    },
-  ]);
+  assert.deepEqual(
+    routed.result.messages[0].actions.map(action => action.command),
+    ['/thanhtoan', '/thanhtoan qr']
+  );
 });

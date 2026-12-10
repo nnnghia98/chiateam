@@ -32,6 +32,14 @@ function createPaymentClient({ request = requestJson } = {}) {
     async start({ chatId, threadId, sessionId } = {}) {
       return call({ action: 'start', chatId, threadId, sessionId });
     },
+    async qr({ rosterFingerprint, playerKey, sessionId }) {
+      return call({
+        action: 'qr',
+        rosterFingerprint,
+        playerKey,
+        sessionId,
+      });
+    },
     async mark(sessionId, playerKey, paid) {
       return call({ action: 'mark', sessionId, playerKey, paid });
     },

@@ -1,10 +1,28 @@
 const {
   createCommandDefinition,
 } = require('../../contracts/command-definition');
-const { createTextResult } = require('../../contracts/command-result');
-const { buildPaymentChecklistText } = require('./payment-session');
+const {
+  createPhotoResult,
+  createTextResult,
+} = require('../../contracts/command-result');
+const {
+  buildPaymentChecklistText,
+  buildQrRosterFromState,
+  isPaymentSessionCurrent,
+} = require('./payment-session');
 
 const PAGE_SIZE = 8;
+const QR_STATE_KEYS = Object.freeze([
+  'tiensan',
+  'tiennuoc',
+  'teamThua',
+  'teamA',
+  'teamB',
+  'team3A',
+  'team3B',
+  'team3C',
+  'paymentSession',
+]);
 const THANHTOAN_MESSAGES = Object.freeze({
   usage:
     '⚠️ Dùng /thanhtoan, /thanhtoan --page N hoặc thao tác admin trên menu.',
@@ -22,6 +40,24 @@ const THANHTOAN_MESSAGES = Object.freeze({
   markedUnpaid: '↩️ Đã đánh dấu chưa đóng.',
   assigned: '✅ Đã gán khoản chuyển khoản cho cầu thủ.',
   dismissed: '🗑️ Đã bỏ qua khoản chuyển khoản.',
+  qrPicker: '📲 Chọn đúng tên của bạn để lấy mã QR đóng tiền:',
+  qrNoTeam: '⚠️ Chưa chia team. Dùng /chiateam để chia team trước.',
+  qrNoFee: '⚠️ Chưa có tiền sân. Dùng /tiensan để nhập tiền sân trước.',
+  qrThreeTeam:
+    '⚠️ Chưa hỗ trợ QR cho 3 team. Dùng /chiateam 2 hoặc /chiatien để kiểm tra.',
+  qrNoPlayers: '⚠️ Không tìm thấy cầu thủ trong team hiện tại.',
+  qrStale: '⚠️ Danh sách team đã thay đổi. Dùng /thanhtoan qr để tải lại.',
+  qrSessionOutdated:
+    '⚠️ Phiên thanh toán đã lệch với team/phí hiện tại. Nhờ admin bấm 🔄 Cập nhật trong /thanhtoan rồi thử lại.',
+  qrPlayerMissing: '⚠️ Không tìm thấy cầu thủ đã chọn. Hãy chọn lại.',
+  qrUnavailable: '❌ Không thể tạo mã QR lúc này. Vui lòng thử lại.',
+  qrBankMissing:
+    '⚠️ Chưa cấu hình tài khoản nhận tiền. Nhờ admin kiểm tra payment_accounts hoặc .env.',
+  qrBankInvalid:
+    '⚠️ Cấu hình tài khoản nhận tiền không hợp lệ. Nhờ admin kiểm tra lại.',
+  qrNoteUnresolved:
+    '⚠️ Chưa tạo được nội dung chuyển khoản duy nhất cho cầu thủ này.',
+  qrPaid: '✅ {name} đã đóng đủ {amount}đ rồi!',
 });
 
 function isSessionId(value) {
@@ -42,6 +78,40 @@ function parseThanhtoanRequest(args) {
   }
 
   const action = String(args[0]).toLowerCase();
+
+  if (action === 'qr') {
+    if (args.length === 1) {
+      return { kind: 'qr-picker', page: 1 };
+    }
+
+    if (
+      args.length === 3 &&
+      /^[0-9a-f]{8}$/.test(String(args[1])) &&
+      Number(args[2]) > 0 &&
+      Number.isInteger(Number(args[2]))
+    ) {
+      return {
+        kind: 'qr-picker',
+        fingerprint: args[1],
+        page: Number(args[2]),
+      };
+    }
+
+    if (
+      args.length === 4 &&
+      args[1] === 'pick' &&
+      /^[0-9a-f]{8}$/.test(String(args[2])) &&
+      /^[pq][a-z0-9]{1,12}$/.test(String(args[3]))
+    ) {
+      return {
+        kind: 'qr-player',
+        fingerprint: args[2],
+        playerKey: args[3],
+      };
+    }
+
+    return null;
+  }
 
   if (action === '--page') {
     const page = Number(args[1]);
@@ -162,6 +232,13 @@ function createPageActions(session, page, isAdmin) {
       row: 'page',
     });
   }
+
+  actions.push({
+    id: 'thanhtoan_qr',
+    label: '📲 Lấy QR đóng tiền',
+    command: '/thanhtoan qr',
+    row: 'qr',
+  });
 
   const pending = (session.review || []).filter(
     entry => entry.status === 'pending'
@@ -311,11 +388,202 @@ function createReviewListReply(session, page) {
   );
 }
 
+function compactAmount(value) {
+  const amount = Number(value) || 0;
+  if (amount >= 1000) return `${Math.round(amount / 1000)}k`;
+  return String(amount);
+}
+
+function getQrGate(state) {
+  const twoTeams =
+    (Array.isArray(state.teamA) ? state.teamA.length : 0) +
+    (Array.isArray(state.teamB) ? state.teamB.length : 0);
+  const threeTeams = ['team3A', 'team3B', 'team3C'].reduce(
+    (total, key) => total + (Array.isArray(state[key]) ? state[key].length : 0),
+    0
+  );
+
+  if (twoTeams + threeTeams === 0) {
+    return { code: 'QR_NO_TEAM' };
+  }
+  if (!(Number(state.tiensan) > 0)) {
+    return { code: 'QR_NO_FEE' };
+  }
+  if (threeTeams > 0) {
+    return { code: 'QR_THREE_TEAM' };
+  }
+  return null;
+}
+
+function createQrPickerReply(roster, page = 1) {
+  const totalPages = Math.max(1, Math.ceil(roster.players.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const players = roster.players.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
+  const actions = players.map((player, index) => {
+    const paid = player.remaining <= 0;
+    const icon = paid ? '✅' : player.team === 'HOME' ? '⚪' : '⚫';
+    const amount = paid ? '' : ` ${compactAmount(player.remaining)}`;
+    return {
+      id: `qr_pick_${player.key}`,
+      label: `${icon} ${shortName(player.name)}${amount}`,
+      command: `/thanhtoan qr pick ${roster.fingerprint} ${player.key}`,
+      row: `qr-${Math.floor(index / 2)}`,
+    };
+  });
+
+  if (currentPage > 1) {
+    actions.push({
+      id: 'qr_prev',
+      label: '⬅️ Trước',
+      command: `/thanhtoan qr ${roster.fingerprint} ${currentPage - 1}`,
+      row: 'page',
+    });
+  }
+  if (currentPage < totalPages) {
+    actions.push({
+      id: 'qr_next',
+      label: 'Tiếp ➡️',
+      command: `/thanhtoan qr ${roster.fingerprint} ${currentPage + 1}`,
+      row: 'page',
+    });
+  }
+  actions.push({
+    id: 'qr_back',
+    label: '◀️ Quay lại',
+    command: '/thanhtoan',
+  });
+
+  return createTextResult(
+    [
+      THANHTOAN_MESSAGES.qrPicker,
+      `Trang ${currentPage}/${totalPages}`,
+      '✅ đã đóng đủ • ⚪ HOME • ⚫ AWAY',
+    ].join('\n'),
+    actions
+  );
+}
+
 function createThanhtoanReply(outcome, authorization = {}) {
   const isAdmin = authorization.isAdmin === true;
 
   if (outcome.code === 'PERMISSION_DENIED') {
     return createTextResult(THANHTOAN_MESSAGES.permissionDenied);
+  }
+
+  if (outcome.code === 'QR_NO_TEAM') {
+    return createTextResult(THANHTOAN_MESSAGES.qrNoTeam);
+  }
+
+  if (outcome.code === 'QR_NO_FEE') {
+    return createTextResult(THANHTOAN_MESSAGES.qrNoFee);
+  }
+
+  if (outcome.code === 'QR_THREE_TEAM') {
+    return createTextResult(THANHTOAN_MESSAGES.qrThreeTeam);
+  }
+
+  if (outcome.code === 'QR_NO_PLAYERS') {
+    return createTextResult(THANHTOAN_MESSAGES.qrNoPlayers);
+  }
+
+  if (outcome.code === 'QR_SESSION_OUTDATED') {
+    return createTextResult(THANHTOAN_MESSAGES.qrSessionOutdated);
+  }
+
+  if (outcome.code === 'QR_STALE') {
+    return createTextResult(THANHTOAN_MESSAGES.qrStale, [
+      {
+        id: 'qr_refresh',
+        label: '📲 Chọn lại',
+        command: '/thanhtoan qr',
+      },
+    ]);
+  }
+
+  if (outcome.code === 'QR_PLAYER_MISSING') {
+    return createTextResult(THANHTOAN_MESSAGES.qrPlayerMissing, [
+      {
+        id: 'qr_refresh',
+        label: '📲 Chọn lại',
+        command: '/thanhtoan qr',
+      },
+    ]);
+  }
+
+  if (outcome.code === 'QR_BANK_MISSING') {
+    return createTextResult(THANHTOAN_MESSAGES.qrBankMissing);
+  }
+
+  if (outcome.code === 'QR_BANK_INVALID') {
+    return createTextResult(THANHTOAN_MESSAGES.qrBankInvalid);
+  }
+
+  if (outcome.code === 'QR_NOTE_UNRESOLVED') {
+    return createTextResult(THANHTOAN_MESSAGES.qrNoteUnresolved);
+  }
+
+  if (outcome.code === 'QR_UNAVAILABLE') {
+    return createTextResult(THANHTOAN_MESSAGES.qrUnavailable);
+  }
+
+  if (outcome.code === 'QR_ALREADY_PAID') {
+    return createTextResult(
+      THANHTOAN_MESSAGES.qrPaid
+        .replace('{name}', outcome.player.name)
+        .replace(
+          '{amount}',
+          Number(outcome.player.expectedAmount).toLocaleString('vi-VN')
+        ),
+      [
+        {
+          id: 'qr_other',
+          label: '◀️ Chọn người khác',
+          command: '/thanhtoan qr',
+        },
+        {
+          id: 'qr_list',
+          label: '💳 Xem danh sách',
+          command: '/thanhtoan',
+        },
+      ]
+    );
+  }
+
+  if (outcome.code === 'QR_PICKER') {
+    return createQrPickerReply(outcome.roster, outcome.request?.page || 1);
+  }
+
+  if (outcome.code === 'QR_CARD') {
+    const photoBuffer = outcome.qr.qrImageBase64
+      ? Buffer.from(outcome.qr.qrImageBase64, 'base64')
+      : null;
+    return createPhotoResult(
+      outcome.qr.caption,
+      null,
+      [
+        {
+          id: 'qr_other',
+          label: '◀️ Chọn người khác',
+          command: '/thanhtoan qr',
+          row: 'qr',
+        },
+        {
+          id: 'qr_list',
+          label: '💳 Xem danh sách',
+          command: '/thanhtoan',
+          row: 'qr',
+        },
+      ],
+      {
+        photoFallback: true,
+        photoBuffer,
+        photoFilename: outcome.qr.filename || 'vietqr.png',
+        photoContentType: outcome.qr.contentType || 'image/png',
+      }
+    );
   }
 
   if (outcome.code === 'INVALID_REQUEST') {
@@ -355,9 +623,13 @@ function createThanhtoanReply(outcome, authorization = {}) {
   }
 
   if (!outcome.session || !Array.isArray(outcome.session.players)) {
-    return createTextResult(
-      THANHTOAN_MESSAGES.noSession,
-      isAdmin
+    return createTextResult(THANHTOAN_MESSAGES.noSession, [
+      {
+        id: 'thanhtoan_qr',
+        label: '📲 Lấy QR đóng tiền',
+        command: '/thanhtoan qr',
+      },
+      ...(isAdmin
         ? [
             {
               id: 'thanhtoan_start',
@@ -365,8 +637,8 @@ function createThanhtoanReply(outcome, authorization = {}) {
               command: '/thanhtoan --start',
             },
           ]
-        : []
-    );
+        : []),
+    ]);
   }
 
   const page = outcome.request?.page || 1;
@@ -395,12 +667,15 @@ function createThanhtoanCommand({ paymentClient } = {}) {
       permission: 'player',
     },
     needsAdminFlag: true,
-    resolvePermission: context =>
-      context.args.length === 0 ||
-      String(context.args[0]).toLowerCase() === '--page'
+    resolvePermission: context => {
+      const action = String(context.args[0] || '').toLowerCase();
+      return context.args.length === 0 || action === '--page' || action === 'qr'
         ? 'player'
-        : 'admin',
+        : 'admin';
+    },
     stateKeys: [],
+    resolveStateKeys: context =>
+      String(context.args[0] || '').toLowerCase() === 'qr' ? QR_STATE_KEYS : [],
     condition: async context => {
       const request = parseThanhtoanRequest(context.args);
       return request
@@ -411,6 +686,94 @@ function createThanhtoanCommand({ paymentClient } = {}) {
       const request = condition.request;
 
       try {
+        if (request.kind === 'qr-picker' || request.kind === 'qr-player') {
+          const gate = getQrGate(state || {});
+          if (gate) return { changed: false, code: gate.code, request };
+
+          if (
+            state?.paymentSession &&
+            !isPaymentSessionCurrent(state.paymentSession, state)
+          ) {
+            return {
+              changed: false,
+              code: 'QR_SESSION_OUTDATED',
+              request,
+            };
+          }
+
+          const roster = buildQrRosterFromState(state || {});
+          if (roster.players.length === 0) {
+            return { changed: false, code: 'QR_NO_PLAYERS', request };
+          }
+          if (
+            request.fingerprint &&
+            request.fingerprint !== roster.fingerprint
+          ) {
+            return { changed: false, code: 'QR_STALE', request };
+          }
+
+          if (request.kind === 'qr-picker') {
+            return {
+              changed: false,
+              code: 'QR_PICKER',
+              request,
+              roster,
+            };
+          }
+
+          const player = roster.players.find(
+            entry => entry.key === request.playerKey
+          );
+          if (!player) {
+            return {
+              changed: false,
+              code: 'QR_PLAYER_MISSING',
+              request,
+            };
+          }
+
+          if (!paymentClient || typeof paymentClient.qr !== 'function') {
+            return { changed: false, code: 'QR_UNAVAILABLE', request };
+          }
+
+          const result = await paymentClient.qr({
+            rosterFingerprint: roster.fingerprint,
+            playerKey: player.key,
+            sessionId: roster.sessionId,
+          });
+
+          if (result?.alreadyPaid) {
+            return {
+              changed: false,
+              code: 'QR_ALREADY_PAID',
+              player: result.player || player,
+            };
+          }
+          if (!result?.ok || !result.qr) {
+            const codeMap = {
+              STALE_ROSTER: 'QR_STALE',
+              PLAYER_NOT_FOUND: 'QR_PLAYER_MISSING',
+              BANK_CONFIG_MISSING: 'QR_BANK_MISSING',
+              BANK_CONFIG_INVALID: 'QR_BANK_INVALID',
+              TRANSFER_NOTE_UNRESOLVED: 'QR_NOTE_UNRESOLVED',
+              SESSION_OUTDATED: 'QR_SESSION_OUTDATED',
+              THREE_TEAM_UNSUPPORTED: 'QR_THREE_TEAM',
+              QR_IMAGE_FAILED: 'QR_UNAVAILABLE',
+            };
+            return {
+              changed: false,
+              code: codeMap[result?.error] || 'QR_UNAVAILABLE',
+              request,
+            };
+          }
+          return {
+            changed: false,
+            code: 'QR_CARD',
+            request,
+            qr: result.qr,
+          };
+        }
+
         if (request.kind === 'start') {
           const result = await paymentClient.start({
             sessionId: request.sessionId,

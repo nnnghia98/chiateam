@@ -1,0 +1,377 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  buildFeeRowsFromState,
+  buildQrRosterFromState,
+  createPaymentSession,
+  matchPaymentToPlayer,
+} = require('../../core/use-cases/management/payment-session');
+const { createPaymentQrService } = require('./payment-qr-service');
+const { createPaymentSessionService } = require('./payment-session-service');
+
+const BASE_STATE = {
+  tiensan: 300000,
+  tiennuoc: 0,
+  teamThua: null,
+  teamA: [['1', { name: 'Alice' }]],
+  teamB: [['2', { name: 'Bob' }]],
+  team3A: [],
+  team3B: [],
+  team3C: [],
+  paymentSession: null,
+};
+
+function createService({
+  state = { ...BASE_STATE },
+  account = null,
+  env = {},
+} = {}) {
+  return createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions: {
+      async ensureSessionForQr() {
+        const session = createPaymentSession({
+          feeRows: buildFeeRowsFromState(state),
+          matchDate: '2026-08-06',
+        });
+        state.paymentSession = session;
+        return { ok: true, session };
+      },
+    },
+    findActiveAccount: async () => account,
+    env,
+    logger: { warn() {}, error() {} },
+  });
+}
+
+test('active payment account is preferred over env', async () => {
+  const service = createService({
+    account: {
+      bankBin: '970406',
+      bankName: 'TPBank',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    },
+    env: {
+      PAYMENT_BANK_BIN: '111111',
+      PAYMENT_ACCOUNT_NUMBER: '999',
+      PAYMENT_ACCOUNT_NAME: 'ENV',
+    },
+  });
+  const roster = buildQrRosterFromState(BASE_STATE);
+
+  const result = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: roster.players[0].key,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.bank.bankBin, '970406');
+  assert.match(result.qrPayload, /^000201/);
+  assert.match(result.qrImageDataUrl, /^data:image\/png;base64,/);
+  assert.equal(
+    Buffer.from(result.qrImageBase64, 'base64').subarray(0, 4).toString('hex'),
+    '89504e47'
+  );
+  assert.equal(result.photoUrl, undefined);
+  assert.ok(result.transferNote.length <= 25);
+  assert.match(result.transferNote, /^[A-Z0-9 ]+$/);
+});
+
+test('env bank fallback works and transfer note matches the exact player', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [['1', { name: 'Nguyễn Văn An' }]],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Nguyễn Văn An',
+          team: 'HOME',
+          number: 9,
+          expectedAmount: 150000,
+          paidAmount: 50000,
+          status: 'partial',
+        },
+        {
+          key: 'p2d4e5f',
+          name: 'Bob',
+          team: 'AWAY',
+          number: 8,
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970422',
+      PAYMENT_ACCOUNT_NUMBER: '123456',
+      PAYMENT_ACCOUNT_NAME: 'NGUYEN VAN A',
+    },
+  });
+  const roster = buildQrRosterFromState(state);
+  const player = roster.players[0];
+
+  const result = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: player.key,
+    sessionId: 'abc123',
+  });
+  const matched = matchPaymentToPlayer(roster, { memo: result.transferNote });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.amount, 100000);
+  assert.equal(result.partial, true);
+  assert.equal(matched.player.key, player.key);
+  assert.ok(result.qrImageBase64);
+  assert.equal(result.amount, 100000);
+});
+
+test('missing or invalid bank config returns clear error codes', async () => {
+  const missing = createService();
+  const invalid = createService({
+    account: {
+      bankBin: '123',
+      accountNumber: '123',
+      accountName: '',
+    },
+  });
+  const roster = buildQrRosterFromState(BASE_STATE);
+
+  const missingResult = await missing.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: roster.players[0].key,
+  });
+  const invalidResult = await invalid.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: roster.players[0].key,
+  });
+
+  assert.equal(missingResult.code, 'BANK_CONFIG_MISSING');
+  assert.equal(invalidResult.code, 'BANK_CONFIG_INVALID');
+});
+
+test('paid player returns ALREADY_PAID and stale roster is rejected', async () => {
+  const state = {
+    ...BASE_STATE,
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Alice',
+          team: 'HOME',
+          expectedAmount: 150000,
+          paidAmount: 150000,
+          status: 'paid',
+        },
+      ],
+    },
+  };
+  const service = createService({ state });
+  const roster = buildQrRosterFromState(state);
+
+  const paid = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'p1a2b3c',
+  });
+  const stale = await service.resolveQrTarget({
+    rosterFingerprint: 'deadbeef',
+    playerKey: 'p1a2b3c',
+  });
+
+  assert.equal(paid.code, 'ALREADY_PAID');
+  assert.equal(stale.code, 'STALE_ROSTER');
+});
+
+function createInMemorySessions(state) {
+  const updatePaymentSession = async mutator => {
+    const outcome = await mutator(state.paymentSession, state);
+    state.paymentSession =
+      outcome && Object.hasOwn(outcome, 'session') ? outcome.session : outcome;
+    return {
+      session: state.paymentSession,
+      result: outcome?.result ?? null,
+    };
+  };
+  const paymentSessions = createPaymentSessionService({
+    readBotStorage: async () => state,
+    updatePaymentSession,
+    getAllPlayers: async () => [],
+    notifier: null,
+    now: () => new Date('2026-08-06T12:00:00.000Z'),
+  });
+  return { paymentSessions, updatePaymentSession };
+}
+
+test('QR before a session initializes it and the note credits that player', async () => {
+  const state = { ...BASE_STATE, paymentSession: null };
+  const { paymentSessions } = createInMemorySessions(state);
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    findActiveAccount: async () => ({
+      bankBin: '970406',
+      bankName: 'Bank',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    }),
+  });
+  const roster = buildQrRosterFromState(state);
+
+  const result = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'q1',
+  });
+  const transferred = await paymentSessions.recordTransfer({
+    memo: result.transferNote,
+    amount: result.amount,
+    rawText: 'qr transfer',
+  });
+
+  assert.equal(result.ok, true);
+  assert.ok(state.paymentSession);
+  assert.equal(transferred.matched, true);
+  assert.equal(transferred.player.name, 'Alice');
+});
+
+test('drifted session blocks QR generation', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [['1', { name: 'Carol' }]],
+    tiensan: 400000,
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Alice',
+          team: 'HOME',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+        {
+          key: 'p2d4e5f',
+          name: 'Bob',
+          team: 'AWAY',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const { paymentSessions } = createInMemorySessions(state);
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    findActiveAccount: async () => ({
+      bankBin: '970406',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    }),
+  });
+  const roster = buildQrRosterFromState(state);
+
+  const result = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'p1a2b3c',
+  });
+
+  assert.equal(result.code, 'SESSION_OUTDATED');
+});
+
+test('payment during account lookup returns ALREADY_PAID', async () => {
+  const state = { ...BASE_STATE, paymentSession: null };
+  const { paymentSessions } = createInMemorySessions(state);
+  const first = await paymentSessions.startSession();
+  const key = first.session.players[0].key;
+  let releaseBank;
+  const bankGate = new Promise(resolve => {
+    releaseBank = resolve;
+  });
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    findActiveAccount: async () => {
+      await bankGate;
+      return {
+        bankBin: '970406',
+        accountNumber: '0123456789',
+        accountName: 'CHIATEAM',
+      };
+    },
+  });
+  const roster = buildQrRosterFromState(state);
+  const pending = service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: key,
+    sessionId: first.session.sessionId,
+  });
+
+  await paymentSessions.markPlayerPaid(first.session.sessionId, key, true);
+  releaseBank();
+  const result = await pending;
+
+  assert.equal(result.code, 'ALREADY_PAID');
+});
+
+test('three-team entries appearing during account lookup block session creation', async () => {
+  const state = { ...BASE_STATE, paymentSession: null };
+  const { paymentSessions } = createInMemorySessions(state);
+  let releaseBank;
+  const bankGate = new Promise(resolve => {
+    releaseBank = resolve;
+  });
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    findActiveAccount: async () => {
+      await bankGate;
+      return {
+        bankBin: '970406',
+        accountNumber: '0123456789',
+        accountName: 'CHIATEAM',
+      };
+    },
+  });
+  const roster = buildQrRosterFromState(state);
+  const pending = service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'q1',
+  });
+
+  state.team3A = [['9', { name: 'Extra' }]];
+  releaseBank();
+  const result = await pending;
+
+  assert.equal(result.code, 'THREE_TEAM_UNSUPPORTED');
+  assert.equal(state.paymentSession, null);
+});
+
+test('locked QR initializer rejects three-team state without creating a session', async () => {
+  const state = {
+    ...BASE_STATE,
+    team3A: [['9', { name: 'Extra' }]],
+    paymentSession: null,
+  };
+  const { paymentSessions } = createInMemorySessions(state);
+
+  const result = await paymentSessions.ensureSessionForQr();
+
+  assert.deepEqual(result, {
+    ok: false,
+    code: 'THREE_TEAM_UNSUPPORTED',
+  });
+  assert.equal(state.paymentSession, null);
+});

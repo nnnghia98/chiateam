@@ -216,6 +216,7 @@ class MockTelegramBot extends EventEmitter {
     this.editError = null;
     this.markupError = null;
     this.deleteError = null;
+    this.photoError = null;
   }
 
   async sendMessage(chatId, text, options) {
@@ -228,8 +229,11 @@ class MockTelegramBot extends EventEmitter {
     return { ok: true };
   }
 
-  async sendPhoto(chatId, photo, options) {
-    this.sentPhotos.push({ chatId, photo, options });
+  async sendPhoto(chatId, photo, options, fileOptions = {}) {
+    const entry = { chatId, photo, options };
+    if (Object.keys(fileOptions).length > 0) entry.fileOptions = fileOptions;
+    this.sentPhotos.push(entry);
+    if (this.photoError) throw this.photoError;
     return { ok: true };
   }
 
@@ -3596,6 +3600,32 @@ test('Telegram gate blocks menu buttons, inline actions, and pending replies', a
   assert.match(bot.sentMessages[2].text, /paused/i);
 });
 
+test('Telegram keeps the QR caption when photo delivery fails', async () => {
+  const bot = new MockTelegramBot();
+  bot.photoError = new Error('photo failed');
+  const router = {
+    run: async () => ({
+      handled: true,
+      result: createCommandResult({
+        messages: [
+          {
+            text: 'Bank details',
+            photoUrl: 'https://example.test/qr.png',
+            photoFallback: true,
+          },
+        ],
+      }),
+    }),
+  };
+  const adapter = createTelegramAdapter({ bot, router });
+
+  await adapter.handleEvent(createEvent('/start'));
+
+  assert.equal(bot.sentPhotos.length, 1);
+  assert.match(bot.sentMessages[0].text, /Không gửi được ảnh QR/);
+  assert.match(bot.sentMessages[0].text, /Bank details/);
+});
+
 test('Telegram poll answer events bypass command gate', async () => {
   const bot = new MockTelegramBot();
   let checks = 0;
@@ -3717,4 +3747,82 @@ test('Telegram adapter registers and removes its shared action handler', () => {
   adapter.stop();
 
   assert.equal(unregisterCount, 1);
+});
+
+test('Telegram sends QR photo with caption and inline buttons', async () => {
+  const bot = new MockTelegramBot();
+  const router = {
+    run: async () => ({
+      handled: true,
+      result: createCommandResult({
+        messages: [
+          {
+            text: 'Alice • HOME',
+            photoUrl: 'https://example.test/qr.png',
+            actions: [
+              {
+                id: 'qr_other',
+                label: 'Chọn người khác',
+                command: '/thanhtoan qr',
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+  };
+  const adapter = createTelegramAdapter({ bot, router });
+
+  await adapter.handleEvent(createEvent('/start'));
+
+  assert.equal(bot.sentPhotos.length, 1);
+  assert.equal(bot.sentPhotos[0].photo, 'https://example.test/qr.png');
+  assert.match(bot.sentMessages[0].text, /Alice • HOME/);
+  assert.deepEqual(bot.sentMessages[0].options.reply_markup.inline_keyboard, [
+    [{ text: 'Chọn người khác', callback_data: 'core:cmd:thanhtoan qr' }],
+  ]);
+});
+
+test('Telegram sends a local PNG QR buffer with caption and buttons', async () => {
+  const bot = new MockTelegramBot();
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64'
+  );
+  const router = {
+    run: async () => ({
+      handled: true,
+      result: createCommandResult({
+        messages: [
+          {
+            text: 'Alice • HOME',
+            photoBuffer: png,
+            photoFilename: 'vietqr.png',
+            photoContentType: 'image/png',
+            actions: [
+              {
+                id: 'qr_other',
+                label: 'Chọn người khác',
+                command: '/thanhtoan qr',
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+  };
+  const adapter = createTelegramAdapter({ bot, router });
+
+  await adapter.handleEvent(createEvent('/start'));
+
+  assert.equal(
+    bot.sentPhotos[0].photo.subarray(0, 4).toString('hex'),
+    '89504e47'
+  );
+  assert.equal(bot.sentPhotos[0].fileOptions.filename, 'vietqr.png');
+  assert.equal(bot.sentPhotos[0].fileOptions.contentType, 'image/png');
+  assert.match(bot.sentMessages[0].text, /Alice • HOME/);
+  assert.deepEqual(bot.sentMessages[0].options.reply_markup.inline_keyboard, [
+    [{ text: 'Chọn người khác', callback_data: 'core:cmd:thanhtoan qr' }],
+  ]);
 });

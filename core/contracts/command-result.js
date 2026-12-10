@@ -126,6 +126,16 @@ function normalizeMessage(message, index) {
     channel,
     input: normalizeInput(message.input, index),
     ...(message.photoUrl ? { photoUrl: String(message.photoUrl) } : {}),
+    ...(Buffer.isBuffer(message.photoBuffer)
+      ? { photoBuffer: message.photoBuffer }
+      : {}),
+    ...(message.photoFilename
+      ? { photoFilename: String(message.photoFilename) }
+      : {}),
+    ...(message.photoContentType
+      ? { photoContentType: String(message.photoContentType) }
+      : {}),
+    ...(message.photoFallback === true ? { photoFallback: true } : {}),
   });
 }
 
@@ -153,6 +163,36 @@ function createTextResult(
   });
 }
 
+function createPhotoResult(
+  text,
+  photoUrl,
+  actions = [],
+  {
+    channel = 'source',
+    input = null,
+    photoFallback = false,
+    photoBuffer = null,
+    photoFilename = null,
+    photoContentType = null,
+  } = {}
+) {
+  return createCommandResult({
+    messages: [
+      {
+        text,
+        photoUrl,
+        actions,
+        channel,
+        input,
+        photoFallback,
+        photoBuffer,
+        photoFilename,
+        photoContentType,
+      },
+    ],
+  });
+}
+
 function createRichTextResult(
   segments,
   actions = [],
@@ -165,6 +205,7 @@ function createRichTextResult(
 
 module.exports = {
   createCommandResult,
+  createPhotoResult,
   createRichTextResult,
   createTextResult,
 };

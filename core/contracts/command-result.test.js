@@ -1,7 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createRichTextResult, createTextResult } = require('./command-result');
+const {
+  createPhotoResult,
+  createRichTextResult,
+  createTextResult,
+} = require('./command-result');
 
 test('text result provides a plain platform-neutral message', () => {
   const result = createTextResult('Bench is empty.');
@@ -43,4 +47,16 @@ test('command result keeps a platform-neutral follow-up input', () => {
     command: 'editbench',
     args: ['2'],
   });
+});
+
+test('photo result keeps the image URL, caption, and actions', () => {
+  const result = createPhotoResult('Pay this', 'https://example.test/qr.png', [
+    { id: 'back', label: 'Back', command: '/start' },
+  ]);
+
+  assert.equal(result.messages[0].text, 'Pay this');
+  assert.equal(result.messages[0].photoUrl, 'https://example.test/qr.png');
+  assert.deepEqual(result.messages[0].actions, [
+    { id: 'back', label: 'Back', command: '/start' },
+  ]);
 });

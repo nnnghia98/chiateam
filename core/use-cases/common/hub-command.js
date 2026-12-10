@@ -273,37 +273,43 @@ function createHubActions(category, isAdmin) {
         command: '/chiatien',
         row: 'a',
       },
+      {
+        id: 'hub_venue_qr',
+        label: '📲 Lấy QR đóng tiền',
+        command: '/thanhtoan qr',
+        row: 'b',
+      },
       ...(isAdmin
         ? [
             {
               id: 'hub_venue_edit',
               label: '✏️ Đổi sân',
               command: '/san --prompt',
-              row: 'b',
+              row: 'c',
             },
             {
               id: 'hub_venue_clear',
               label: '🚫 Xóa sân',
               command: '/clearsan',
-              row: 'b',
+              row: 'c',
             },
             {
               id: 'hub_venue_fee',
               label: '💰 Tiền sân',
               command: '/tiensan',
-              row: 'c',
+              row: 'd',
             },
             {
               id: 'hub_venue_water',
               label: '💧 Tiền nước',
               command: '/tiennuoc',
-              row: 'c',
+              row: 'd',
             },
             {
               id: 'hub_venue_winner',
               label: '🏆 Team thắng',
               command: '/winner',
-              row: 'd',
+              row: 'e',
             },
           ]
         : []),

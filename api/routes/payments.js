@@ -219,6 +219,18 @@ function createPaymentRepository({ database = db } = {}) {
     return rows.map(mapAccount);
   }
 
+  async function findActiveAccount() {
+    await ensurePaymentTables(database);
+    const { rows } = await database.query(
+      `SELECT ${ACCOUNT_COLUMNS}
+       FROM public.payment_accounts
+       WHERE is_active = true
+       ORDER BY CASE provider WHEN 'vietqr' THEN 0 ELSE 1 END, id
+       LIMIT 1`
+    );
+    return rows[0] ? mapAccount(rows[0]) : null;
+  }
+
   async function createAccount(input) {
     const { rows } = await database.query(
       `INSERT INTO public.payment_accounts (
@@ -520,6 +532,7 @@ function createPaymentRepository({ database = db } = {}) {
   return {
     ensureTables: () => ensurePaymentTables(database),
     listAccounts,
+    findActiveAccount,
     createAccount,
     setAccountActive,
     createOrder,

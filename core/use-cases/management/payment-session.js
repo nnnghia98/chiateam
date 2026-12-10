@@ -116,6 +116,98 @@ function countPaidPlayers(session) {
   return players.filter(player => player.status === 'paid').length;
 }
 
+function hasThreeTeamEntries(state) {
+  return ['team3A', 'team3B', 'team3C'].some(
+    key => Array.isArray(state?.[key]) && state[key].length > 0
+  );
+}
+
+function isPaymentSessionCurrent(session, state) {
+  if (
+    !session ||
+    session.active === false ||
+    !Array.isArray(session.players) ||
+    session.players.length === 0
+  ) {
+    return false;
+  }
+
+  const feeRows = buildFeeRowsFromState(state);
+
+  if (!feeRows || feeRows.length !== session.players.length) {
+    return false;
+  }
+
+  return feeRows.every(row =>
+    session.players.some(
+      player =>
+        normalizeText(player.name) === normalizeText(row.name) &&
+        player.team === row.team &&
+        Number(player.expectedAmount) === Number(row.expectedAmount)
+    )
+  );
+}
+
+function buildQrRosterFromState(state) {
+  const feeRows = buildFeeRowsFromState(state) || [];
+  const session = state?.paymentSession;
+  const useSession =
+    session &&
+    session.active !== false &&
+    Array.isArray(session.players) &&
+    session.players.length > 0;
+  const players = useSession
+    ? session.players.map(player => ({
+        key: player.key,
+        name: player.name,
+        team: player.team,
+        number: Number.isSafeInteger(player.number) ? player.number : null,
+        expectedAmount: Number(player.expectedAmount) || 0,
+        paidAmount: Number(player.paidAmount) || 0,
+        status: player.status || 'unpaid',
+        remaining: Math.max(
+          (Number(player.expectedAmount) || 0) -
+            (Number(player.paidAmount) || 0),
+          0
+        ),
+      }))
+    : feeRows.map((row, index) => ({
+        key: `q${index + 1}`,
+        name: row.name,
+        team: row.team,
+        expectedAmount: Number(row.expectedAmount) || 0,
+        paidAmount: 0,
+        status: 'unpaid',
+        remaining: Number(row.expectedAmount) || 0,
+      }));
+  const fingerprint = crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        sessionId: useSession ? session.sessionId : null,
+        feeRows: feeRows.map(row => [
+          normalizeText(row.name),
+          row.team,
+          row.expectedAmount,
+        ]),
+        players: players.map(player => [
+          player.key,
+          normalizeText(player.name),
+          player.team,
+          player.expectedAmount,
+        ]),
+      })
+    )
+    .digest('hex')
+    .slice(0, 8);
+
+  return {
+    players,
+    fingerprint,
+    sessionId: useSession ? session.sessionId : null,
+  };
+}
+
 function paymentProgress(session) {
   const players = Array.isArray(session?.players) ? session.players : [];
   return { paid: countPaidPlayers(session), total: players.length };
@@ -397,7 +489,10 @@ module.exports = {
   assignReview,
   buildFeeRowsFromState,
   buildPaymentChecklistText,
+  buildQrRosterFromState,
   countPaidPlayers,
+  hasThreeTeamEntries,
+  isPaymentSessionCurrent,
   createPaymentSession,
   dismissReview,
   markPlayer,

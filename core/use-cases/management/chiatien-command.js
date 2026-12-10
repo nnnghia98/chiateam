@@ -21,13 +21,22 @@ const CHIATIEN_MESSAGES = Object.freeze({
 
 const createDefaultResult = text =>
   createTextResult(text, [], { channel: 'default' });
-const paymentAction = Object.freeze({
-  id: 'chiatien_payment',
-  label: '💳 Thanh toán',
-  command: '/thanhtoan',
-});
+const paymentActions = Object.freeze([
+  Object.freeze({
+    id: 'chiatien_payment',
+    label: '💳 Thanh toán',
+    command: '/thanhtoan',
+    row: 'pay',
+  }),
+  Object.freeze({
+    id: 'chiatien_qr',
+    label: '📲 Lấy QR đóng tiền',
+    command: '/thanhtoan qr',
+    row: 'pay',
+  }),
+]);
 const createAnnouncementResult = text =>
-  createTextResult(text, [paymentAction], { channel: 'announcement' });
+  createTextResult(text, paymentActions, { channel: 'announcement' });
 function createDetailedFeeRows(breakdown) {
   return [
     ...breakdown.winnerMembers.map(name => ({

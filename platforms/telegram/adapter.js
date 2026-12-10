@@ -855,13 +855,32 @@ function createTelegramAdapter({
       delete options.message_thread_id;
       if (threadId != null) options.message_thread_id = threadId;
 
-      if (message.photoUrl) {
-        await bot.sendPhoto(
-          chatId,
-          message.photoUrl,
-          threadId == null ? {} : { message_thread_id: threadId }
-        );
+      let photoFailed = false;
+      if (message.photoBuffer || message.photoUrl) {
+        const photoOptions =
+          threadId == null ? {} : { message_thread_id: threadId };
+        const photoFileOptions = message.photoBuffer
+          ? {
+              filename: message.photoFilename || 'vietqr.png',
+              contentType: message.photoContentType || 'image/png',
+            }
+          : {};
+        try {
+          await bot.sendPhoto(
+            chatId,
+            message.photoBuffer || message.photoUrl,
+            photoOptions,
+            photoFileOptions
+          );
+        } catch (error) {
+          if (!message.photoFallback) throw error;
+          photoFailed = true;
+          console.error('[telegram] Could not send photo:', error.message);
+        }
         if (!isCurrent(context, version)) return;
+        if (photoFailed) {
+          rendered.text = `⚠️ Không gửi được ảnh QR. Thông tin chuyển khoản:\n\n${rendered.text}`;
+        }
       }
 
       let sent;
@@ -998,7 +1017,11 @@ function createTelegramAdapter({
     requireButtons = false,
     menuToken = null
   ) {
-    if (message.photoUrl || needsReplyKeyboard(context, message)) {
+    if (
+      message.photoBuffer ||
+      message.photoUrl ||
+      needsReplyKeyboard(context, message)
+    ) {
       return false;
     }
 

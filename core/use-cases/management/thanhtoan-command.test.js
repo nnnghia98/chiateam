@@ -10,6 +10,7 @@ const {
   createThanhtoanCommand,
   parseThanhtoanRequest,
 } = require('./thanhtoan-command');
+const { buildQrRosterFromState } = require('./payment-session');
 
 function makeSession(overrides = {}) {
   return {
@@ -47,7 +48,21 @@ function makeSession(overrides = {}) {
   };
 }
 
-function createHarness({ session = makeSession(), isAdmin = true } = {}) {
+function createHarness({
+  session = makeSession(),
+  isAdmin = true,
+  state = {},
+  qrResult = {
+    ok: true,
+    qr: {
+      caption: 'QR caption',
+      qrImageBase64:
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      filename: 'vietqr.png',
+      contentType: 'image/png',
+    },
+  },
+} = {}) {
   const calls = [];
   let current = session;
   const paymentClient = {
@@ -75,6 +90,10 @@ function createHarness({ session = makeSession(), isAdmin = true } = {}) {
       calls.push(['post', sessionId]);
       return { ok: true, session: current };
     },
+    async qr(payload) {
+      calls.push(['qr', payload]);
+      return qrResult;
+    },
   };
   const router = createCommandRouter({
     registry: createCommandRegistry([
@@ -86,7 +105,7 @@ function createHarness({ session = makeSession(), isAdmin = true } = {}) {
     }),
     stateRepository: createStateRepository({
       async load() {
-        return {};
+        return state;
       },
       async save() {},
     }),
@@ -126,6 +145,23 @@ test('thanhtoan parser accepts read, page, and admin actions', () => {
     parseThanhtoanRequest(['--mark', 'abc123', 'p1', 'maybe']),
     null
   );
+  assert.deepEqual(parseThanhtoanRequest(['qr']), {
+    kind: 'qr-picker',
+    page: 1,
+  });
+  assert.deepEqual(parseThanhtoanRequest(['qr', 'deadbeef', '2']), {
+    kind: 'qr-picker',
+    fingerprint: 'deadbeef',
+    page: 2,
+  });
+  assert.deepEqual(
+    parseThanhtoanRequest(['qr', 'pick', 'deadbeef', 'p1a2b3']),
+    {
+      kind: 'qr-player',
+      fingerprint: 'deadbeef',
+      playerKey: 'p1a2b3',
+    }
+  );
 });
 
 test('players see the checklist without admin controls', async () => {
@@ -136,7 +172,10 @@ test('players see the checklist without admin controls', async () => {
 
   assert.match(message.text, /THANH TOÁN/);
   assert.match(message.text, /Alice/);
-  assert.deepEqual(message.actions, []);
+  assert.deepEqual(
+    message.actions.map(action => action.command),
+    ['/thanhtoan qr']
+  );
 });
 
 test('admins see mark, review, start, and post actions', async () => {
@@ -205,13 +244,16 @@ test('no session shows a start action to admins and a plain notice to players', 
   );
   assert.deepEqual(
     adminResult.result.messages[0].actions.map(action => action.command),
-    ['/thanhtoan --start']
+    ['/thanhtoan qr', '/thanhtoan --start']
   );
   assert.equal(
     playerResult.result.messages[0].text,
     THANHTOAN_MESSAGES.noSession
   );
-  assert.deepEqual(playerResult.result.messages[0].actions, []);
+  assert.deepEqual(
+    playerResult.result.messages[0].actions.map(action => action.command),
+    ['/thanhtoan qr']
+  );
 });
 
 test('write actions stay admin-only', async () => {
@@ -344,4 +386,175 @@ test('stale session callbacks show a friendly refresh message', async () => {
   const routed = await router.run(context(['--mark', 'abc123', 'p1', 'paid']));
 
   assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.staleSession);
+});
+
+const QR_STATE = {
+  tiensan: 300000,
+  tiennuoc: 0,
+  teamThua: null,
+  teamA: [
+    ['1', { name: 'Alice' }],
+    ['2', { name: 'Bob' }],
+  ],
+  teamB: [['3', { name: 'Carol' }]],
+  team3A: [],
+  team3B: [],
+  team3C: [],
+  paymentSession: null,
+};
+
+test('QR flow is blocked before team split, fee, and on three teams', async () => {
+  const noTeam = createHarness({
+    state: { ...QR_STATE, teamA: [], teamB: [] },
+    isAdmin: false,
+  });
+  const noFee = createHarness({
+    state: { ...QR_STATE, tiensan: 0 },
+    isAdmin: false,
+  });
+  const threeTeams = createHarness({
+    state: { ...QR_STATE, team3A: [['4', { name: 'Dan' }]] },
+    isAdmin: false,
+  });
+
+  assert.equal(
+    (await noTeam.router.run(context(['qr'], '999'))).result.messages[0].text,
+    THANHTOAN_MESSAGES.qrNoTeam
+  );
+  assert.equal(
+    (await noFee.router.run(context(['qr'], '999'))).result.messages[0].text,
+    THANHTOAN_MESSAGES.qrNoFee
+  );
+  assert.equal(
+    (await threeTeams.router.run(context(['qr'], '999'))).result.messages[0]
+      .text,
+    THANHTOAN_MESSAGES.qrThreeTeam
+  );
+});
+
+test('players get a paginated team-only identity picker', async () => {
+  const players = Array.from({ length: 10 }, (_, index) => ({
+    name: `Player ${index + 1}`,
+  }));
+  const state = {
+    ...QR_STATE,
+    teamA: players.slice(0, 5).map((player, index) => [index, player]),
+    teamB: players.slice(5).map((player, index) => [index + 5, player]),
+  };
+  const { router } = createHarness({ state, isAdmin: false });
+  const roster = buildQrRosterFromState(state);
+
+  const first = await router.run(context(['qr'], '999'));
+  const second = await router.run(
+    context(['qr', roster.fingerprint, '2'], '999')
+  );
+  const message = first.result.messages[0];
+
+  assert.match(message.text, /Chọn đúng tên của bạn/);
+  assert.ok(
+    message.actions.some(
+      action => action.command === `/thanhtoan qr ${roster.fingerprint} 2`
+    )
+  );
+  assert.ok(
+    second.result.messages[0].actions.some(
+      action => action.command === `/thanhtoan qr ${roster.fingerprint} 1`
+    )
+  );
+  for (const action of message.actions) {
+    if (action.command) {
+      assert.ok(
+        `core:cmd:${action.command.slice(1)}`.length <= 64,
+        action.command
+      );
+    }
+  }
+});
+
+test('stale QR picker fingerprints are rejected cleanly', async () => {
+  const { router, calls } = createHarness({ state: QR_STATE, isAdmin: false });
+
+  const routed = await router.run(context(['qr', 'deadbeef', '1'], '999'));
+
+  assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.qrStale);
+  assert.deepEqual(calls, []);
+});
+
+test('QR pick delivers a photo result for the selected team player', async () => {
+  const { router, calls } = createHarness({ state: QR_STATE, isAdmin: false });
+  const roster = buildQrRosterFromState(QR_STATE);
+
+  const routed = await router.run(
+    context(['qr', 'pick', roster.fingerprint, 'q1'], '999')
+  );
+  const message = routed.result.messages[0];
+
+  assert.deepEqual(calls, [
+    [
+      'qr',
+      {
+        rosterFingerprint: roster.fingerprint,
+        playerKey: 'q1',
+        sessionId: null,
+      },
+    ],
+  ]);
+  assert.equal(message.photoUrl, undefined);
+  assert.equal(message.photoBuffer.subarray(0, 4).toString('hex'), '89504e47');
+  assert.equal(message.photoFilename, 'vietqr.png');
+  assert.equal(message.photoContentType, 'image/png');
+  assert.equal(message.text, 'QR caption');
+  assert.deepEqual(
+    message.actions.map(action => action.command),
+    ['/thanhtoan qr', '/thanhtoan']
+  );
+});
+
+test('already paid QR selection returns the paid notice', async () => {
+  const { router } = createHarness({
+    state: QR_STATE,
+    isAdmin: false,
+    qrResult: {
+      ok: true,
+      alreadyPaid: true,
+      player: { name: 'Alice', expectedAmount: 150000 },
+    },
+  });
+  const roster = buildQrRosterFromState(QR_STATE);
+
+  const routed = await router.run(
+    context(['qr', 'pick', roster.fingerprint, 'q1'], '999')
+  );
+
+  assert.match(routed.result.messages[0].text, /Alice đã đóng đủ 150\.000đ/);
+});
+
+test('drifted payment sessions block the QR picker', async () => {
+  const state = {
+    ...QR_STATE,
+    teamA: [['1', { name: 'Carol' }]],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Alice',
+          team: 'HOME',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const { router, calls } = createHarness({ state, isAdmin: false });
+
+  const routed = await router.run(context(['qr'], '999'));
+
+  assert.equal(
+    routed.result.messages[0].text,
+    THANHTOAN_MESSAGES.qrSessionOutdated
+  );
+  assert.deepEqual(calls, []);
 });

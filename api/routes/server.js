@@ -77,6 +77,8 @@ const {
 const {
   createPaymentTelegramNotifier,
 } = require('../services/payment-telegram-notifier');
+const { createPaymentQrService } = require('../services/payment-qr-service');
+const { paymentRepository } = require('../routes/payments');
 const defaultPaymentSessionService = createPaymentSessionService({
   readBotStorage,
   updatePaymentSession,
@@ -87,6 +89,11 @@ const defaultIncomingPaymentWebhookService =
   createIncomingPaymentWebhookService({
     paymentSessions: defaultPaymentSessionService,
   });
+const defaultPaymentQrService = createPaymentQrService({
+  readBotStorage,
+  paymentSessions: defaultPaymentSessionService,
+  findActiveAccount: () => paymentRepository.findActiveAccount(),
+});
 const {
   OPERATIONS: ZALO_ANNOUNCEMENT_OPERATIONS,
   createZaloAnnouncementService,
@@ -739,6 +746,7 @@ function createUiApiServer({
   paymentService = defaultPaymentService,
   paymentSessionService = defaultPaymentSessionService,
   incomingPaymentService = defaultIncomingPaymentWebhookService,
+  paymentQrService = defaultPaymentQrService,
   managementService,
 } = {}) {
   if (
@@ -2110,6 +2118,32 @@ function createUiApiServer({
         const payload = (await readJson(req)) || {};
         const action = String(payload.action || '');
         let result;
+
+        if (action === 'qr') {
+          const qr = await paymentQrService.resolveQrTarget({
+            rosterFingerprint: payload.rosterFingerprint,
+            playerKey: payload.playerKey,
+            sessionId: payload.sessionId,
+          });
+
+          if (!qr.ok && qr.code === 'ALREADY_PAID') {
+            return sendJson(
+              res,
+              200,
+              { ok: true, alreadyPaid: true, player: qr.player },
+              headers
+            );
+          }
+          if (!qr.ok) {
+            return sendJson(
+              res,
+              qr.code === 'PLAYER_NOT_FOUND' ? 404 : 409,
+              { ok: false, error: qr.code },
+              headers
+            );
+          }
+          return sendJson(res, 200, { ok: true, qr }, headers);
+        }
 
         if (action === 'start') {
           result = await paymentSessionService.startSession({
