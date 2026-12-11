@@ -169,4 +169,8 @@ test('/chiatien links players to payment tracking', async () => {
     routed.result.messages[0].actions.map(action => action.command),
     ['/thanhtoan', '/thanhtoan qr']
   );
+  assert.equal(
+    routed.result.messages[0].actions[0].label,
+    '💳 Ghi nhận thanh toán'
+  );
 });

@@ -200,4 +200,10 @@ test('venue hub shows payment progress and a payment button', async () => {
 
   assert.match(routed.result.messages[0].text, /Thanh toán: 1\/2/);
   assert.ok(commands.includes('/thanhtoan'));
+  assert.equal(
+    routed.result.messages[0].actions.find(
+      action => action.command === '/thanhtoan'
+    ).label,
+    '💳 Ghi nhận thanh toán'
+  );
 });

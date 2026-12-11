@@ -90,17 +90,44 @@ function createPaymentTelegramNotifier({
     return payload;
   }
 
+  async function sendMessageWithThreadFallback(destination, text) {
+    try {
+      return {
+        result: await call('sendMessage', buildPayload(destination, text)),
+        threadId: destination.threadId,
+      };
+    } catch (error) {
+      const threadMissing =
+        !channelConfig.routing &&
+        destination.threadId != null &&
+        /message thread not found|TOPIC_CLOSED/i.test(error.message || '');
+
+      if (!threadMissing) {
+        throw error;
+      }
+
+      const fallbackDestination = { ...destination, threadId: null };
+      return {
+        result: await call(
+          'sendMessage',
+          buildPayload(fallbackDestination, text)
+        ),
+        threadId: null,
+      };
+    }
+  }
+
   async function sendChecklistMessage(session, destination) {
-    const result = await call(
-      'sendMessage',
-      buildPayload(destination, buildPaymentChecklistText(session))
+    const sent = await sendMessageWithThreadFallback(
+      destination,
+      buildPaymentChecklistText(session)
     );
-    return result?.message_id == null
+    return sent.result?.message_id == null
       ? null
       : {
           chatId: destination.chatId,
-          threadId: destination.threadId,
-          messageId: result.message_id,
+          threadId: sent.threadId,
+          messageId: sent.result.message_id,
         };
   }
 
@@ -112,14 +139,22 @@ function createPaymentTelegramNotifier({
 
     const existing = session?.checklist;
     if (existing?.messageId) {
+      const editDestination = {
+        chatId: existing.chatId ? String(existing.chatId) : destination.chatId,
+        threadId: Object.hasOwn(existing, 'threadId')
+          ? existing.threadId == null
+            ? null
+            : String(existing.threadId)
+          : destination.threadId,
+      };
       try {
         await call('editMessageText', {
-          ...buildPayload(destination, buildPaymentChecklistText(session)),
+          ...buildPayload(editDestination, buildPaymentChecklistText(session)),
           message_id: existing.messageId,
         });
         return {
-          chatId: destination.chatId,
-          threadId: destination.threadId,
+          chatId: editDestination.chatId,
+          threadId: editDestination.threadId,
           messageId: existing.messageId,
         };
       } catch (error) {
@@ -128,8 +163,8 @@ function createPaymentTelegramNotifier({
         }
         if (/message is not modified/i.test(error.message)) {
           return {
-            chatId: destination.chatId,
-            threadId: destination.threadId,
+            chatId: editDestination.chatId,
+            threadId: editDestination.threadId,
             messageId: existing.messageId,
           };
         }
@@ -160,15 +195,13 @@ function createPaymentTelegramNotifier({
           ? ` thừa ${excess.toLocaleString('vi-VN')} VND`
           : '';
 
-    return call(
-      'sendMessage',
-      buildPayload(
-        destination,
-        `✅ ${player.name} đã đóng ${Number(amount).toLocaleString(
-          'vi-VN'
-        )} VND (${progress.paid}/${progress.total})${details}`
-      )
+    const sent = await sendMessageWithThreadFallback(
+      destination,
+      `✅ ${player.name} đã đóng ${Number(amount).toLocaleString(
+        'vi-VN'
+      )} VND (${progress.paid}/${progress.total})${details}`
     );
+    return sent.result;
   }
 
   async function notifyReview({ session, review }) {
@@ -177,16 +210,14 @@ function createPaymentTelegramNotifier({
       return null;
     }
 
-    return call(
-      'sendMessage',
-      buildPayload(
-        destination,
-        `⚠️ Chuyển khoản chưa khớp: ${Number(review.amount).toLocaleString(
-          'vi-VN'
-        )} VND — ${review.memo || 'không có nội dung'}\n` +
-          'Admin dùng /thanhtoan để gán hoặc bỏ qua.'
-      )
+    const sent = await sendMessageWithThreadFallback(
+      destination,
+      `⚠️ Chuyển khoản chưa khớp: ${Number(review.amount).toLocaleString(
+        'vi-VN'
+      )} VND — ${review.memo || 'không có nội dung'}\n` +
+        'Admin dùng /thanhtoan để gán hoặc bỏ qua.'
     );
+    return sent.result;
   }
 
   return {

@@ -263,7 +263,7 @@ function createHubActions(category, isAdmin) {
     return [
       {
         id: 'hub_venue_payment',
-        label: '💳 Thanh toán',
+        label: '💳 Ghi nhận thanh toán',
         command: '/thanhtoan',
         row: 'a',
       },

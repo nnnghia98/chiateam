@@ -24,7 +24,7 @@ const createDefaultResult = text =>
 const paymentActions = Object.freeze([
   Object.freeze({
     id: 'chiatien_payment',
-    label: '💳 Thanh toán',
+    label: '💳 Ghi nhận thanh toán',
     command: '/thanhtoan',
     row: 'pay',
   }),

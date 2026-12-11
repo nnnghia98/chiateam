@@ -1,0 +1,456 @@
+# Telegram match QR and incoming payment webhook
+
+This guide documents the match-fee QR flow and the generic incoming bank
+webhook as they work locally today.
+
+All examples use placeholders. Never put real bot tokens, webhook secrets,
+bank account numbers, account-holder names, Tailscale hosts, local IPs or Vultr
+addresses in this file, source code, screenshots or shared shortcuts.
+
+## Overview
+
+The flow connects four pieces:
+
+1. A Telegram player opens the QR button from the venue hub, `/chiatien` or
+   `/thanhtoan`.
+2. The bot lists only the current two-team roster. The player picks their own
+   name.
+3. The API resolves the receiving bank account, creates a payment session if
+   needed, and renders a local 512x512 PNG VietQR.
+4. After the player transfers money, an iOS Shortcut forwards the bank
+   notification to the API. The API matches the transfer and posts the payment
+   and checklist updates back to Telegram.
+
+The QR image is generated on the API host with the `qrcode` package. Telegram
+receives a PNG buffer directly. No external image host or VietQR image URL is
+required.
+
+## End-to-end flow
+
+```text
+/chiateam + /tiensan
+        |
+        v
+player taps "📲 Lấy QR đóng tiền"
+        |
+        v
+identity picker (current two-team roster, paginated)
+        |
+        v
+API validates roster, session and bank account
+        |
+        v
+local 512x512 PNG VietQR -> Telegram photo
+        |
+        v
+player transfers with the shown "Nội dung CK"
+        |
+        v
+iOS Shortcut -> POST /webhooks/payments/incoming
+        |
+        v
+API parses, deduplicates and matches the player
+        |
+        +--> matched: update paid amount, post payment notice and checklist
+        |
+        +--> review: store transfer for admin review
+```
+
+### QR eligibility
+
+The QR flow requires all of these:
+
+- a two-team split from `/chiateam` (`teamA` and `teamB`);
+- `tiensan > 0` from `/tiensan`;
+- no non-empty three-team state (`team3A`, `team3B` or `team3C`);
+- a current payment session, or no session yet. A missing session is created
+  atomically before a payable QR is returned;
+- a bank account from `payment_accounts` or the host `.env` fallback.
+
+If an existing payment session no longer matches the current teams or expected
+fees, QR generation is blocked with a refresh message. An admin must tap
+`🔄 Cập nhật` in `/thanhtoan` to refresh the session. A player tap never
+mutates a drifted ledger. Refresh preserves already-paid totals.
+
+The identity list uses a roster fingerprint. Old buttons from before
+`/chiateam`, `/tiensan`, a session refresh or `/reset` are rejected with a
+friendly stale-roster message.
+
+### QR card
+
+The selected player receives a Telegram photo with:
+
+- player name and HOME/AWAY team;
+- remaining amount, including the remaining part when already partially paid;
+- bank name or BIN, account-holder name and account number;
+- transfer note (`Nội dung CK`);
+- buttons `◀️ Chọn người khác` and `💳 Xem danh sách`.
+
+A player who has already paid in full gets a paid notice instead of a new QR.
+
+The transfer note is deterministic, at most 25 ASCII characters, and must
+resolve back to that exact player through the payment matcher. The generator
+prefers a jersey marker (`CT<jersey>`) or the normalized name and verifies the
+result against the full roster before returning it. If no unique note can be
+produced, the API returns an explicit error instead of issuing a QR for the
+wrong person.
+
+## Environment variables
+
+Keep secrets and host configuration in the root `.env` on the host. The
+`.env.example` file contains empty placeholders only.
+
+| Variable                      | Required                     | Purpose                                                                                                             |
+| ----------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `PAYMENT_WEBHOOK_SECRET`      | Yes for the incoming webhook | Shared secret accepted as `X-Webhook-Secret` or `Authorization: Bearer`. Empty means `503 WEBHOOK_NOT_CONFIGURED`.  |
+| `PAYMENT_BANK_BIN`            | Fallback only                | Six-digit bank BIN, for example `970423` for TPBank. Used only when `payment_accounts` has no active row.           |
+| `PAYMENT_ACCOUNT_NUMBER`      | Fallback only                | 1 to 19 letters or digits. Used only when no active database account exists.                                        |
+| `PAYMENT_ACCOUNT_NAME`        | Fallback only                | Account-holder name for the QR and card. Use a placeholder in shared docs.                                          |
+| `TELEGRAM_BOT_TOKEN`          | API host                     | Allows the API process to send payment notices and checklist edits directly.                                        |
+| `CHAT_ID`                     | Telegram setup               | Legacy destination chat for payment announcements when a session has no chat ID.                                    |
+| `ANNOUNCEMENT_THREAD_ID`      | Telegram setup               | Legacy announcement topic. Leave empty for a non-forum group or the General topic.                                  |
+| `PAYMENT_TELEGRAM_TIMEOUT_MS` | Optional                     | Telegram request timeout in milliseconds. Default `5000`; `15000` is a practical value for higher-latency networks. |
+| `TELEGRAM_CHANNEL_ROUTING`    | Optional                     | Explicit JSON routing. When present, automatic non-thread retry is disabled.                                        |
+
+The active row in the `payment_accounts` PostgreSQL table is always preferred
+over the three bank fallback variables. There is no public payment-account API:
+provision or activate the row with the project's database tooling. For example,
+replace the placeholders before running:
+
+```sql
+INSERT INTO public.payment_accounts
+  (provider, bank_bin, bank_name, account_number, account_name, is_active)
+VALUES
+  ('vietqr', '<six-digit-bin>', '<bank-name>', '<bank-account-number>', '<ACCOUNT_HOLDER_NAME>', true);
+```
+
+Keep the real values only in the database and the host `.env`; never add them
+to documentation or source control.
+
+`TELEGRAM_BOT_TOKEN` must be available to the API process, not only to the bot
+process, because the webhook route posts payment and checklist messages
+directly. `PAYMENT_TELEGRAM_TIMEOUT_MS` applies to those API-side sends.
+
+## Webhook contract
+
+### Endpoint and authentication
+
+```http
+POST /webhooks/payments/incoming
+Content-Type: application/json
+X-Webhook-Secret: <PAYMENT_WEBHOOK_SECRET>
+```
+
+or:
+
+```http
+Authorization: Bearer <PAYMENT_WEBHOOK_SECRET>
+```
+
+Authentication is checked in constant time. Responses:
+
+| Status | Meaning                                                  |
+| ------ | -------------------------------------------------------- |
+| `503`  | `PAYMENT_WEBHOOK_SECRET` is not configured.              |
+| `401`  | Secret is missing or invalid.                            |
+| `400`  | Payload is invalid, or amount or memo cannot be parsed.  |
+| `405`  | Method other than `POST`.                                |
+| `200`  | Accepted, ignored, duplicate, matched or sent to review. |
+
+The route does not require admin headers. It is intentionally outside the
+admin authentication path and relies on the webhook secret.
+
+### Request body
+
+The simplest body is:
+
+```json
+{
+  "text": "PS: +50,000 VND ND: NGUYEN VAN A",
+  "eventId": "<bank-transaction-id>"
+}
+```
+
+Supported text fields are `text`, `message`, `body` and `notification`.
+Structured `amount` and `content` fields are also accepted. `eventId` and
+`receivedAt` are optional.
+
+Example with structured values:
+
+```json
+{
+  "text": "<bank-notification-text>",
+  "amount": 50000,
+  "content": "<transfer-memo>",
+  "eventId": "<bank-transaction-id>",
+  "receivedAt": "<ISO-8601-timestamp>"
+}
+```
+
+### Responses
+
+Matched transfer:
+
+```json
+{
+  "ok": true,
+  "matched": true,
+  "review": false,
+  "ignored": false,
+  "duplicate": false,
+  "player": {
+    "key": "<player-key>",
+    "name": "<player-name>",
+    "status": "paid",
+    "paidAmount": 100000
+  },
+  "reviewEntry": null
+}
+```
+
+Review transfer:
+
+```json
+{
+  "ok": true,
+  "matched": false,
+  "review": true,
+  "ignored": false,
+  "duplicate": false,
+  "player": null,
+  "reviewEntry": {
+    "id": "<review-id>",
+    "amount": 50000,
+    "memo": "<transfer-memo>",
+    "reason": "<review-reason>"
+  }
+}
+```
+
+Duplicate delivery:
+
+```json
+{ "ok": true, "duplicate": true }
+```
+
+Outgoing or debit notification:
+
+```json
+{ "ok": true, "ignored": true }
+```
+
+Common review reasons:
+
+| Reason              | Meaning                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `NO_ACTIVE_SESSION` | No active payment session roster is available.                                                                 |
+| `NO_ACTIVE_PLAYERS` | The session has no players.                                                                                    |
+| `ALREADY_PAID`      | The resolved player has already paid in full, or the name and explicit jersey marker resolve to a paid player. |
+| `AMBIGUOUS_NAME`    | More than one player matches the memo.                                                                         |
+| `AMBIGUOUS_NUMBER`  | More than one jersey number appears, or a number matches more than one player.                                 |
+| `NUMBER_NOT_FOUND`  | An explicit jersey marker was supplied but no player has it.                                                   |
+| `CONFLICTING_MATCH` | The explicit jersey marker and name point to different players.                                                |
+| `NO_MATCH`          | No unique player could be resolved.                                                                            |
+
+Review entries appear in `💳 Ghi nhận thanh toán` and `/thanhtoan`, where an
+admin can assign or dismiss them.
+
+### Duplicate handling
+
+A transfer is treated as a duplicate when either:
+
+- the same `eventId` was already processed; or
+- the same memo, amount and raw text were processed within the last 10 minutes,
+  even if the caller sends a different event ID.
+
+This second guard protects against Shortcuts that repeat a notification with a
+new local identifier. Keep `eventId` stable when the bank supplies one.
+
+### TPBank notification fields
+
+A typical TPBank notification contains:
+
+| Field          | Meaning                                     | Current use                                                 |
+| -------------- | ------------------------------------------- | ----------------------------------------------------------- |
+| `PS:`          | Paid amount, for example `PS: +50,000 VND`. | Read as the incoming amount.                                |
+| `ND:`          | Transfer memo.                              | Read as the player name or jersey clue.                     |
+| `SO GD:`       | Transaction bill code.                      | Displayed in bank text but not currently used as `eventId`. |
+| `SD:`          | Available balance or confidential balance.  | Not used for matching.                                      |
+| `SD KHA DUNG:` | Available balance.                          | Not used for matching.                                      |
+
+Outgoing text such as `ghi nợ`, a leading minus amount, or a transfer-out
+phrase is acknowledged as `ignored` and never credited to a player.
+
+The parser is bank-agnostic: it accepts common Vietnamese bank notification
+texts, `PS:`/`GD:` prefixed amounts, `ND:`/`Nội dung`/`Content`/`Memo` memos,
+and structured `{ amount, content }` input. It is not tied to TPBank.
+
+### Manual webhook test
+
+Use a fake transfer with a unique amount and memo. Do not use a real secret in
+shell history on a shared machine.
+
+```bash
+curl -sS -X POST "https://<your-api-host>/webhooks/payments/incoming" \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Secret: <PAYMENT_WEBHOOK_SECRET>" \
+  -d '{"text":"PS: +50,000 VND ND: NGUYEN VAN A","eventId":"local-test-001"}'
+```
+
+Send the same request twice to verify the duplicate response. Use a player
+name from the current team roster for a match test, or a deliberately unknown
+memo for a review test.
+
+## Telegram notification routing
+
+The notifier in `api/services/payment-telegram-notifier.js` chooses a
+destination in this order:
+
+1. `session.chatId` and `session.threadId`, when the payment session has a
+   Telegram destination;
+2. `TELEGRAM_CHANNEL_ROUTING` announcement route or default destination;
+3. legacy `CHAT_ID` plus `ANNOUNCEMENT_THREAD_ID`.
+
+If an `editMessageText` fails because the checklist message no longer exists,
+the notifier sends a new checklist. It stores the delivered `chatId` and
+`threadId`, including an explicit `threadId: null`, so later edits target the
+message that was actually delivered.
+
+When unified routing is not configured, a `sendMessage` failure containing
+`message thread not found` or `TOPIC_CLOSED` is retried once without
+`message_thread_id`. The checklist metadata then stores `threadId: null`.
+Explicit `TELEGRAM_CHANNEL_ROUTING` and unrelated Telegram errors are not
+retried this way.
+
+Leave `ANNOUNCEMENT_THREAD_ID=` empty for a normal group or the General topic.
+A stale topic ID is recoverable through the fallback, but an empty value is
+cleaner.
+
+## iOS Shortcut setup
+
+The Shortcut forwards the bank notification text to the webhook. Keep the URL
+and secret out of the shared `.shortcut` file by using Import Questions.
+
+1. Create a personal automation in Shortcuts triggered by the bank
+   notification. The exact trigger name depends on the bank app and iOS
+   version.
+2. Pass the notification content into the shortcut. A common path is
+   `Shortcut Input` -> `Get Text from Input` or a `Body` value from the
+   notification. Use the text that contains `PS:`, `ND:` and the amount.
+3. Add `Get Contents of URL`.
+4. Set the URL to `https://<your-api-host>/webhooks/payments/incoming`.
+5. Set Method to `POST`.
+6. Add header `Content-Type: application/json`.
+7. Add header `X-Webhook-Secret: <PAYMENT_WEBHOOK_SECRET>`.
+8. Set Request Body to JSON with a `text` field containing the notification
+   text. Add an `eventId` when the bank supplies a stable transaction ID.
+9. For the URL and secret fields, use Import Questions so each person supplies
+   their own values after importing. Do not hard-code them into the shared
+   shortcut.
+10. In the automation, disable "Ask Before Running" only if the user accepts
+    automatic forwarding. Otherwise each notification needs confirmation.
+
+Minimal JSON body:
+
+```json
+{
+  "text": "<notification text>",
+  "eventId": "<bank transaction id>"
+}
+```
+
+### Manual test shortcut
+
+Create a second, manual shortcut that does not use the bank trigger:
+
+1. Add a `Text` action containing a fake notification such as
+   `PS: +50,000 VND ND: NGUYEN VAN A`.
+2. Add `Get Contents of URL` with the same URL, headers and JSON body.
+3. Add `Show Result` so the API response is visible.
+4. Run it with a team player's name to test a match, then with an unknown memo
+   to test review. Run the same body twice to test deduplication.
+
+Use a test amount that does not collide with a real transfer. Delete or stop
+the manual test shortcut after verification.
+
+### Security notes
+
+- Treat the webhook secret like a password. Rotate it if a shortcut is shared
+  or a device is lost.
+- The secret only authorizes the incoming payment route. Do not reuse the
+  Telegram bot token or the internal API token as the webhook secret.
+- The API host must expose HTTPS for iOS Shortcuts. Do not expose the database
+  or internal admin API.
+- Do not put the secret in a screenshot, chat message, repository file or
+  shared shortcut.
+
+## Deployment checklist
+
+Use this order when deploying to Vultr or another host. The example host is a
+placeholder.
+
+### Before deploy
+
+1. Back up the PostgreSQL database.
+2. Confirm the host `.env` contains `PAYMENT_WEBHOOK_SECRET`,
+   `TELEGRAM_BOT_TOKEN`, `CHAT_ID` and either an active `payment_accounts` row
+   or `PAYMENT_BANK_BIN`, `PAYMENT_ACCOUNT_NUMBER` and
+   `PAYMENT_ACCOUNT_NAME`. Leave `ANNOUNCEMENT_THREAD_ID` empty if the group
+   has no announcement topic.
+3. Set `PAYMENT_TELEGRAM_TIMEOUT_MS=15000` if the network to Telegram is slow.
+4. Keep `.env` out of version control and restrict its file permissions.
+5. Run `yarn install --frozen-lockfile` so the `qrcode` dependency from the
+   lockfile is installed.
+
+### Deploy and restart
+
+1. Deploy the API before the bot. The API needs the new webhook route, QR
+   service and payment tables.
+2. Start the API and confirm it is healthy.
+3. Start or restart the bot after the API is ready.
+4. Do not expose the API without HTTPS. The webhook and the bot API use
+   private/internal authentication, not public anonymous access.
+
+### Smoke tests
+
+1. Open `🏟️ Sân & Chi phí` -> `📲 Lấy QR đóng tiền` from a player account.
+2. Confirm the identity list contains only current two-team players.
+3. Select an unpaid player and confirm a PNG QR photo arrives with the bank
+   details and transfer note.
+4. Send a fake webhook with that exact transfer note and amount. Confirm a
+   matched response, the `✅ <Name> đã đóng ...` Telegram notice and a checklist
+   update.
+5. Send the same webhook again and confirm `{ "ok": true, "duplicate": true }`.
+6. Send a webhook with an unknown memo and confirm a review entry appears in
+   `💳 Ghi nhận thanh toán` and `/thanhtoan`.
+7. Confirm an outgoing or debit notification returns `ignored`.
+8. Confirm a non-forum group or missing announcement topic does not produce
+   repeated `message thread not found` errors.
+
+## Current local verification
+
+The local working tree currently verifies:
+
+- local PNG generation, including PNG magic bytes, through service, command,
+  API route and Telegram adapter tests;
+- QR photo delivery with caption and inline buttons;
+- readable text fallback when Telegram photo delivery fails;
+- active `payment_accounts` preference, `.env` fallback and quiet
+  missing-table behavior;
+- webhook auth, incoming matching, duplicate guard, review entries and
+  sanitized invalid JSON logging;
+- stale-roster, outdated-session and three-team rejection;
+- checklist edit reuse after a null-thread fallback.
+
+Offline checks are run with `yarn test`, `yarn lint`,
+`yarn format:check` and `git diff --check`.
+
+## Planned next improvements
+
+These are future work, not implemented yet:
+
+- A dedicated TPBank parser that extracts `SO GD:` as `eventId` and strips
+  `SD:` and `SD KHA DUNG:` immediately.
+- Embedding `player.key` in the QR transfer note and matching by ID first.
+- Stripping `(@username)` and Vietnamese filler phrases such as
+  `chuyen tien` and `dong tien` before name matching.

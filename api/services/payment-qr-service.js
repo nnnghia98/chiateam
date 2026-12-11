@@ -10,7 +10,7 @@ const {
   normalizeText: normalizeTransferNote,
 } = require('./payment-providers/vietqr');
 const QRCode = require('qrcode');
-const { paymentRepository } = require('../routes/payments');
+const { defaultPaymentRepository } = require('../routes/payments');
 
 const TRANSFER_NOTE_LIMIT = 25;
 
@@ -30,7 +30,7 @@ function buildCaption({ player, amount, bank, note, partial }) {
 function createPaymentQrService({
   readBotStorage,
   paymentSessions = null,
-  findActiveAccount = () => paymentRepository.findActiveAccount(),
+  findActiveAccount = () => defaultPaymentRepository.findActiveAccount(),
   env = process.env,
   logger = console,
 } = {}) {

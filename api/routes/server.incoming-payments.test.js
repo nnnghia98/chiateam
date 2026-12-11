@@ -24,11 +24,6 @@ async function startServer(t, overrides) {
 
   const { createUiApiServer } = require('./server');
   const application = createUiApiServer({
-    paymentService: {
-      async handleWebhook() {
-        throw new Error('wrong route');
-      },
-    },
     ...overrides,
   });
   t.after(() => application.stop());
