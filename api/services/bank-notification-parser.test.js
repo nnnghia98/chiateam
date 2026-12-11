@@ -56,3 +56,86 @@ test('rejects malformed or missing amounts and memo', () => {
     'MEMO_NOT_FOUND'
   );
 });
+
+test('TPBank uses only PS for amount, redacts balances and reads wrapped ND', () => {
+  const text = [
+    'TPBank: GD den tu TK',
+    'PS: +50,000 VND',
+    'ND: CHIATEAM 42',
+    'MINH TRAN',
+    'SO GD: 215ITC1263451897',
+    'SD: 9000000 VND',
+    'SD KHA DUNG: 8000000 VND',
+  ].join('\n');
+
+  const parsed = parseBankNotification({ text });
+
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.amount, 50000);
+  assert.equal(parsed.memo, 'CHIATEAM 42 MINH TRAN');
+  assert.equal(parsed.transactionId, '215ITC1263451897');
+  assert.equal(parsed.rawText.includes('SD:'), false);
+  assert.equal(parsed.rawText.includes('SD KHA DUNG:'), false);
+  assert.equal(parsed.rawText.includes('9000000'), false);
+  assert.equal(parsed.rawText.includes('8000000'), false);
+});
+
+test('TPBank ignores outgoing PS amounts and does not use balance fields', () => {
+  const outgoing = parseBankNotification({
+    text: 'PS: -50,000 VND\nND: CHIATEAM 42\nSO GD: ABC123',
+  });
+  const noPaidAmount = parseBankNotification({
+    text: 'SD: 9000000 VND\nND: CHIATEAM 42\nSO GD: ABC123',
+  });
+
+  assert.deepEqual(outgoing, {
+    ok: true,
+    ignored: true,
+    direction: 'outgoing',
+  });
+  assert.equal(noPaidAmount.code, 'AMOUNT_NOT_FOUND');
+});
+
+test('TPBank memo stops at SO GD and strips trailing balance text', () => {
+  const parsed = parseBankNotification({
+    text: 'PS: +1,000,000 VND\nND: CHIATEAM 42 MINH\nSO GD: 215ITC1\nSD: 123',
+  });
+
+  assert.equal(parsed.memo, 'CHIATEAM 42 MINH');
+  assert.equal(parsed.amount, 1000000);
+});
+
+test('redacts uncolonized and wrapped balance variants completely', () => {
+  const samples = [
+    'PS: +50,000 VND\nND: CHIATEAM 42 MINH\nSD 7654321 VND\nSO GD: ABC1',
+    'PS: +50,000 VND\nND: CHIATEAM 42 MINH\nsD KhA DuNg 7654321 VND\nSO GD: ABC2',
+    'PS: +50,000 VND\nND: CHIATEAM 42 MINH\nSD: 7654\n321 VND\nSO GD: ABC3',
+    'PS: +50,000 VND\nND: CHIATEAM 42 MINH\nSo du 7654321 VND\nSO GD: ABC4',
+  ];
+
+  for (const text of samples) {
+    const parsed = parseBankNotification({ text });
+    assert.equal(parsed.ok, true, text);
+    assert.equal(parsed.memo, 'CHIATEAM 42 MINH', text);
+    assert.equal(
+      /7654321|7654|321 VND|SD|So du/i.test(parsed.rawText),
+      false,
+      text
+    );
+  }
+});
+
+test('redacts accented Vietnamese balance lines with and without colon', () => {
+  const labels = ['SỐ DƯ: 7654321 VND', 'SỐ DƯ KHẢ DỤNG: 7654321 VND'];
+
+  for (const label of labels) {
+    const parsed = parseBankNotification({
+      text: `PS: +50,000 VND\nND: CHIATEAM 42 MINH\n${label}\nSO GD: ACCENT1`,
+    });
+
+    assert.equal(parsed.ok, true, label);
+    assert.equal(parsed.memo, 'CHIATEAM 42 MINH', label);
+    assert.equal(parsed.rawText.includes('7654321'), false, label);
+    assert.equal(/SỐ DƯ|SỐ DƯ KHẢ DỤNG/i.test(parsed.rawText), false, label);
+  }
+});

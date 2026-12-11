@@ -6,6 +6,8 @@ const {
   createPaymentSession,
   createShortId,
   dismissReview,
+  enrichPlayerRows,
+  hasChiateamKeyword,
   hasThreeTeamEntries,
   markPlayer,
   matchPaymentToPlayer,
@@ -87,23 +89,13 @@ function createPaymentSessionService({
     return storage.paymentSession ?? null;
   }
 
-  async function loadPlayerNumbers() {
+  async function loadPlayers() {
     try {
       const players = await getAllPlayers();
-      return new Map(
-        (Array.isArray(players) ? players : [])
-          .filter(player => player?.name)
-          .map(player => {
-            const number = Number(player.number);
-            return [
-              normalizeText(player.name),
-              Number.isSafeInteger(number) ? number : null,
-            ];
-          })
-      );
+      return Array.isArray(players) ? players : [];
     } catch (error) {
-      logger.warn('[payments] Could not load player numbers:', error.message);
-      return new Map();
+      logger.warn('[payments] Could not load players:', error.message);
+      return [];
     }
   }
 
@@ -151,12 +143,9 @@ function createPaymentSessionService({
       };
     }
 
-    const numbers = await loadPlayerNumbers();
+    const dbPlayers = await loadPlayers();
     const matchDate = getThursdayDate(now());
-    const rows = feeRows.map(row => ({
-      ...row,
-      number: numbers.get(normalizeText(row.name)) ?? null,
-    }));
+    const rows = enrichPlayerRows(feeRows, dbPlayers);
     const fresh = createPaymentSession({
       feeRows: rows,
       matchDate,
@@ -235,7 +224,7 @@ function createPaymentSessionService({
   }
 
   async function ensureSessionForQr({ chatId = null, threadId = null } = {}) {
-    const numbers = await loadPlayerNumbers();
+    const dbPlayers = await loadPlayers();
     const matchDate = getThursdayDate(now());
     const saved = await updatePaymentSession((current, storage) => {
       if (hasThreeTeamEntries(storage)) {
@@ -263,10 +252,7 @@ function createPaymentSessionService({
         };
       }
 
-      const rows = feeRows.map(row => ({
-        ...row,
-        number: numbers.get(normalizeText(row.name)) ?? null,
-      }));
+      const rows = enrichPlayerRows(feeRows, dbPlayers);
       const fresh = createPaymentSession({
         feeRows: rows,
         matchDate,
@@ -296,14 +282,25 @@ function createPaymentSessionService({
     parsed,
     { eventId = null, receivedAt = null } = {}
   ) {
+    if (!hasChiateamKeyword(parsed.memo)) {
+      return { ok: true, ignored: true };
+    }
+
+    const resolvedEventId = eventId || parsed.transactionId || null;
     const contentFingerprint = `hash:${sha256(
       `${parsed.memo}|${parsed.amount}|${parsed.rawText || ''}`
     )}`;
-    const eventFingerprint = eventId ? `event:${eventId}` : null;
+    const eventFingerprint = resolvedEventId
+      ? `event:${resolvedEventId}`
+      : null;
+    const dbPlayers = await loadPlayers();
     const receivedAtMs = Date.parse(receivedAt || '') || now().getTime();
 
     const saved = await updatePaymentSession(current => {
       const session = current || createReviewSession(now);
+      if (Array.isArray(session.players) && session.players.length > 0) {
+        session.players = enrichPlayerRows(session.players, dbPlayers);
+      }
       const processed = Array.isArray(session.processed)
         ? session.processed
         : [];
@@ -319,7 +316,9 @@ function createPaymentSessionService({
             ? entry.fingerprint.slice('hash:'.length)
             : null);
         const sameEvent =
-          eventId != null && entryEvent != null && entryEvent === eventId;
+          resolvedEventId != null &&
+          entryEvent != null &&
+          entryEvent === resolvedEventId;
         const sameContent =
           entryContent === contentFingerprint &&
           Math.abs(Number(entry.receivedAtMs) - receivedAtMs) <
@@ -379,7 +378,7 @@ function createPaymentSessionService({
         {
           fingerprint: eventFingerprint || contentFingerprint,
           contentFingerprint,
-          eventId: eventId || null,
+          eventId: resolvedEventId || null,
           amount: parsed.amount,
           memo: parsed.memo,
           receivedAtMs,
@@ -441,6 +440,7 @@ function createPaymentSessionService({
 
     return {
       ok: true,
+      ignored: false,
       matched: result.matched,
       review: result.review,
       player: result.player || null,

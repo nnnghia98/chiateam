@@ -76,6 +76,13 @@ The identity list uses a roster fingerprint. Old buttons from before
 `/chiateam`, `/tiensan`, a session refresh or `/reset` are rejected with a
 friendly stale-roster message.
 
+Roster names such as `Minh Tran (@minhtran)` are linked to
+`public.players` by `@username` first, then by normalized name with the handle
+suffix removed. A matched session player carries the real database `id`,
+`user_id`, `username` and `dbName`. Guests with no database row keep
+`playerId`, `userId`, `username` and `dbName` empty; no identifiers are
+invented.
+
 ### QR card
 
 The selected player receives a Telegram photo with:
@@ -89,11 +96,40 @@ The selected player receives a Telegram photo with:
 A player who has already paid in full gets a paid notice instead of a new QR.
 
 The transfer note is deterministic, at most 25 ASCII characters, and must
-resolve back to that exact player through the payment matcher. The generator
-prefers a jersey marker (`CT<jersey>`) or the normalized name and verifies the
-result against the full roster before returning it. If no unique note can be
-produced, the API returns an explicit error instead of issuing a QR for the
-wrong person.
+resolve back to that exact player through the payment matcher. For a player
+linked to `public.players`, the note is:
+
+```text
+CHIATEAM <players.id> <name>
+```
+
+The ID prefix is never truncated. The name is ASCII-normalized and shortened
+to fit the 25-character limit; if there is no room for a name, the note falls
+back to `CHIATEAM <players.id>`. A guest with no database row gets
+`CHIATEAM <name>` and no invented ID. The API validates the generated note
+against the full roster before returning it. If no unique note can be
+produced, it returns an explicit error instead of issuing a QR for the wrong
+person.
+
+### Mandatory chiateam filter
+
+The iPhone Shortcut may forward every TPBank notification, so the webhook
+ignores personal transfers whose memo does not contain the word `chiateam`,
+case-insensitive. Ignored transfers return `{ "ok": true, "ignored": true }`
+and create no review entry or Telegram notification.
+
+When `chiateam` is present, matching uses this priority:
+
+1. exact `CHIATEAM <players.id>` for a linked database player;
+2. a legacy unambiguous jersey token such as `CT10`;
+3. cleaned username or name tokens.
+
+Matching strips `chiateam`, `(@username)` suffixes from roster names, and
+common transfer filler such as `chuyen tien`, `dong tien`, `tien san`,
+`tra tien`, `gui tien`, `chuyen khoan`, plus trailing `FT...` bank references.
+This prevents a memo that only says `chuyen tien` from crediting a player named
+`Tien`. Name tokens are order-insensitive, so `MINH TRAN` matches
+`Minh Tran`.
 
 ## Environment variables
 
@@ -166,7 +202,7 @@ The simplest body is:
 
 ```json
 {
-  "text": "PS: +50,000 VND ND: NGUYEN VAN A",
+  "text": "PS: +50,000 VND ND: CHIATEAM 42 NGUYEN VAN A",
   "eventId": "<bank-transaction-id>"
 }
 ```
@@ -241,16 +277,17 @@ Outgoing or debit notification:
 
 Common review reasons:
 
-| Reason              | Meaning                                                                                                        |
-| ------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `NO_ACTIVE_SESSION` | No active payment session roster is available.                                                                 |
-| `NO_ACTIVE_PLAYERS` | The session has no players.                                                                                    |
-| `ALREADY_PAID`      | The resolved player has already paid in full, or the name and explicit jersey marker resolve to a paid player. |
-| `AMBIGUOUS_NAME`    | More than one player matches the memo.                                                                         |
-| `AMBIGUOUS_NUMBER`  | More than one jersey number appears, or a number matches more than one player.                                 |
-| `NUMBER_NOT_FOUND`  | An explicit jersey marker was supplied but no player has it.                                                   |
-| `CONFLICTING_MATCH` | The explicit jersey marker and name point to different players.                                                |
-| `NO_MATCH`          | No unique player could be resolved.                                                                            |
+| Reason                | Meaning                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `NO_ACTIVE_SESSION`   | No active payment session roster is available.                                                                 |
+| `NO_ACTIVE_PLAYERS`   | The session has no players.                                                                                    |
+| `ALREADY_PAID`        | The resolved player has already paid in full, or the name and explicit jersey marker resolve to a paid player. |
+| `AMBIGUOUS_NAME`      | More than one player matches the memo.                                                                         |
+| `AMBIGUOUS_NUMBER`    | More than one jersey number appears, or a number matches more than one player.                                 |
+| `NUMBER_NOT_FOUND`    | An explicit jersey marker was supplied but no player has it.                                                   |
+| `CONFLICTING_MATCH`   | The explicit jersey marker and name point to different players.                                                |
+| `PLAYER_ID_NOT_FOUND` | A `CHIATEAM <id>` note did not match any linked database player.                                               |
+| `NO_MATCH`            | No unique player could be resolved.                                                                            |
 
 Review entries appear in `💳 Ghi nhận thanh toán` and `/thanhtoan`, where an
 admin can assign or dismiss them.
@@ -263,27 +300,32 @@ A transfer is treated as a duplicate when either:
 - the same memo, amount and raw text were processed within the last 10 minutes,
   even if the caller sends a different event ID.
 
-This second guard protects against Shortcuts that repeat a notification with a
-new local identifier. Keep `eventId` stable when the bank supplies one.
+For TPBank, the `SO GD:` transaction code is used as the `eventId` fallback
+when the Shortcut does not send one. The content guard protects against
+Shortcuts that repeat a notification with a new local identifier. Keep
+`eventId` stable when the bank supplies one.
 
 ### TPBank notification fields
 
 A typical TPBank notification contains:
 
-| Field          | Meaning                                     | Current use                                                 |
-| -------------- | ------------------------------------------- | ----------------------------------------------------------- |
-| `PS:`          | Paid amount, for example `PS: +50,000 VND`. | Read as the incoming amount.                                |
-| `ND:`          | Transfer memo.                              | Read as the player name or jersey clue.                     |
-| `SO GD:`       | Transaction bill code.                      | Displayed in bank text but not currently used as `eventId`. |
-| `SD:`          | Available balance or confidential balance.  | Not used for matching.                                      |
-| `SD KHA DUNG:` | Available balance.                          | Not used for matching.                                      |
+| Field          | Meaning                                     | Current use                                                          |
+| -------------- | ------------------------------------------- | -------------------------------------------------------------------- |
+| `PS:`          | Paid amount, for example `PS: +50,000 VND`. | The only amount source. A leading `-` means outgoing and is ignored. |
+| `ND:`          | Transfer memo, including wrapped lines.     | Read as the `CHIATEAM` note.                                         |
+| `SO GD:`       | Transaction bill code.                      | Used as the `transactionId` and `eventId` fallback.                  |
+| `SD:`          | Available balance or confidential balance.  | Removed before parsing; never stored or logged.                      |
+| `SD KHA DUNG:` | Available balance.                          | Removed before parsing; never stored or logged.                      |
 
 Outgoing text such as `ghi nợ`, a leading minus amount, or a transfer-out
 phrase is acknowledged as `ignored` and never credited to a player.
 
-The parser is bank-agnostic: it accepts common Vietnamese bank notification
-texts, `PS:`/`GD:` prefixed amounts, `ND:`/`Nội dung`/`Content`/`Memo` memos,
-and structured `{ amount, content }` input. It is not tied to TPBank.
+TPBank parsing is dedicated: it reads the amount only from `PS:`, strips
+`SD:` and `SD KHA DUNG:` lines before producing `rawText`, takes wrapped
+`ND:` continuation lines up to `SO GD:`, and returns `SO GD:` as
+`transactionId`. Generic bank parsing remains for other notification formats,
+including `PS:`/`GD:` amounts, `ND:`/`Nội dung`/`Content`/`Memo` memos, and
+structured `{ amount, content }` input.
 
 ### Manual webhook test
 
@@ -294,7 +336,7 @@ shell history on a shared machine.
 curl -sS -X POST "https://<your-api-host>/webhooks/payments/incoming" \
   -H "Content-Type: application/json" \
   -H "X-Webhook-Secret: <PAYMENT_WEBHOOK_SECRET>" \
-  -d '{"text":"PS: +50,000 VND ND: NGUYEN VAN A","eventId":"local-test-001"}'
+  -d '{"text":"PS: +50,000 VND ND: CHIATEAM 42 NGUYEN VAN A","eventId":"local-test-001"}'
 ```
 
 Send the same request twice to verify the duplicate response. Use a player
@@ -364,7 +406,7 @@ Minimal JSON body:
 Create a second, manual shortcut that does not use the bank trigger:
 
 1. Add a `Text` action containing a fake notification such as
-   `PS: +50,000 VND ND: NGUYEN VAN A`.
+   `PS: +50,000 VND ND: CHIATEAM 42 NGUYEN VAN A`.
 2. Add `Get Contents of URL` with the same URL, headers and JSON body.
 3. Add `Show Result` so the API response is visible.
 4. Run it with a team player's name to test a match, then with an unknown memo
@@ -447,10 +489,5 @@ Offline checks are run with `yarn test`, `yarn lint`,
 
 ## Planned next improvements
 
-These are future work, not implemented yet:
-
-- A dedicated TPBank parser that extracts `SO GD:` as `eventId` and strips
-  `SD:` and `SD KHA DUNG:` immediately.
-- Embedding `player.key` in the QR transfer note and matching by ID first.
-- Stripping `(@username)` and Vietnamese filler phrases such as
-  `chuyen tien` and `dong tien` before name matching.
+There are no pending items from this flow in the current working tree. Record
+new ideas separately before implementation.

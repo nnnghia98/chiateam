@@ -26,9 +26,11 @@ function createService({
   state = { ...BASE_STATE },
   account = null,
   env = {},
+  getAllPlayers = async () => [],
 } = {}) {
   return createPaymentQrService({
     readBotStorage: async () => state,
+    getAllPlayers,
     paymentSessions: {
       async ensureSessionForQr() {
         const session = createPaymentSession({
@@ -192,7 +194,7 @@ test('paid player returns ALREADY_PAID and stale roster is rejected', async () =
   assert.equal(stale.code, 'STALE_ROSTER');
 });
 
-function createInMemorySessions(state) {
+function createInMemorySessions(state, dbPlayers = []) {
   const updatePaymentSession = async mutator => {
     const outcome = await mutator(state.paymentSession, state);
     state.paymentSession =
@@ -205,7 +207,7 @@ function createInMemorySessions(state) {
   const paymentSessions = createPaymentSessionService({
     readBotStorage: async () => state,
     updatePaymentSession,
-    getAllPlayers: async () => [],
+    getAllPlayers: async () => dbPlayers,
     notifier: null,
     now: () => new Date('2026-08-06T12:00:00.000Z'),
   });
@@ -374,4 +376,162 @@ test('locked QR initializer rejects three-team state without creating a session'
     code: 'THREE_TEAM_UNSUPPORTED',
   });
   assert.equal(state.paymentSession, null);
+});
+
+test('uses real player ids in CHIATEAM notes and leaves guests id-free', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [['1', { name: 'Minh Tran (@minhtran)' }]],
+    teamB: [['2', { name: 'Guest Player' }]],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Minh Tran (@minhtran)',
+          team: 'HOME',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+        {
+          key: 'p2d4e5f',
+          name: 'Guest Player',
+          team: 'AWAY',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+    getAllPlayers: async () => [
+      {
+        id: 42,
+        user_id: 'tg-42',
+        name: 'Minh Tran',
+        username: 'minhtran',
+        number: 9,
+      },
+    ],
+  });
+  const roster = buildQrRosterFromState(state);
+  const registered = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'p1a2b3c',
+    sessionId: 'abc123',
+  });
+  const guest = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'p2d4e5f',
+    sessionId: 'abc123',
+  });
+
+  assert.match(registered.transferNote, /^CHIATEAM 42 /);
+  assert.match(guest.transferNote, /^CHIATEAM GUEST/);
+  assert.equal(guest.transferNote.includes('42'), false);
+  assert.ok(registered.transferNote.length <= 25);
+  assert.equal(
+    matchPaymentToPlayer(
+      { players: [registered.player] },
+      { memo: registered.transferNote }
+    ).player.playerId,
+    42
+  );
+});
+
+test('a QR created before a session uses the real DB id after initialization', async () => {
+  const state = { ...BASE_STATE, paymentSession: null };
+  const { paymentSessions } = createInMemorySessions(state, [
+    {
+      id: 42,
+      user_id: 'tg-42',
+      name: 'Alice',
+      username: 'alice',
+      number: 9,
+    },
+  ]);
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    getAllPlayers: async () => [
+      {
+        id: 42,
+        user_id: 'tg-42',
+        name: 'Alice',
+        username: 'alice',
+        number: 9,
+      },
+    ],
+    findActiveAccount: async () => ({
+      bankBin: '970406',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    }),
+  });
+  const roster = buildQrRosterFromState(state);
+
+  const result = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'q1',
+  });
+
+  assert.equal(result.ok, true);
+  assert.match(result.transferNote, /^CHIATEAM 42/);
+  assert.ok(result.transferNote.length <= 25);
+});
+
+test('a long registered name never cuts the CHIATEAM player id', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [[1, { name: 'Tran Minh With A Very Long Name' }]],
+    teamB: [],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Tran Minh With A Very Long Name',
+          team: 'HOME',
+          expectedAmount: 300000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+    getAllPlayers: async () => [
+      {
+        id: 42,
+        name: 'Tran Minh With A Very Long Name',
+        username: 'minhtran',
+      },
+    ],
+  });
+  const roster = buildQrRosterFromState(state);
+  const result = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'p1a2b3c',
+    sessionId: 'abc123',
+  });
+
+  assert.equal(result.ok, true);
+  assert.match(result.transferNote, /^CHIATEAM 42 /);
+  assert.equal(result.transferNote.length, 25);
 });

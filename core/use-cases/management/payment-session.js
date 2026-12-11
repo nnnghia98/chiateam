@@ -15,6 +15,155 @@ function normalizeText(value) {
     .trim();
 }
 
+function parseRosterIdentity(value) {
+  const raw = String(value ?? '').trim();
+  const handleMatch =
+    raw.match(/\(\s*@([a-z0-9_.-]+)\s*\)/i) ||
+    raw.match(/(?:^|\s)@([a-z0-9_.-]+)\b/i);
+  const username = handleMatch ? handleMatch[1].toLowerCase() : null;
+  const name = raw
+    .replace(/\s*\(\s*@[a-z0-9_.-]+\s*\)\s*$/i, '')
+    .replace(/\s*@[a-z0-9_.-]+\s*$/i, '')
+    .trim();
+
+  return { name: name || raw, username };
+}
+
+function normalizeUsername(value) {
+  const username = String(value ?? '')
+    .trim()
+    .replace(/^@/, '')
+    .toLowerCase();
+  return username || null;
+}
+
+function createPlayerDirectory(players) {
+  const byUsername = new Map();
+  const byName = new Map();
+  const add = (map, key, player) => {
+    if (!key) return;
+    const current = map.get(key) || [];
+    current.push(player);
+    map.set(key, current);
+  };
+
+  for (const player of Array.isArray(players) ? players : []) {
+    if (!player || typeof player !== 'object') continue;
+    const parsed = parseRosterIdentity(player.name);
+    add(
+      byUsername,
+      normalizeUsername(player.username) || parsed.username,
+      player
+    );
+    add(byName, normalizeText(parsed.name), player);
+  }
+
+  return function lookup(value) {
+    const parsed = parseRosterIdentity(value);
+    const username = normalizeUsername(parsed.username);
+    const usernameMatches = username ? byUsername.get(username) || [] : [];
+    if (usernameMatches.length === 1) return usernameMatches[0];
+    if (usernameMatches.length > 1) return null;
+
+    const nameMatches = byName.get(normalizeText(parsed.name)) || [];
+    return nameMatches.length === 1 ? nameMatches[0] : null;
+  };
+}
+
+function enrichPlayerRows(rows, dbPlayers) {
+  const lookup = createPlayerDirectory(dbPlayers);
+  const byId = new Map(
+    (Array.isArray(dbPlayers) ? dbPlayers : [])
+      .map(player => [Number(player?.id), player])
+      .filter(([id]) => Number.isSafeInteger(id))
+  );
+
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    const existingPlayerId = row.playerId == null ? null : Number(row.playerId);
+    const establishedId = Number.isSafeInteger(existingPlayerId)
+      ? existingPlayerId
+      : null;
+    const dbPlayer = establishedId
+      ? byId.get(establishedId) || null
+      : lookup(row.name);
+    const dbNumber = dbPlayer?.number == null ? NaN : Number(dbPlayer.number);
+    const existingNumber = row.number == null ? NaN : Number(row.number);
+    const dbId = dbPlayer?.id == null ? NaN : Number(dbPlayer.id);
+    const dbUserId =
+      dbPlayer?.user_id == null ? null : String(dbPlayer.user_id);
+    const dbUsername = dbPlayer?.username
+      ? String(dbPlayer.username).trim().replace(/^@/, '') || null
+      : null;
+
+    return {
+      ...row,
+      number: Number.isSafeInteger(existingNumber)
+        ? existingNumber
+        : Number.isSafeInteger(dbNumber)
+          ? dbNumber
+          : null,
+      playerId: establishedId ?? (Number.isSafeInteger(dbId) ? dbId : null),
+      userId: dbPlayer
+        ? dbUserId
+        : row.userId == null
+          ? null
+          : String(row.userId),
+      username: dbPlayer
+        ? dbUsername
+        : row.username == null
+          ? null
+          : String(row.username),
+      dbName: dbPlayer
+        ? dbPlayer.name == null
+          ? null
+          : String(dbPlayer.name)
+        : row.dbName == null
+          ? null
+          : String(row.dbName),
+    };
+  });
+}
+
+function hasChiateamKeyword(memo) {
+  return normalizeText(memo)
+    .split(' ')
+    .some(token => token === 'chiateam');
+}
+
+const TRANSFER_FILLER_PHRASES = Object.freeze([
+  ['chuyen', 'tien'],
+  ['dong', 'tien'],
+  ['tien', 'san'],
+  ['tra', 'tien'],
+  ['gui', 'tien'],
+  ['chuyen', 'khoan'],
+]);
+
+function cleanPaymentMemo(memo) {
+  const tokens = normalizeText(memo)
+    .split(' ')
+    .filter(token => token && token !== 'chiateam');
+
+  for (const phrase of TRANSFER_FILLER_PHRASES) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let index = 0; index <= tokens.length - phrase.length; index += 1) {
+        if (phrase.every((token, offset) => tokens[index + offset] === token)) {
+          tokens.splice(index, phrase.length);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  return tokens
+    .filter(token => !/^ft[a-z0-9]+$/.test(token))
+    .join(' ')
+    .trim();
+}
+
 function createShortId(prefix) {
   return `${prefix}${crypto.randomBytes(3).toString('hex')}`;
 }
@@ -100,6 +249,10 @@ function createPaymentSession({
       name: String(row.name).trim(),
       team: row.team,
       number: Number.isSafeInteger(row.number) ? row.number : null,
+      playerId: Number.isSafeInteger(row.playerId) ? row.playerId : null,
+      userId: row.userId == null ? null : String(row.userId),
+      username: row.username == null ? null : String(row.username),
+      dbName: row.dbName == null ? null : String(row.dbName),
       expectedAmount: Number(row.expectedAmount) || 0,
       paidAmount: 0,
       status: 'unpaid',
@@ -162,6 +315,12 @@ function buildQrRosterFromState(state) {
         name: player.name,
         team: player.team,
         number: Number.isSafeInteger(player.number) ? player.number : null,
+        playerId: Number.isSafeInteger(player.playerId)
+          ? player.playerId
+          : null,
+        userId: player.userId == null ? null : String(player.userId),
+        username: player.username == null ? null : String(player.username),
+        dbName: player.dbName == null ? null : String(player.dbName),
         expectedAmount: Number(player.expectedAmount) || 0,
         paidAmount: Number(player.paidAmount) || 0,
         status: player.status || 'unpaid',
@@ -175,6 +334,11 @@ function buildQrRosterFromState(state) {
         key: `q${index + 1}`,
         name: row.name,
         team: row.team,
+        number: null,
+        playerId: null,
+        userId: null,
+        username: null,
+        dbName: null,
         expectedAmount: Number(row.expectedAmount) || 0,
         paidAmount: 0,
         status: 'unpaid',
@@ -240,7 +404,10 @@ function extractExplicitJerseyNumbers(memo) {
 }
 
 function matchPaymentToPlayer(session, { memo }) {
-  const normalizedMemo = normalizeText(memo);
+  if (!hasChiateamKeyword(memo)) {
+    return { status: 'ignored', reason: 'NOT_CHIATEAM' };
+  }
+
   const candidates = Array.isArray(session?.players) ? session.players : [];
 
   if (candidates.length === 0) {
@@ -251,6 +418,10 @@ function matchPaymentToPlayer(session, { memo }) {
     player.status === 'paid'
       ? { status: 'review', reason: 'ALREADY_PAID' }
       : { status: 'matched', player };
+  const playerName = player => parseRosterIdentity(player.name).name;
+  const playerUsername = player =>
+    normalizeUsername(player.username) ||
+    parseRosterIdentity(player.name).username;
   const longestContained = (list, lengthOf, contains) => {
     if (list.length === 0) return null;
     if (list.length === 1) return list[0];
@@ -265,28 +436,61 @@ function matchPaymentToPlayer(session, { memo }) {
       ? best[0]
       : null;
   };
-  const nameLength = player => normalizeText(player.name).length;
+  const nameLength = player => normalizeText(playerName(player)).length;
   const nameContains = (short, long) =>
-    ` ${normalizeText(long.name)} `.includes(` ${normalizeText(short.name)} `);
+    ` ${normalizeText(playerName(long))} `.includes(
+      ` ${normalizeText(playerName(short))} `
+    );
   const tokensOf = player =>
-    normalizeText(player.name)
+    normalizeText(playerName(player))
       .split(' ')
       .filter(token => token.length >= 3);
 
-  const jerseyNumbers = extractExplicitJerseyNumbers(memo);
+  const rawNormalized = normalizeText(memo);
+  const explicitIds = [
+    ...new Set(
+      [...rawNormalized.matchAll(/\bchiateam\s+(\d+)\b/g)].map(match =>
+        Number(match[1])
+      )
+    ),
+  ];
+  if (explicitIds.length > 1) {
+    return { status: 'review', reason: 'CONFLICTING_MATCH' };
+  }
+  if (explicitIds.length === 1) {
+    const playerId = explicitIds[0];
+    const matches = candidates.filter(entry => {
+      const entryId = Number(entry.playerId);
+      return Number.isSafeInteger(entryId) && entryId === playerId;
+    });
+    if (matches.length > 1) {
+      return { status: 'review', reason: 'CONFLICTING_MATCH' };
+    }
+    return matches.length === 1
+      ? resolve(matches[0])
+      : { status: 'review', reason: 'PLAYER_ID_NOT_FOUND' };
+  }
+
+  const cleanedMemo = cleanPaymentMemo(memo);
+  const normalizedMemo = ` ${cleanedMemo} `;
+  const memoTokens = cleanedMemo.split(' ').filter(Boolean);
+
+  const jerseyNumbers = extractExplicitJerseyNumbers(cleanedMemo);
   const jerseyCandidates = candidates.filter(
     player =>
       Number.isSafeInteger(player.number) &&
       jerseyNumbers.includes(player.number)
   );
+  const usernameCandidates = candidates.filter(player => {
+    const username = playerUsername(player);
+    return username && memoTokens.includes(username);
+  });
   const nameCandidates = candidates.filter(player => {
-    const name = normalizeText(player.name);
+    const name = normalizeText(playerName(player));
     return name && ` ${normalizedMemo} `.includes(` ${name} `);
   });
   const tokenCandidates = candidates.filter(player => {
-    const tokens = normalizeText(player.name)
-      .split(' ')
-      .filter(token => token.length >= 3);
+    const tokens = tokensOf(player);
     return (
       tokens.length > 0 &&
       tokens.every(token => ` ${normalizedMemo} `.includes(` ${token} `))
@@ -304,7 +508,7 @@ function matchPaymentToPlayer(session, { memo }) {
 
     const jerseyPlayer = jerseyCandidates[0];
     if (
-      [...nameCandidates, ...tokenCandidates].some(
+      [...usernameCandidates, ...nameCandidates, ...tokenCandidates].some(
         player => player.key !== jerseyPlayer.key
       )
     ) {
@@ -312,6 +516,13 @@ function matchPaymentToPlayer(session, { memo }) {
     }
 
     return resolve(jerseyPlayer);
+  }
+
+  if (usernameCandidates.length === 1) {
+    return resolve(usernameCandidates[0]);
+  }
+  if (usernameCandidates.length > 1) {
+    return { status: 'review', reason: 'AMBIGUOUS_NAME' };
   }
 
   if (nameCandidates.length > 0) {
@@ -490,7 +701,10 @@ module.exports = {
   buildFeeRowsFromState,
   buildPaymentChecklistText,
   buildQrRosterFromState,
+  cleanPaymentMemo,
   countPaidPlayers,
+  enrichPlayerRows,
+  hasChiateamKeyword,
   hasThreeTeamEntries,
   isPaymentSessionCurrent,
   createPaymentSession,
@@ -498,5 +712,7 @@ module.exports = {
   markPlayer,
   matchPaymentToPlayer,
   normalizeText,
+  normalizeUsername,
+  parseRosterIdentity,
   paymentProgress,
 };

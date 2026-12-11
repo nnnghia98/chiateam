@@ -65,6 +65,13 @@ function createIncomingPaymentWebhookService({
       };
     }
 
+    if (result.ignored) {
+      return {
+        statusCode: 200,
+        body: { ok: true, ignored: true },
+      };
+    }
+
     return {
       statusCode: 200,
       body: {

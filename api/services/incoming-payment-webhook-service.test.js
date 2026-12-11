@@ -148,3 +148,18 @@ test('webhook rejects malformed payloads with 400', async () => {
   assert.equal(result.statusCode, 400);
   assert.equal(result.body.ok, false);
 });
+
+test('webhook returns ignored for non-chiateam transfers', async () => {
+  const harness = createService({ result: { ignored: true } });
+
+  const result = await harness.service.handleWebhook({
+    headers: { authorization: `Bearer ${SECRET}` },
+    payload: { text: 'PS: +50,000 VND ND: personal transfer' },
+  });
+
+  assert.deepEqual(result, {
+    statusCode: 200,
+    body: { ok: true, ignored: true },
+  });
+  assert.equal(harness.calls.length, 1);
+});

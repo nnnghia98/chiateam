@@ -6,6 +6,8 @@ const AMOUNT_PATTERN =
   /([+-])\s*((?:\d{1,3}(?:[.,]\d{3})+|\d{4,}))\s*(?:vnd|[đd]|dong)?/i;
 const PREFIX_AMOUNT_PATTERN =
   /(?:ps|gd)\s*:\s*([+-])?\s*((?:\d{1,3}(?:[.,]\d{3})+|\d{4,}))/i;
+const TPBANK_AMOUNT_PATTERN =
+  /(?:^|\s)PS\s*:\s*([+-])?\s*((?:\d{1,3}(?:[.,]\d{3})+|\d{4,}))\s*(?:vnd|[đd]|dong)?/i;
 
 function normalizeAmount(raw) {
   const digits = String(raw ?? '').replace(/[.,\s]/g, '');
@@ -50,6 +52,108 @@ function extractAmount(text, structuredAmount) {
   return null;
 }
 
+function stripTpbankBalances(text) {
+  const balanceLabel =
+    /\b(?:SD(?:\s+KHA\s+DUNG)?|S[OỐ]\s*D[ƯU](?:\s*KH[ẢA]\s*D[ỤU]NG?)?)(?=\s*[:=]|\s|$)/i;
+  const fieldLine =
+    /^\s*(?:TK|PS|ND|GD|SO\s*GD|SD|S[OỐ]\s*D[ƯU])(?=\s*[:=]|\s|$)/i;
+  const lines = String(text).split(/\r?\n/);
+  const kept = [];
+  let redacting = false;
+
+  for (const line of lines) {
+    const label = line.match(balanceLabel);
+
+    if (redacting) {
+      if (!label && fieldLine.test(line)) {
+        redacting = false;
+        kept.push(line);
+      }
+      continue;
+    }
+
+    if (label) {
+      const before = line
+        .slice(0, label.index)
+        .replace(/[ \t]+$/g, '')
+        .trim();
+      if (before && fieldLine.test(before)) kept.push(before);
+      redacting = true;
+      continue;
+    }
+
+    kept.push(line);
+  }
+
+  return kept
+    .join('\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+function isTpbankNotification(text) {
+  return (
+    TPBANK_AMOUNT_PATTERN.test(text) ||
+    /(?:SO\s*GD|SD(?:\s+KHA\s+DUNG)?|S[OỐ]\s*D[ƯU](?:\s*KH[ẢA]\s*D[ỤU]NG?)?)(?=\s*[:=]|\s|$)/i.test(
+      text
+    )
+  );
+}
+
+function extractTpbankMemo(text) {
+  const start = text.match(/(?:^|\s)ND\s*:\s*/i);
+  if (!start) return null;
+
+  const rest = text.slice(start.index + start[0].length);
+  const cut = rest.search(/(?:^|\s)SO\s*GD\s*:/i);
+  const raw = cut >= 0 ? rest.slice(0, cut) : rest;
+
+  return raw
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s:|,-]+|[\s:|,-]+$/g, '')
+    .trim();
+}
+
+function parseTpbankNotification(text) {
+  const sanitized = stripTpbankBalances(text);
+  const amountMatch = sanitized.match(TPBANK_AMOUNT_PATTERN);
+
+  if (!amountMatch) {
+    return { ok: false, code: 'AMOUNT_NOT_FOUND' };
+  }
+
+  const amount = normalizeAmount(amountMatch[2]);
+  if (!amount) {
+    return { ok: false, code: 'AMOUNT_NOT_FOUND' };
+  }
+
+  if (amountMatch[1] === '-') {
+    return { ok: true, ignored: true, direction: 'outgoing' };
+  }
+
+  const memo = extractTpbankMemo(sanitized);
+  if (!memo) {
+    return { ok: false, code: 'MEMO_NOT_FOUND' };
+  }
+
+  const transactionId =
+    sanitized.match(/SO\s*GD\s*:\s*([A-Za-z0-9_-]+)/i)?.[1] || null;
+
+  return {
+    ok: true,
+    ignored: false,
+    direction: 'incoming',
+    amount,
+    memo,
+    rawText: sanitized,
+    ...(transactionId ? { transactionId } : {}),
+  };
+}
+
 function extractMemo(text, structuredContent) {
   if (structuredContent != null && String(structuredContent).trim()) {
     return String(structuredContent).trim();
@@ -86,6 +190,10 @@ function parseBankNotification(input = {}) {
 
   if (!text && !structuredContent && input.amount == null) {
     return { ok: false, code: 'EMPTY_NOTIFICATION' };
+  }
+
+  if (isTpbankNotification(text)) {
+    return parseTpbankNotification(text);
   }
 
   const extracted = extractAmount(text, input.amount);

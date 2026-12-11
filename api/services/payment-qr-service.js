@@ -1,9 +1,11 @@
 const {
   buildQrRosterFromState,
+  enrichPlayerRows,
   hasThreeTeamEntries,
   isPaymentSessionCurrent,
   matchPaymentToPlayer,
   normalizeText,
+  parseRosterIdentity,
 } = require('../../core/use-cases/management/payment-session');
 const {
   createVietQrPayload,
@@ -15,8 +17,9 @@ const { defaultPaymentRepository } = require('../routes/payments');
 const TRANSFER_NOTE_LIMIT = 25;
 
 function buildCaption({ player, amount, bank, note, partial }) {
+  const displayName = parseRosterIdentity(player.dbName || player.name).name;
   return [
-    `${player.team === 'HOME' ? '⚪' : '⚫'} ${player.name} • ${player.team}`,
+    `${player.team === 'HOME' ? '⚪' : '⚫'} ${displayName} • ${player.team}`,
     `${partial ? 'Còn phải đóng' : 'Số tiền'}: ${Number(amount).toLocaleString(
       'vi-VN'
     )} VND`,
@@ -30,12 +33,23 @@ function buildCaption({ player, amount, bank, note, partial }) {
 function createPaymentQrService({
   readBotStorage,
   paymentSessions = null,
+  getAllPlayers = async () => [],
   findActiveAccount = () => defaultPaymentRepository.findActiveAccount(),
   env = process.env,
   logger = console,
 } = {}) {
   if (typeof readBotStorage !== 'function') {
     throw new TypeError('Payment QR service requires readBotStorage.');
+  }
+
+  async function loadPlayers() {
+    try {
+      const players = await getAllPlayers();
+      return Array.isArray(players) ? players : [];
+    } catch (error) {
+      logger.warn('[payments] Could not load players for QR:', error.message);
+      return [];
+    }
   }
 
   async function resolveBank() {
@@ -88,17 +102,16 @@ function createPaymentQrService({
   }
 
   function createTransferNote(roster, player) {
-    const rawCandidates = [];
-    if (Number.isSafeInteger(player.number)) {
-      rawCandidates.push(`CT${player.number}`);
-      rawCandidates.push(`CT${player.number} ${player.name}`);
-    }
-    rawCandidates.push(player.name);
-    rawCandidates.push(`${player.name} ${player.key.toUpperCase()}`);
+    const identity = parseRosterIdentity(player.dbName || player.name);
+    const cleanName = normalizeTransferNote(identity.name, TRANSFER_NOTE_LIMIT);
+    const prefix =
+      player.playerId != null ? `CHIATEAM ${player.playerId}` : 'CHIATEAM';
+    const rawCandidates = [`${prefix} ${cleanName}`.trim(), prefix];
 
     for (const raw of rawCandidates) {
       const note = normalizeTransferNote(raw, TRANSFER_NOTE_LIMIT);
       if (!note) continue;
+      if (note.length > TRANSFER_NOTE_LIMIT) continue;
       if (noteMatches(note, roster, player)) return note;
     }
 
@@ -111,6 +124,7 @@ function createPaymentQrService({
     sessionId = null,
   } = {}) {
     const initialStorage = await readBotStorage();
+    const dbPlayers = await loadPlayers();
 
     if (hasThreeTeamEntries(initialStorage)) {
       return { ok: false, code: 'THREE_TEAM_UNSUPPORTED' };
@@ -172,6 +186,13 @@ function createPaymentQrService({
     let roster;
     let player;
 
+    if (currentSession && dbPlayers.length > 0) {
+      currentSession = {
+        ...currentSession,
+        players: enrichPlayerRows(currentSession.players, dbPlayers),
+      };
+    }
+
     if (!currentSession) {
       if (
         initialRoster.fingerprint !== rosterFingerprint ||
@@ -211,7 +232,10 @@ function createPaymentQrService({
             entry.team === initialPlayer.team
         ) || roster.players[initialIndex];
     } else {
-      roster = buildQrRosterFromState(storage);
+      roster = buildQrRosterFromState({
+        ...storage,
+        paymentSession: currentSession,
+      });
       if (roster.fingerprint !== rosterFingerprint) {
         return { ok: false, code: 'STALE_ROSTER' };
       }

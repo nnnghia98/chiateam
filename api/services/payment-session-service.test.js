@@ -2,6 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createPaymentSessionService } = require('./payment-session-service');
+const {
+  matchPaymentToPlayer,
+} = require('../../core/use-cases/management/payment-session');
 
 function createHarness({
   feeState,
@@ -65,6 +68,7 @@ function createHarness({
     pings,
     reviews,
     getSession: () => session,
+    getPlayers: () => players,
     setSession: value => {
       session = value;
     },
@@ -119,7 +123,7 @@ test('recordTransfer matches by name, cumulative partial and paid', async () => 
   await harness.service.startSession();
 
   const partial = await harness.service.recordTransfer({
-    memo: 'Alice chuyen tien',
+    memo: 'CHIATEAM Alice chuyen tien',
     amount: 100000,
     rawText: 'Alice 100000',
   });
@@ -129,7 +133,7 @@ test('recordTransfer matches by name, cumulative partial and paid', async () => 
   assert.equal(harness.pings.length, 1);
 
   const paid = await harness.service.recordTransfer({
-    memo: 'Alice phan con lai',
+    memo: 'CHIATEAM Alice phan con lai',
     amount: 210000,
     rawText: 'Alice 210000',
   });
@@ -158,14 +162,14 @@ test('recordTransfer matches accent-insensitive names and jersey numbers', async
   await harness.service.startSession();
 
   const byName = await harness.service.recordTransfer({
-    memo: 'NGUYEN VAN AN dong tien',
+    memo: 'CHIATEAM NGUYEN VAN AN dong tien',
     amount: 50000,
     rawText: 'name',
   });
   assert.equal(byName.player.name, 'Nguyễn Văn An');
 
   const byNumber = await harness.service.recordTransfer({
-    memo: 'so ao 8 chuyen khoan',
+    memo: 'CHIATEAM so ao 8 chuyen khoan',
     amount: 50000,
     rawText: 'number',
   });
@@ -191,12 +195,12 @@ test('ambiguous and unmatched transfers go to review without marking paid', asyn
   await harness.service.startSession();
 
   const ambiguous = await harness.service.recordTransfer({
-    memo: 'Nguyen Van',
+    memo: 'CHIATEAM Nguyen Van',
     amount: 50000,
     rawText: 'ambiguous',
   });
   const unmatched = await harness.service.recordTransfer({
-    memo: 'Someone Else',
+    memo: 'CHIATEAM Someone Else',
     amount: 70000,
     rawText: 'unmatched',
   });
@@ -214,7 +218,7 @@ test('duplicate event IDs do not double-record or re-notify', async () => {
   const harness = createHarness();
   await harness.service.startSession();
   const transfer = {
-    memo: 'Alice dong tien',
+    memo: 'CHIATEAM Alice dong tien',
     amount: 310000,
     rawText: 'dup',
   };
@@ -240,7 +244,7 @@ test('transfers without an active session are preserved for review', async () =>
   const harness = createHarness();
 
   const result = await harness.service.recordTransfer({
-    memo: 'Unknown payer',
+    memo: 'CHIATEAM Unknown payer',
     amount: 50000,
     rawText: 'no-session',
   });
@@ -268,7 +272,7 @@ test('manual mark, assign, and dismiss update the session', async () => {
   assert.equal(unpaid.session.players[0].status, 'unpaid');
 
   const review = await harness.service.recordTransfer({
-    memo: 'Unknown payer',
+    memo: 'CHIATEAM Unknown payer',
     amount: 50000,
     rawText: 'review',
   });
@@ -282,7 +286,7 @@ test('manual mark, assign, and dismiss update the session', async () => {
   assert.equal(assigned.session.players[0].status, 'partial');
 
   await harness.service.recordTransfer({
-    memo: 'Another unknown',
+    memo: 'CHIATEAM Another unknown',
     amount: 60000,
     rawText: 'review2',
   });
@@ -343,7 +347,7 @@ test('Telegram failures never roll back a recorded payment', async () => {
 
   await service.startSession();
   const result = await service.recordTransfer({
-    memo: 'Alice',
+    memo: 'CHIATEAM Alice',
     amount: 100000,
     rawText: 'Alice 100000',
   });
@@ -362,7 +366,7 @@ test('dates and bare numbers never override an explicit payer name', async () =>
   await harness.service.startSession();
 
   const result = await harness.service.recordTransfer({
-    memo: 'Bob tien san ngay 10/12/2026',
+    memo: 'CHIATEAM Bob tien san ngay 10/12/2026',
     amount: 50000,
     rawText: 'Bob date',
   });
@@ -380,7 +384,7 @@ test('explicit conflicting jersey and name go to review', async () => {
   await harness.service.startSession();
 
   const result = await harness.service.recordTransfer({
-    memo: 'Bob thanh toan so ao 10',
+    memo: 'CHIATEAM Bob thanh toan so ao 10',
     amount: 50000,
     rawText: 'conflict',
   });
@@ -395,7 +399,7 @@ test('refreshing preserves paid amounts and invalidates old callbacks', async ()
   const alice = first.session.players.find(player => player.name === 'Alice');
 
   await harness.service.recordTransfer({
-    memo: 'Alice dong truoc',
+    memo: 'CHIATEAM Alice dong truoc',
     amount: 100000,
     rawText: 'partial',
   });
@@ -429,7 +433,7 @@ test('content dedup still applies when the caller sends different event IDs', as
   const harness = createHarness();
   await harness.service.startSession();
   const transfer = {
-    memo: 'Alice dong tien',
+    memo: 'CHIATEAM Alice dong tien',
     amount: 310000,
     rawText: 'same content',
   };
@@ -471,7 +475,7 @@ test('a delayed checklist write cannot resurrect a reset session', async () => {
   await harness.service.startSession();
 
   const pending = harness.service.recordTransfer({
-    memo: 'Alice dong tien',
+    memo: 'CHIATEAM Alice dong tien',
     amount: 310000,
     rawText: 'delayed',
   });
@@ -515,7 +519,7 @@ test('a paid longer name is not bypassed for a shorter overlapping player', asyn
     true
   );
   const result = await harness.service.recordTransfer({
-    memo: 'Tran An dong tien',
+    memo: 'CHIATEAM Tran An dong tien',
     amount: 25000,
     rawText: 'overlap',
   });
@@ -556,7 +560,7 @@ test('two disjoint named players in one memo stay ambiguous', async () => {
   await harness.service.startSession();
 
   const result = await harness.service.recordTransfer({
-    memo: 'Alice va Bob dong tien',
+    memo: 'CHIATEAM Alice va Bob dong tien',
     amount: 100000,
     rawText: 'disjoint',
   });
@@ -568,4 +572,214 @@ test('two disjoint named players in one memo stay ambiguous', async () => {
     current.players.every(player => player.paidAmount === 0),
     true
   );
+});
+
+test('links fee rows to real DB player ids and leaves guests unlinked', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 200000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['1', { name: 'Minh Tran (@minhtran)' }]],
+      teamB: [['2', { name: 'Guest Player' }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+    players: [
+      {
+        id: 42,
+        user_id: 'tg-42',
+        name: 'Minh Tran',
+        username: 'minhtran',
+        number: 9,
+      },
+    ],
+  });
+
+  const started = await harness.service.startSession();
+  const linked = started.session.players.find(
+    player => player.name === 'Minh Tran (@minhtran)'
+  );
+  const guest = started.session.players.find(
+    player => player.name === 'Guest Player'
+  );
+
+  assert.equal(linked.playerId, 42);
+  assert.equal(linked.userId, 'tg-42');
+  assert.equal(linked.username, 'minhtran');
+  assert.equal(linked.dbName, 'Minh Tran');
+  assert.equal(linked.number, 9);
+  assert.equal(guest.playerId, null);
+  assert.equal(guest.userId, null);
+  assert.equal(guest.username, null);
+  assert.equal(guest.dbName, null);
+  assert.equal(guest.number, null);
+});
+
+test('ignores transfers without the chiateam keyword', async () => {
+  const harness = createHarness();
+  await harness.service.startSession();
+
+  const result = await harness.service.recordTransfer({
+    memo: 'Alice chuyen tien',
+    amount: 100000,
+    rawText: 'personal transfer',
+  });
+
+  assert.deepEqual(result, { ok: true, ignored: true });
+  assert.equal(harness.reviews.length, 0);
+  assert.equal(harness.pings.length, 0);
+  assert.equal(
+    harness.getSession().players.find(player => player.name === 'Alice')
+      .paidAmount,
+    0
+  );
+});
+
+test('chiateam matching uses player id, username and word-order names', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 300000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['1', { name: 'Minh Tran (@minhtran)' }]],
+      teamB: [['2', { name: 'Tien' }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+    players: [
+      {
+        id: 42,
+        user_id: 'tg-42',
+        name: 'Minh Tran',
+        username: 'minhtran',
+        number: 9,
+      },
+    ],
+  });
+  await harness.service.startSession();
+
+  const byId = await harness.service.recordTransfer({
+    memo: 'CHIATEAM 42',
+    amount: 50000,
+    rawText: 'by id',
+  });
+  const byUsername = await harness.service.recordTransfer({
+    memo: 'CHIATEAM @minhtran FT240123456',
+    amount: 50000,
+    rawText: 'by username',
+  });
+  const byWordOrder = await harness.service.recordTransfer({
+    memo: 'CHIATEAM MINH TRAN',
+    amount: 50000,
+    rawText: 'by word order',
+  });
+  const fillerOnly = await harness.service.recordTransfer({
+    memo: 'CHIATEAM chuyen tien',
+    amount: 50000,
+    rawText: 'filler',
+  });
+
+  assert.equal(byId.player.playerId, 42);
+  assert.equal(byUsername.player.playerId, 42);
+  assert.equal(byWordOrder.player.playerId, 42);
+  assert.equal(fillerOnly.review, true);
+  assert.equal(
+    harness.getSession().players.find(player => player.name === 'Tien')
+      .paidAmount,
+    0
+  );
+});
+
+test('transactionId from the parser deduplicates transfers without eventId', async () => {
+  const harness = createHarness();
+  await harness.service.startSession();
+
+  const first = await harness.service.recordTransfer(
+    {
+      memo: 'CHIATEAM Alice',
+      amount: 100000,
+      rawText: 'first raw',
+      transactionId: '215ITC1263451897',
+    },
+    {}
+  );
+  const second = await harness.service.recordTransfer(
+    {
+      memo: 'CHIATEAM Alice changed memo',
+      amount: 100000,
+      rawText: 'second raw',
+      transactionId: '215ITC1263451897',
+    },
+    {}
+  );
+
+  assert.equal(first.matched, true);
+  assert.equal(second.duplicate, true);
+});
+
+test('an established playerId is never overwritten by a new matching name', async () => {
+  const harness = createHarness({
+    players: [
+      {
+        id: 42,
+        user_id: 'tg-42',
+        name: 'Alice',
+        username: 'alice',
+        number: 10,
+      },
+    ],
+  });
+  await harness.service.startSession();
+
+  harness.getPlayers().splice(0, 1, {
+    id: 43,
+    user_id: 'tg-43',
+    name: 'Alice',
+    username: 'alice',
+    number: 11,
+  });
+  const result = await harness.service.recordTransfer({
+    memo: 'CHIATEAM 42 Alice',
+    amount: 50000,
+    rawText: 'replacement row',
+  });
+
+  assert.equal(result.player.playerId, 42);
+  assert.equal(
+    harness.getSession().players.find(player => player.name === 'Alice')
+      .playerId,
+    42
+  );
+});
+
+test('explicit CHIATEAM ids must resolve exactly one roster player', () => {
+  const base = {
+    key: 'p1',
+    name: 'Alice',
+    team: 'HOME',
+    expectedAmount: 100000,
+    paidAmount: 0,
+    status: 'unpaid',
+  };
+  const conflictingIds = matchPaymentToPlayer(
+    { players: [{ ...base, playerId: 42 }] },
+    { memo: 'CHIATEAM 42 CHIATEAM 43' }
+  );
+  const duplicateRoster = matchPaymentToPlayer(
+    {
+      players: [
+        { ...base, key: 'p1', playerId: 42 },
+        { ...base, key: 'p2', playerId: 42 },
+      ],
+    },
+    { memo: 'CHIATEAM 42' }
+  );
+
+  assert.equal(conflictingIds.status, 'review');
+  assert.equal(conflictingIds.reason, 'CONFLICTING_MATCH');
+  assert.equal(duplicateRoster.status, 'review');
+  assert.equal(duplicateRoster.reason, 'CONFLICTING_MATCH');
 });

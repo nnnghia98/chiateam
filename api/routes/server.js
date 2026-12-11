@@ -91,6 +91,7 @@ const defaultIncomingPaymentWebhookService =
 const defaultPaymentQrService = createPaymentQrService({
   readBotStorage,
   paymentSessions: defaultPaymentSessionService,
+  getAllPlayers,
   findActiveAccount: () => defaultPaymentRepository.findActiveAccount(),
 });
 const {
