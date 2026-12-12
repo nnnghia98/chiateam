@@ -73,7 +73,9 @@ function createPaymentSessionService({
   readBotStorage,
   updatePaymentSession,
   getAllPlayers = async () => [],
+  getZaloUsers = async () => [],
   notifier = null,
+  zaloNotifier = null,
   now = () => new Date(),
   logger = console,
 } = {}) {
@@ -95,6 +97,16 @@ function createPaymentSessionService({
       return Array.isArray(players) ? players : [];
     } catch (error) {
       logger.warn('[payments] Could not load players:', error.message);
+      return [];
+    }
+  }
+
+  async function loadZaloUsers() {
+    try {
+      const users = await getZaloUsers();
+      return Array.isArray(users) ? users : [];
+    } catch (error) {
+      logger.warn('[payments] Could not load Zalo users:', error.message);
       return [];
     }
   }
@@ -144,8 +156,12 @@ function createPaymentSessionService({
     }
 
     const dbPlayers = await loadPlayers();
+    const zaloUsers = await loadZaloUsers();
     const matchDate = getThursdayDate(now());
-    const rows = enrichPlayerRows(feeRows, dbPlayers);
+    const rows = enrichPlayerRows(feeRows, dbPlayers, {
+      zaloUsers,
+      activeVote: storage.activeVote,
+    });
     const fresh = createPaymentSession({
       feeRows: rows,
       matchDate,
@@ -225,6 +241,7 @@ function createPaymentSessionService({
 
   async function ensureSessionForQr({ chatId = null, threadId = null } = {}) {
     const dbPlayers = await loadPlayers();
+    const zaloUsers = await loadZaloUsers();
     const matchDate = getThursdayDate(now());
     const saved = await updatePaymentSession((current, storage) => {
       if (hasThreeTeamEntries(storage)) {
@@ -252,7 +269,10 @@ function createPaymentSessionService({
         };
       }
 
-      const rows = enrichPlayerRows(feeRows, dbPlayers);
+      const rows = enrichPlayerRows(feeRows, dbPlayers, {
+        zaloUsers,
+        activeVote: storage.activeVote,
+      });
       const fresh = createPaymentSession({
         feeRows: rows,
         matchDate,
@@ -294,12 +314,16 @@ function createPaymentSessionService({
       ? `event:${resolvedEventId}`
       : null;
     const dbPlayers = await loadPlayers();
+    const zaloUsers = await loadZaloUsers();
     const receivedAtMs = Date.parse(receivedAt || '') || now().getTime();
 
-    const saved = await updatePaymentSession(current => {
+    const saved = await updatePaymentSession((current, storage) => {
       const session = current || createReviewSession(now);
       if (Array.isArray(session.players) && session.players.length > 0) {
-        session.players = enrichPlayerRows(session.players, dbPlayers);
+        session.players = enrichPlayerRows(session.players, dbPlayers, {
+          zaloUsers,
+          activeVote: storage?.activeVote,
+        });
       }
       const processed = Array.isArray(session.processed)
         ? session.processed
@@ -423,6 +447,20 @@ function createPaymentSessionService({
           '[payments] Telegram payment notice failed:',
           error.message
         );
+      }
+
+      try {
+        await zaloNotifier?.notifyPayment({
+          session,
+          player: result.player,
+          amount: parsed.amount,
+          excess: Math.max(
+            result.player.paidAmount - result.player.expectedAmount,
+            0
+          ),
+        });
+      } catch (error) {
+        logger.error('[payments] Zalo payment notice failed:', error.message);
       }
     } else if (result.review) {
       try {

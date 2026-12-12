@@ -42,6 +42,7 @@ const helpGroups = [
       ['team', '/team — Xem đội hình 2 đội\n/team 3 — Xem đội hình 3 đội'],
     ],
   ],
+  ['Thanh toán', [['qr', '/qr — Lấy mã QR đóng tiền của bạn']]],
   [
     'Thông báo',
     [

@@ -27,10 +27,14 @@ function createService({
   account = null,
   env = {},
   getAllPlayers = async () => [],
+  getZaloUsers = async () => [],
+  zaloImageStorageService = null,
 } = {}) {
   return createPaymentQrService({
     readBotStorage: async () => state,
     getAllPlayers,
+    getZaloUsers,
+    zaloImageStorageService,
     paymentSessions: {
       async ensureSessionForQr() {
         const session = createPaymentSession({
@@ -194,7 +198,7 @@ test('paid player returns ALREADY_PAID and stale roster is rejected', async () =
   assert.equal(stale.code, 'STALE_ROSTER');
 });
 
-function createInMemorySessions(state, dbPlayers = []) {
+function createInMemorySessions(state, dbPlayers = [], zaloUsers = []) {
   const updatePaymentSession = async mutator => {
     const outcome = await mutator(state.paymentSession, state);
     state.paymentSession =
@@ -208,6 +212,7 @@ function createInMemorySessions(state, dbPlayers = []) {
     readBotStorage: async () => state,
     updatePaymentSession,
     getAllPlayers: async () => dbPlayers,
+    getZaloUsers: async () => zaloUsers,
     notifier: null,
     now: () => new Date('2026-08-06T12:00:00.000Z'),
   });
@@ -534,4 +539,317 @@ test('a long registered name never cuts the CHIATEAM player id', async () => {
   assert.equal(result.ok, true);
   assert.match(result.transferNote, /^CHIATEAM 42 /);
   assert.equal(result.transferNote.length, 25);
+});
+
+test('Zalo QR notes use a deterministic token and only resolve the linked user', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [['1', { name: 'Minh Tran' }]],
+    teamB: [['2', { name: 'An Nguyen' }]],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Minh Tran',
+          team: 'HOME',
+          zaloUserId: 'zalo-abc123',
+          zaloChatId: 'zalo-chat-1',
+          zaloDisplayName: 'Minh Tran',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+        {
+          key: 'p2d4e5f',
+          name: 'An Nguyen',
+          team: 'AWAY',
+          zaloUserId: 'zalo-xyz999',
+          zaloChatId: 'zalo-chat-2',
+          zaloDisplayName: 'An Nguyen',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const uploads = [];
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+    zaloImageStorageService: {
+      async uploadImage(payload) {
+        uploads.push(payload);
+        return { photoUrl: 'https://cdn.example/qr.png' };
+      },
+    },
+  });
+  const roster = buildQrRosterFromState(state);
+  const minh = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'p1a2b3c',
+    sessionId: 'abc123',
+  });
+  const zalo = await service.resolveZaloQr({
+    zaloUserId: 'zalo-abc123',
+    zaloDisplayName: 'Minh Tran',
+    uploadPhoto: true,
+  });
+  const other = await service.resolveZaloQr({
+    zaloUserId: 'zalo-other',
+    zaloDisplayName: 'Minh Tran',
+  });
+
+  assert.match(minh.transferNote, /^CHIATEAM ZABC123 /);
+  assert.match(zalo.transferNote, /^CHIATEAM ZABC123 /);
+  assert.equal(zalo.photoUrl, 'https://cdn.example/qr.png');
+  assert.equal(uploads.length, 1);
+  assert.equal(other.code, 'PLAYER_NOT_FOUND');
+  assert.match(zalo.caption, /Số tiền:/);
+  assert.match(zalo.caption, /Nội dung CK:/);
+});
+
+test('Zalo QR returns metadata with null photoUrl when upload fails', async () => {
+  const state = {
+    ...BASE_STATE,
+    tiensan: 150000,
+    teamA: [['1', { name: 'Minh Tran' }]],
+    teamB: [],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Minh Tran',
+          team: 'HOME',
+          zaloUserId: 'zalo-abc123',
+          zaloDisplayName: 'Minh Tran',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+    zaloImageStorageService: {
+      async uploadImage() {
+        throw new Error('upload failed');
+      },
+    },
+  });
+
+  const result = await service.resolveZaloQr({
+    zaloUserId: 'zalo-abc123',
+    uploadPhoto: true,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.photoUrl, null);
+  assert.match(result.caption, /Nội dung CK:/);
+});
+
+test('Zalo QR before a session initializes with the real Zalo identity', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [['1', { name: 'Minh Tran' }]],
+    paymentSession: null,
+    activeVote: {
+      question: 'Đá không?',
+      options: ['0', '1'],
+      votes: {
+        'zalo-abc123': {
+          name: 'Minh Tran',
+          platform: 'zalo',
+          choice: '1',
+        },
+      },
+    },
+  };
+  const zaloUsers = [
+    {
+      userId: 'zalo-abc123',
+      chatId: 'zalo-chat-1',
+      displayName: 'Minh Tran',
+    },
+  ];
+  const { paymentSessions } = createInMemorySessions(state, [], zaloUsers);
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    getZaloUsers: async () => zaloUsers,
+    findActiveAccount: async () => ({
+      bankBin: '970406',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    }),
+  });
+
+  const result = await service.resolveZaloQr({
+    zaloUserId: 'zalo-abc123',
+    zaloDisplayName: 'Minh Tran',
+  });
+
+  assert.equal(result.ok, true);
+  assert.match(result.transferNote, /^CHIATEAM ZABC123 /);
+  assert.equal(state.paymentSession.players[0].zaloUserId, 'zalo-abc123');
+});
+
+test('Zalo display-name spoofing cannot fetch an unlinked player QR', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [['1', { name: 'Bob' }]],
+    teamB: [],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Bob',
+          team: 'HOME',
+          expectedAmount: 300000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+    getZaloUsers: async () => [
+      {
+        userId: 'zalo-attacker',
+        chatId: 'zalo-attacker-chat',
+        displayName: 'Bob',
+      },
+    ],
+  });
+
+  const result = await service.resolveZaloQr({
+    zaloUserId: 'zalo-attacker',
+    zaloDisplayName: 'Bob',
+  });
+
+  assert.equal(result.code, 'PLAYER_NOT_FOUND');
+});
+
+test('Zalo QR rechecks paid status after the bank lookup', async () => {
+  const state = {
+    ...BASE_STATE,
+    tiensan: 300000,
+    teamA: [['1', { name: 'Minh Tran' }]],
+    teamB: [],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Minh Tran',
+          team: 'HOME',
+          zaloUserId: 'zalo-abc123',
+          zaloDisplayName: 'Minh Tran',
+          expectedAmount: 300000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const { paymentSessions } = createInMemorySessions(state);
+  let releaseBank;
+  const bankGate = new Promise(resolve => {
+    releaseBank = resolve;
+  });
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    findActiveAccount: async () => {
+      await bankGate;
+      return {
+        bankBin: '970406',
+        accountNumber: '0123456789',
+        accountName: 'CHIATEAM',
+      };
+    },
+  });
+  const pending = service.resolveZaloQr({
+    zaloUserId: 'zalo-abc123',
+  });
+
+  await paymentSessions.markPlayerPaid('abc123', 'p1a2b3c', true);
+  releaseBank();
+  const result = await pending;
+
+  assert.equal(result.code, 'ALREADY_PAID');
+});
+
+test('Zalo QR rechecks three-team state after the bank lookup', async () => {
+  const state = {
+    ...BASE_STATE,
+    tiensan: 300000,
+    teamA: [['1', { name: 'Minh Tran' }]],
+    teamB: [],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Minh Tran',
+          team: 'HOME',
+          zaloUserId: 'zalo-abc123',
+          zaloDisplayName: 'Minh Tran',
+          expectedAmount: 300000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const { paymentSessions } = createInMemorySessions(state);
+  let releaseBank;
+  const bankGate = new Promise(resolve => {
+    releaseBank = resolve;
+  });
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    findActiveAccount: async () => {
+      await bankGate;
+      return {
+        bankBin: '970406',
+        accountNumber: '0123456789',
+        accountName: 'CHIATEAM',
+      };
+    },
+  });
+  const pending = service.resolveZaloQr({
+    zaloUserId: 'zalo-abc123',
+  });
+
+  state.team3A = [['9', { name: 'Extra' }]];
+  releaseBank();
+  const result = await pending;
+
+  assert.equal(result.code, 'THREE_TEAM_UNSUPPORTED');
 });

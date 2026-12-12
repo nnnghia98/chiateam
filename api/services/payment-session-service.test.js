@@ -9,11 +9,15 @@ const {
 function createHarness({
   feeState,
   players = [],
+  zaloUsers = [],
+  activeVote = null,
   notifier: customNotifier,
+  zaloNotifier: customZaloNotifier,
 } = {}) {
   let session = null;
   const pings = [];
   const reviews = [];
+  const zaloPings = [];
   let checklistId = 100;
 
   const storage = {
@@ -28,6 +32,7 @@ function createHarness({
       team3C: [],
     }),
     paymentSession: null,
+    activeVote,
   };
   const notifier = customNotifier || {
     async notifyPayment(payload) {
@@ -42,6 +47,11 @@ function createHarness({
         threadId: '10',
         messageId: checklistId++,
       };
+    },
+  };
+  const zaloNotifier = customZaloNotifier || {
+    async notifyPayment(payload) {
+      zaloPings.push(payload);
     },
   };
   const service = createPaymentSessionService({
@@ -59,7 +69,11 @@ function createHarness({
     async getAllPlayers() {
       return players;
     },
+    async getZaloUsers() {
+      return zaloUsers;
+    },
     notifier,
+    zaloNotifier,
     now: () => new Date('2026-08-06T12:00:00.000Z'),
   });
 
@@ -67,8 +81,10 @@ function createHarness({
     service,
     pings,
     reviews,
+    zaloPings,
     getSession: () => session,
     getPlayers: () => players,
+    getZaloUsers: () => zaloUsers,
     setSession: value => {
       session = value;
     },
@@ -782,4 +798,199 @@ test('explicit CHIATEAM ids must resolve exactly one roster player', () => {
   assert.equal(conflictingIds.reason, 'CONFLICTING_MATCH');
   assert.equal(duplicateRoster.status, 'review');
   assert.equal(duplicateRoster.reason, 'CONFLICTING_MATCH');
+});
+
+test('links Zalo voters and subscribers without fabricating IDs', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 200000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['1', { name: 'Minh Tran' }]],
+      teamB: [['2', { name: 'An Nguyen' }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+    zaloUsers: [
+      {
+        userId: 'zalo-001',
+        chatId: 'zalo-chat-001',
+        displayName: 'Minh Tran',
+      },
+    ],
+    activeVote: {
+      question: 'Đá không?',
+      options: ['0', '1'],
+      votes: {
+        'zalo-001': {
+          name: 'Minh Tran',
+          platform: 'zalo',
+          choice: '1',
+        },
+        'zalo-002': {
+          name: 'An Nguyen',
+          platform: 'zalo',
+          choice: '1',
+        },
+      },
+    },
+  });
+
+  const started = await harness.service.startSession();
+  const minh = started.session.players.find(
+    player => player.name === 'Minh Tran'
+  );
+  const an = started.session.players.find(
+    player => player.name === 'An Nguyen'
+  );
+
+  assert.equal(minh.zaloUserId, 'zalo-001');
+  assert.equal(minh.zaloChatId, 'zalo-chat-001');
+  assert.equal(minh.zaloDisplayName, 'Minh Tran');
+  assert.equal(an.zaloUserId, 'zalo-002');
+  assert.equal(an.zaloChatId, null);
+  assert.equal(an.zaloDisplayName, 'An Nguyen');
+});
+
+test('sends a Zalo direct confirmation for a matched linked player', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 200000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['1', { name: 'Minh Tran' }]],
+      teamB: [],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+    zaloUsers: [
+      {
+        userId: 'zalo-001',
+        chatId: 'zalo-chat-001',
+        displayName: 'Minh Tran',
+      },
+    ],
+    activeVote: {
+      question: 'Đá không?',
+      options: ['0', '1'],
+      votes: {
+        'zalo-001': {
+          name: 'Minh Tran',
+          platform: 'zalo',
+          choice: '1',
+        },
+      },
+    },
+  });
+
+  await harness.service.startSession();
+  const result = await harness.service.recordTransfer({
+    memo: 'CHIATEAM Minh Tran dong tien',
+    amount: 200000,
+    rawText: 'zalo payment',
+  });
+
+  assert.equal(result.matched, true);
+  assert.equal(harness.pings.length, 1);
+  assert.equal(harness.zaloPings.length, 1);
+  assert.equal(harness.zaloPings[0].player.zaloUserId, 'zalo-001');
+  assert.equal(harness.zaloPings[0].player.zaloChatId, 'zalo-chat-001');
+  assert.equal(harness.zaloPings[0].amount, 200000);
+});
+
+test('a Zalo notification failure never blocks the payment or Telegram notice', async () => {
+  const harness = createHarness({
+    zaloNotifier: {
+      async notifyPayment() {
+        throw new Error('zalo down');
+      },
+    },
+  });
+
+  await harness.service.startSession();
+  const result = await harness.service.recordTransfer({
+    memo: 'CHIATEAM Alice dong tien',
+    amount: 100000,
+    rawText: 'zalo failure',
+  });
+
+  assert.equal(result.matched, true);
+  assert.equal(result.player.paidAmount, 100000);
+  assert.equal(harness.pings.length, 1);
+});
+
+test('an established zaloUserId is never overwritten by a later subscriber row', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 100000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['1', { name: 'Minh Tran' }]],
+      teamB: [],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+    zaloUsers: [
+      {
+        userId: 'zalo-001',
+        chatId: 'zalo-chat-001',
+        displayName: 'Minh Tran',
+      },
+    ],
+    activeVote: {
+      question: 'Đá không?',
+      options: ['0', '1'],
+      votes: {
+        'zalo-001': {
+          name: 'Minh Tran',
+          platform: 'zalo',
+          choice: '1',
+        },
+      },
+    },
+  });
+  await harness.service.startSession();
+
+  harness.getZaloUsers().splice(0, 1, {
+    userId: 'zalo-999',
+    chatId: 'zalo-chat-999',
+    displayName: 'Minh Tran',
+  });
+  const result = await harness.service.recordTransfer({
+    memo: 'CHIATEAM Minh Tran',
+    amount: 100000,
+    rawText: 'zalo replacement',
+  });
+
+  assert.equal(result.player.zaloUserId, 'zalo-001');
+});
+
+test('a subscriber display name alone cannot link an unlinked roster row', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 100000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['1', { name: 'Bob' }]],
+      teamB: [],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+    zaloUsers: [
+      {
+        userId: 'zalo-attacker',
+        chatId: 'zalo-attacker-chat',
+        displayName: 'Bob',
+      },
+    ],
+  });
+
+  const started = await harness.service.startSession();
+
+  assert.equal(started.session.players[0].zaloUserId, null);
+  assert.equal(started.session.players[0].zaloChatId, null);
 });

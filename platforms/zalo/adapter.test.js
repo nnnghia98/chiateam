@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
 const {
+  createPhotoResult,
   createRichTextResult,
   createTextResult,
 } = require('../../core/contracts/command-result');
@@ -16,11 +17,19 @@ class MockZaloClient extends EventEmitter {
   constructor() {
     super();
     this.sentMessages = [];
+    this.sentPhotos = [];
+    this.photoError = null;
   }
 
   async sendMessage(chatId, text, options) {
     this.sentMessages.push({ chatId, text, options });
     return { message_id: `sent-${this.sentMessages.length}` };
+  }
+
+  async sendPhoto(chatId, photoUrl, options) {
+    if (this.photoError) throw this.photoError;
+    this.sentPhotos.push({ chatId, photoUrl, options });
+    return { message_id: `photo-${this.sentPhotos.length}` };
   }
 }
 
@@ -384,4 +393,82 @@ test('a failed automatic greeting does not stop the first command', async () => 
   assert.deepEqual(errors, ['Zalo greeting failed.']);
   await adapter.handleUpdate(createUpdate('hello', { messageId: 'later' }));
   assert.equal(attempts, 2);
+});
+
+test('Zalo adapter sends a QR photo with caption and falls back to text', async () => {
+  const client = new MockZaloClient();
+  const adapter = createZaloAdapter({
+    client,
+    router: {
+      async run() {
+        return {
+          handled: true,
+          result: createPhotoResult(
+            'Số tiền: 50.000 VND\nNội dung CK: CHIATEAM ZABC123 MINH',
+            'https://cdn.example/vietqr.png'
+          ),
+        };
+      },
+    },
+  });
+
+  await adapter.handleUpdate(createUpdate('/qr'));
+  assert.equal(client.sentPhotos.length, 1);
+  assert.equal(client.sentPhotos[0].photoUrl, 'https://cdn.example/vietqr.png');
+  assert.match(client.sentPhotos[0].options.caption, /Nội dung CK/);
+  assert.equal(client.sentMessages.length, 0);
+
+  client.photoError = new Error('photo failed');
+  await adapter.handleUpdate(createUpdate('/qr', { messageId: 'message-2' }));
+  assert.equal(client.sentMessages.length, 1);
+  assert.match(client.sentMessages[0].text, /Nội dung CK/);
+});
+
+test('Zalo adapter sends direct messages to any chat in chunks', async () => {
+  const client = new MockZaloClient();
+  const adapter = createZaloAdapter({
+    client,
+    router: { run: async () => ({ handled: false }) },
+  });
+
+  const results = await adapter.sendDirectMessage(
+    ' chat-42 ',
+    `${'A'.repeat(1999)}\nB`,
+    { parse_mode: 'markdown' }
+  );
+
+  assert.deepEqual(
+    client.sentMessages.map(message => ({
+      chatId: message.chatId,
+      text: message.text,
+      options: message.options,
+    })),
+    [
+      {
+        chatId: 'chat-42',
+        text: `${'A'.repeat(1999)}\n`,
+        options: { parse_mode: 'markdown' },
+      },
+      { chatId: 'chat-42', text: 'B', options: { parse_mode: 'markdown' } },
+    ]
+  );
+  assert.equal(results.length, 2);
+});
+
+test('Zalo adapter rejects invalid direct messages', async () => {
+  const client = new MockZaloClient();
+  const adapter = createZaloAdapter({
+    client,
+    router: { run: async () => ({ handled: false }) },
+  });
+
+  await assert.rejects(
+    () => adapter.sendDirectMessage('', 'hello'),
+    /requires a chat ID/
+  );
+  await assert.rejects(
+    () => adapter.sendDirectMessage('chat-1', '   '),
+    /text is required/
+  );
+  assert.equal(client.sentMessages.length, 0);
 });

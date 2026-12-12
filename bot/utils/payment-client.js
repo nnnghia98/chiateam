@@ -40,6 +40,14 @@ function createPaymentClient({ request = requestJson } = {}) {
         sessionId,
       });
     },
+    async zaloQr({ zaloUserId, zaloDisplayName, uploadPhoto = true }) {
+      return call({
+        action: 'zalo-qr',
+        zaloUserId,
+        zaloDisplayName,
+        uploadPhoto,
+      });
+    },
     async mark(sessionId, playerKey, paid) {
       return call({ action: 'mark', sessionId, playerKey, paid });
     },

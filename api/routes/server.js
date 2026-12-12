@@ -76,13 +76,33 @@ const {
 const {
   createPaymentTelegramNotifier,
 } = require('../services/payment-telegram-notifier');
+const {
+  createPaymentZaloNotifier,
+} = require('../services/payment-zalo-notifier');
 const { createPaymentQrService } = require('../services/payment-qr-service');
 const { defaultPaymentRepository } = require('../routes/payments');
+const { createZaloAnnouncementRepository } = require('./zalo-announcements');
+const defaultZaloAnnouncementRepository = createZaloAnnouncementRepository();
+const defaultZaloImageStorageService = createZaloImageStorageService();
+async function getZaloUsers() {
+  try {
+    const result = await defaultZaloAnnouncementRepository.listSubscribers({
+      page: 1,
+      pageSize: 10000,
+      includeUnsubscribed: true,
+    });
+    return Array.isArray(result?.subscribers) ? result.subscribers : [];
+  } catch {
+    return [];
+  }
+}
 const defaultPaymentSessionService = createPaymentSessionService({
   readBotStorage,
   updatePaymentSession,
   getAllPlayers,
+  getZaloUsers,
   notifier: createPaymentTelegramNotifier(),
+  zaloNotifier: createPaymentZaloNotifier(),
 });
 const defaultIncomingPaymentWebhookService =
   createIncomingPaymentWebhookService({
@@ -92,6 +112,8 @@ const defaultPaymentQrService = createPaymentQrService({
   readBotStorage,
   paymentSessions: defaultPaymentSessionService,
   getAllPlayers,
+  getZaloUsers,
+  zaloImageStorageService: defaultZaloImageStorageService,
   findActiveAccount: () => defaultPaymentRepository.findActiveAccount(),
 });
 const {
@@ -99,7 +121,6 @@ const {
   createZaloAnnouncementService,
 } = require('../services/zalo-announcement-service');
 const defaultZaloAnnouncementService = createZaloAnnouncementService();
-const defaultZaloImageStorageService = createZaloImageStorageService();
 const {
   createZaloGreetingService,
 } = require('../services/zalo-greeting-service');
@@ -2081,6 +2102,34 @@ function createUiApiServer({
             return sendJson(
               res,
               qr.code === 'PLAYER_NOT_FOUND' ? 404 : 409,
+              { ok: false, error: qr.code },
+              headers
+            );
+          }
+          return sendJson(res, 200, { ok: true, qr }, headers);
+        }
+
+        if (action === 'zalo-qr') {
+          const qr = await paymentQrService.resolveZaloQr({
+            zaloUserId: payload.zaloUserId,
+            zaloDisplayName: payload.zaloDisplayName,
+            uploadPhoto: payload.uploadPhoto !== false,
+          });
+
+          if (!qr.ok && qr.code === 'ALREADY_PAID') {
+            return sendJson(
+              res,
+              200,
+              { ok: true, alreadyPaid: true, player: qr.player },
+              headers
+            );
+          }
+          if (!qr.ok) {
+            return sendJson(
+              res,
+              ['ZALO_NOT_LINKED', 'PLAYER_NOT_FOUND'].includes(qr.code)
+                ? 404
+                : 409,
               { ok: false, error: qr.code },
               headers
             );

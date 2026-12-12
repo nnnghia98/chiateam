@@ -244,3 +244,43 @@ test('payment QR action returns a QR target and paid notice', async t => {
   assert.equal((await paid.json()).alreadyPaid, true);
   assert.equal(calls.length, 2);
 });
+
+test('Zalo QR action resolves only the requesting Zalo user', async t => {
+  const calls = [];
+  const baseUrl = await startServer(t, {
+    paymentQrService: {
+      async resolveZaloQr(payload) {
+        calls.push(payload);
+        return {
+          ok: true,
+          caption: 'Số tiền: 50.000 VND',
+          photoUrl: 'https://cdn.example/qr.png',
+        };
+      },
+    },
+  });
+
+  const response = await fetch(`${baseUrl}/api/payment-session`, {
+    method: 'POST',
+    headers: ADMIN_HEADERS,
+    body: JSON.stringify({
+      action: 'zalo-qr',
+      zaloUserId: 'zalo-user-1',
+      zaloDisplayName: 'Minh Tran',
+      uploadPhoto: true,
+    }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(
+    (await response.json()).qr.photoUrl,
+    'https://cdn.example/qr.png'
+  );
+  assert.deepEqual(calls, [
+    {
+      zaloUserId: 'zalo-user-1',
+      zaloDisplayName: 'Minh Tran',
+      uploadPhoto: true,
+    },
+  ]);
+});

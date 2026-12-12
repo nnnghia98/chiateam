@@ -25,6 +25,11 @@ const {
   createZaloSubscriptionCommand,
 } = require('../core/use-cases/common/zalo-subscription-command');
 const {
+  createZaloQrCommand,
+} = require('../core/use-cases/common/zalo-qr-command');
+const { createPaymentClient } = require('../bot/utils/payment-client');
+const { requestJson } = require('../bot/utils/api-client');
+const {
   createApiZaloAnnouncementRepository,
 } = require('./repositories/api-zalo-announcement-repository');
 
@@ -38,6 +43,7 @@ const ZALO_COMMAND_NAMES = Object.freeze([
   'dempoll',
   'bench',
   'team',
+  'qr',
 ]);
 
 function requireSharedManifestEntry(name) {
@@ -92,6 +98,14 @@ const ZALO_COMMAND_MANIFEST = Object.freeze(
     requireSharedManifestEntry('dempoll'),
     requireSharedManifestEntry('bench'),
     requireSharedManifestEntry('team'),
+    {
+      name: 'qr',
+      aliases: [],
+      category: 'Thanh toán',
+      usage: '/qr',
+      description: 'Lấy mã QR đóng tiền của bạn',
+      permission: 'player',
+    },
   ].map(entry =>
     Object.freeze({
       ...entry,
@@ -103,6 +117,10 @@ const ZALO_COMMAND_MANIFEST = Object.freeze(
 function createZaloCommandDefinitions({
   env = process.env,
   subscriptionRepository = createApiZaloAnnouncementRepository(),
+  paymentClient = createPaymentClient({
+    request: (pathname, options = {}) =>
+      requestJson(pathname, { ...options, env }),
+  }),
 } = {}) {
   return Object.freeze(
     [
@@ -128,6 +146,7 @@ function createZaloCommandDefinitions({
       createDemvoteCommand(),
       createBenchCommand(),
       createTeamCommand(),
+      createZaloQrCommand({ paymentClient }),
     ].map(definition =>
       withZaloResponses(definition, {
         env,

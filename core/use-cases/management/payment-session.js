@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { formatMoney, normalizeFeeState } = require('./fee-view');
 const { calculateTwoTeamFee, roundUpFee } = require('./two-team-fee');
+const { normalizeAttendanceVote } = require('./attendance-vote');
 
 const PAYMENT_STATUSES = Object.freeze(['unpaid', 'partial', 'paid']);
 
@@ -70,13 +71,43 @@ function createPlayerDirectory(players) {
   };
 }
 
-function enrichPlayerRows(rows, dbPlayers) {
+function enrichPlayerRows(
+  rows,
+  dbPlayers,
+  { zaloUsers = [], activeVote = null } = {}
+) {
   const lookup = createPlayerDirectory(dbPlayers);
   const byId = new Map(
     (Array.isArray(dbPlayers) ? dbPlayers : [])
       .map(player => [Number(player?.id), player])
       .filter(([id]) => Number.isSafeInteger(id))
   );
+  const zaloById = new Map();
+  const addZalo = (map, key, user) => {
+    if (!key) return;
+    const current = map.get(key) || [];
+    current.push(user);
+    map.set(key, current);
+  };
+  for (const user of Array.isArray(zaloUsers) ? zaloUsers : []) {
+    if (!user || user.userId == null) continue;
+    const normalized = {
+      userId: String(user.userId),
+      chatId: user.chatId == null ? null : String(user.chatId),
+      displayName: user.displayName == null ? null : String(user.displayName),
+    };
+    zaloById.set(normalized.userId, normalized);
+  }
+  const vote = normalizeAttendanceVote(activeVote);
+  const zaloVoterByName = new Map();
+  for (const voter of vote?.voters || []) {
+    if (voter.platform !== 'zalo') continue;
+    addZalo(
+      zaloVoterByName,
+      normalizeText(parseRosterIdentity(voter.name).name),
+      { userId: String(voter.id), displayName: voter.name }
+    );
+  }
 
   return (Array.isArray(rows) ? rows : []).map(row => {
     const existingPlayerId = row.playerId == null ? null : Number(row.playerId);
@@ -94,6 +125,20 @@ function enrichPlayerRows(rows, dbPlayers) {
     const dbUsername = dbPlayer?.username
       ? String(dbPlayer.username).trim().replace(/^@/, '') || null
       : null;
+    const rowName = normalizeText(parseRosterIdentity(row.name).name);
+    const existingZaloId =
+      row.zaloUserId == null ? null : String(row.zaloUserId);
+    const linkedZalo = existingZaloId
+      ? zaloById.get(existingZaloId) || null
+      : null;
+    const voterMatches = existingZaloId
+      ? []
+      : zaloVoterByName.get(rowName) || [];
+    const voter = voterMatches.length === 1 ? voterMatches[0] : null;
+    const voterUser = voter ? zaloById.get(voter.userId) || null : null;
+    const zaloUser = linkedZalo || voterUser || voter;
+    const zaloUserId =
+      existingZaloId || (voterMatches.length === 1 ? voter.userId : null);
 
     return {
       ...row,
@@ -120,6 +165,13 @@ function enrichPlayerRows(rows, dbPlayers) {
         : row.dbName == null
           ? null
           : String(row.dbName),
+      zaloUserId: zaloUserId || null,
+      zaloChatId:
+        zaloUser?.chatId ??
+        (row.zaloChatId == null ? null : String(row.zaloChatId)),
+      zaloDisplayName:
+        zaloUser?.displayName ??
+        (row.zaloDisplayName == null ? null : String(row.zaloDisplayName)),
     };
   });
 }
@@ -253,6 +305,10 @@ function createPaymentSession({
       userId: row.userId == null ? null : String(row.userId),
       username: row.username == null ? null : String(row.username),
       dbName: row.dbName == null ? null : String(row.dbName),
+      zaloUserId: row.zaloUserId == null ? null : String(row.zaloUserId),
+      zaloChatId: row.zaloChatId == null ? null : String(row.zaloChatId),
+      zaloDisplayName:
+        row.zaloDisplayName == null ? null : String(row.zaloDisplayName),
       expectedAmount: Number(row.expectedAmount) || 0,
       paidAmount: 0,
       status: 'unpaid',
@@ -321,6 +377,14 @@ function buildQrRosterFromState(state) {
         userId: player.userId == null ? null : String(player.userId),
         username: player.username == null ? null : String(player.username),
         dbName: player.dbName == null ? null : String(player.dbName),
+        zaloUserId:
+          player.zaloUserId == null ? null : String(player.zaloUserId),
+        zaloChatId:
+          player.zaloChatId == null ? null : String(player.zaloChatId),
+        zaloDisplayName:
+          player.zaloDisplayName == null
+            ? null
+            : String(player.zaloDisplayName),
         expectedAmount: Number(player.expectedAmount) || 0,
         paidAmount: Number(player.paidAmount) || 0,
         status: player.status || 'unpaid',
@@ -339,6 +403,9 @@ function buildQrRosterFromState(state) {
         userId: null,
         username: null,
         dbName: null,
+        zaloUserId: null,
+        zaloChatId: null,
+        zaloDisplayName: null,
         expectedAmount: Number(row.expectedAmount) || 0,
         paidAmount: 0,
         status: 'unpaid',
@@ -403,6 +470,30 @@ function extractExplicitJerseyNumbers(memo) {
   return [...numbers];
 }
 
+function sanitizeZaloId(value) {
+  return String(value ?? '')
+    .replace(/[^a-z0-9]/gi, '')
+    .toLowerCase();
+}
+
+function zaloTokenForPlayer(player, roster) {
+  const raw = sanitizeZaloId(player.zaloUserId);
+  if (!raw) return null;
+  const others = (Array.isArray(roster?.players) ? roster.players : [])
+    .filter(entry => entry.key !== player.key)
+    .map(entry => sanitizeZaloId(entry.zaloUserId))
+    .filter(Boolean);
+  const lengths = raw.length <= 8 ? [raw.length] : [6, 7, 8, 9, 10, 11, 12];
+  for (const length of lengths) {
+    const slug = raw.slice(-length);
+    const token = `Z${slug}`;
+    if (!others.some(other => other === slug || other.endsWith(slug))) {
+      return token;
+    }
+  }
+  return null;
+}
+
 function matchPaymentToPlayer(session, { memo }) {
   if (!hasChiateamKeyword(memo)) {
     return { status: 'ignored', reason: 'NOT_CHIATEAM' };
@@ -447,21 +538,45 @@ function matchPaymentToPlayer(session, { memo }) {
       .filter(token => token.length >= 3);
 
   const rawNormalized = normalizeText(memo);
-  const explicitIds = [
+  const numericIds = [
     ...new Set(
       [...rawNormalized.matchAll(/\bchiateam\s+(\d+)\b/g)].map(match =>
         Number(match[1])
       )
     ),
   ];
-  if (explicitIds.length > 1) {
+  const zaloTokens = [
+    ...new Set(
+      [...rawNormalized.matchAll(/\bchiateam\s+(z[a-z0-9]{1,12})\b/g)].map(
+        match => match[1]
+      )
+    ),
+  ];
+  const explicitIds = [
+    ...numericIds.map(id => `n:${id}`),
+    ...zaloTokens.map(token => `z:${token}`),
+  ];
+  if (new Set(explicitIds).size > 1) {
     return { status: 'review', reason: 'CONFLICTING_MATCH' };
   }
-  if (explicitIds.length === 1) {
-    const playerId = explicitIds[0];
+  if (numericIds.length === 1) {
+    const playerId = numericIds[0];
     const matches = candidates.filter(entry => {
       const entryId = Number(entry.playerId);
       return Number.isSafeInteger(entryId) && entryId === playerId;
+    });
+    if (matches.length > 1) {
+      return { status: 'review', reason: 'CONFLICTING_MATCH' };
+    }
+    return matches.length === 1
+      ? resolve(matches[0])
+      : { status: 'review', reason: 'PLAYER_ID_NOT_FOUND' };
+  }
+  if (zaloTokens.length === 1) {
+    const slug = zaloTokens[0].slice(1);
+    const matches = candidates.filter(entry => {
+      const raw = sanitizeZaloId(entry.zaloUserId);
+      return raw && (raw === slug || (slug.length >= 6 && raw.endsWith(slug)));
     });
     if (matches.length > 1) {
       return { status: 'review', reason: 'CONFLICTING_MATCH' };
@@ -714,5 +829,7 @@ module.exports = {
   normalizeText,
   normalizeUsername,
   parseRosterIdentity,
+  sanitizeZaloId,
+  zaloTokenForPlayer,
   paymentProgress,
 };

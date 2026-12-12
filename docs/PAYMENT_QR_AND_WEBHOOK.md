@@ -18,8 +18,9 @@ The flow connects four pieces:
 3. The API resolves the receiving bank account, creates a payment session if
    needed, and renders a local 512x512 PNG VietQR.
 4. After the player transfers money, an iOS Shortcut forwards the bank
-   notification to the API. The API matches the transfer and posts the payment
-   and checklist updates back to Telegram.
+   notification to the API. The API matches the transfer, posts the payment
+   and checklist updates back to Telegram, and sends the linked Zalo player a
+   direct confirmation.
 
 The QR image is generated on the API host with the `qrcode` package. Telegram
 receives a PNG buffer directly. No external image host or VietQR image URL is
@@ -83,6 +84,13 @@ suffix removed. A matched session player carries the real database `id`,
 `playerId`, `userId`, `username` and `dbName` empty; no identifiers are
 invented.
 
+Zalo IDs are established only from an existing session `zaloUserId` or from
+a unique active-vote voter with `platform: 'zalo'` and a matching name. The
+`public.zalo_announcement_subscriptions` table is used only to enrich
+`zaloChatId` and `zaloDisplayName` by `user_id === zaloUserId`; a subscriber
+display name alone never claims a roster row. An established Zalo ID is
+immutable, and unlinked guests keep these fields empty.
+
 ### QR card
 
 The selected player receives a Telegram photo with:
@@ -96,20 +104,25 @@ The selected player receives a Telegram photo with:
 A player who has already paid in full gets a paid notice instead of a new QR.
 
 The transfer note is deterministic, at most 25 ASCII characters, and must
-resolve back to that exact player through the payment matcher. For a player
-linked to `public.players`, the note is:
+resolve back to that exact player through the payment matcher. The priority is:
 
-```text
-CHIATEAM <players.id> <name>
-```
+1. linked `public.players` row:
+   `CHIATEAM <players.id> <name>`;
+2. linked Zalo user without a database player row:
+   `CHIATEAM Z<zalo-token> <name>`;
+3. unlinked guest: `CHIATEAM <name>`.
 
-The ID prefix is never truncated. The name is ASCII-normalized and shortened
-to fit the 25-character limit; if there is no room for a name, the note falls
-back to `CHIATEAM <players.id>`. A guest with no database row gets
+The ID or Zalo token prefix is never truncated. The name is ASCII-normalized
+and shortened to fit the 25-character limit. A guest with no database row gets
 `CHIATEAM <name>` and no invented ID. The API validates the generated note
 against the full roster before returning it. If no unique note can be
 produced, it returns an explicit error instead of issuing a QR for the wrong
 person.
+
+For a Zalo ID longer than eight sanitized characters, the token uses the last
+six characters, expanding up to twelve if needed to stay unique within the
+roster. Matching accepts an exact token or a suffix of at least six characters
+and rejects multiple or duplicate explicit IDs.
 
 ### Mandatory chiateam filter
 
@@ -147,6 +160,8 @@ Keep secrets and host configuration in the root `.env` on the host. The
 | `ANNOUNCEMENT_THREAD_ID`      | Telegram setup               | Legacy announcement topic. Leave empty for a non-forum group or the General topic.                                  |
 | `PAYMENT_TELEGRAM_TIMEOUT_MS` | Optional                     | Telegram request timeout in milliseconds. Default `5000`; `15000` is a practical value for higher-latency networks. |
 | `TELEGRAM_CHANNEL_ROUTING`    | Optional                     | Explicit JSON routing. When present, automatic non-thread retry is disabled.                                        |
+| `ZALO_BOT_TOKEN`              | Optional for payment DMs     | Enables Zalo payment confirmation DMs. Empty disables Zalo DMs only; Telegram still works.                          |
+| `PAYMENT_ZALO_TIMEOUT_MS`     | Optional                     | Zalo direct-message timeout in milliseconds. Default `5000`.                                                        |
 
 The active row in the `payment_accounts` PostgreSQL table is always preferred
 over the three bank fallback variables. There is no public payment-account API:
@@ -305,6 +320,57 @@ when the Shortcut does not send one. The content guard protects against
 Shortcuts that repeat a notification with a new local identifier. Keep
 `eventId` stable when the bank supplies one.
 
+### Zalo `/qr`
+
+A Zalo user can send `/qr` in a private chat with the bot. The command passes
+the real Zalo `user_id` and display name to the API. The API will only resolve
+a QR for that same Zalo identity: it never accepts a player key or another
+user's name from the request. The result is one of:
+
+- the user's QR photo with caption and transfer note;
+- text payment details when Supabase image hosting is unavailable or the
+  upload fails;
+- a clean already-paid notice;
+- a no-roster or ambiguous-name notice that does not reveal other players;
+- a clear fees, three-team, stale-session or bank-configuration notice.
+
+When photo hosting is configured, the existing Zalo image storage bucket
+uploads the same local 512x512 PNG. The API returns `photoUrl` alongside
+`caption`, `note`, `amount`, `bank` and `player`. If the upload fails, it
+returns the same metadata with `photoUrl: null`, and the Zalo adapter sends
+the caption as text. The adapter only sends an HTTPS photo URL; invalid or
+failed photo delivery falls back to the text caption.
+
+`/qr` is private-chat only. It appears in the Zalo `/start` help and is
+available to players without admin rights.
+
+### Zalo payment confirmation DM
+
+When a matched transfer belongs to a player with a trusted Zalo link, the API
+also sends a direct Zalo message. The target is resolved from the payment
+session player: a non-empty `zaloUserId` linked from an existing session or a
+unique active-vote Zalo voter, plus the `zaloChatId` looked up from
+`zalo_announcement_subscriptions` by `user_id === zaloUserId`. A display-name
+match alone never selects a DM recipient, and an unlinked guest receives no
+Zalo message.
+
+The message follows the Telegram style: player name, transfer amount, paid
+player count over roster size, and the remaining amount for a partial payment
+or the excess for an overpayment. It never includes the bank balance, bot
+token, or bank account data.
+
+`platforms/zalo/adapter.js` also exposes
+`sendDirectMessage(chatId, text, options)`. It validates a non-empty chat ID
+and text, splits long messages at the Zalo Bot API limit of 2000 characters,
+and sends each chunk with `client.sendMessage`. The payment path in
+`api/services/payment-zalo-notifier.js` uses the same chunking and a bounded
+request timeout.
+
+Zalo delivery is best effort and isolated: a missing `ZALO_BOT_TOKEN`, an API
+error, or a timeout (default 5 seconds, `PAYMENT_ZALO_TIMEOUT_MS`) never fails
+the webhook, rolls back the payment, or blocks the Telegram notices. The
+Telegram notice is attempted first, then the Zalo direct message.
+
 ### TPBank notification fields
 
 A typical TPBank notification contains:
@@ -373,12 +439,20 @@ cleaner.
 The Shortcut forwards the bank notification text to the webhook. Keep the URL
 and secret out of the shared `.shortcut` file by using Import Questions.
 
+For a TPBank notification, keep the automation trigger Title and Subtitle
+conditions empty so every notification reaches the Shortcut. Pass the
+`Shortcut Input` value directly into the variable or request body; no `.Body`
+property is needed. After a live test succeeds, remove the `Show Result`
+action so the Shortcut runs silently. Telegram payment confirmations post to
+the Announcement topic configured by `ANNOUNCEMENT_THREAD_ID`; leave it empty
+for the General topic or a non-forum group.
+
 1. Create a personal automation in Shortcuts triggered by the bank
    notification. The exact trigger name depends on the bank app and iOS
    version.
-2. Pass the notification content into the shortcut. A common path is
-   `Shortcut Input` -> `Get Text from Input` or a `Body` value from the
-   notification. Use the text that contains `PS:`, `ND:` and the amount.
+2. Pass the notification content into the shortcut. Use `Shortcut Input`
+   directly as the text value, with no `.Body` property. The text must contain
+   `PS:`, `ND:` and the amount.
 3. Add `Get Contents of URL`.
 4. Set the URL to `https://<your-api-host>/webhooks/payments/incoming`.
 5. Set Method to `POST`.
@@ -482,7 +556,11 @@ The local working tree currently verifies:
 - webhook auth, incoming matching, duplicate guard, review entries and
   sanitized invalid JSON logging;
 - stale-roster, outdated-session and three-team rejection;
-- checklist edit reuse after a null-thread fallback.
+- checklist edit reuse after a null-thread fallback;
+- real `public.players` and Zalo subscriber linking, `CHIATEAM` ID/Zalo-token
+  notes, Zalo `/qr` photo delivery and text fallback;
+- Zalo direct-message payment confirmations, including partial, excess,
+  missing-token, timeout and API-error isolation.
 
 Offline checks are run with `yarn test`, `yarn lint`,
 `yarn format:check` and `git diff --check`.

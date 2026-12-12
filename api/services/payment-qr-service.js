@@ -6,6 +6,7 @@ const {
   matchPaymentToPlayer,
   normalizeText,
   parseRosterIdentity,
+  zaloTokenForPlayer,
 } = require('../../core/use-cases/management/payment-session');
 const {
   createVietQrPayload,
@@ -34,6 +35,8 @@ function createPaymentQrService({
   readBotStorage,
   paymentSessions = null,
   getAllPlayers = async () => [],
+  getZaloUsers = async () => [],
+  zaloImageStorageService = null,
   findActiveAccount = () => defaultPaymentRepository.findActiveAccount(),
   env = process.env,
   logger = console,
@@ -48,6 +51,19 @@ function createPaymentQrService({
       return Array.isArray(players) ? players : [];
     } catch (error) {
       logger.warn('[payments] Could not load players for QR:', error.message);
+      return [];
+    }
+  }
+
+  async function loadZaloUsers() {
+    try {
+      const users = await getZaloUsers();
+      return Array.isArray(users) ? users : [];
+    } catch (error) {
+      logger.warn(
+        '[payments] Could not load Zalo users for QR:',
+        error.message
+      );
       return [];
     }
   }
@@ -102,11 +118,26 @@ function createPaymentQrService({
   }
 
   function createTransferNote(roster, player) {
-    const identity = parseRosterIdentity(player.dbName || player.name);
-    const cleanName = normalizeTransferNote(identity.name, TRANSFER_NOTE_LIMIT);
+    const dbIdentity = parseRosterIdentity(player.dbName || player.name);
+    const zaloIdentity = parseRosterIdentity(
+      player.zaloDisplayName || player.name
+    );
+    const dbName = normalizeTransferNote(dbIdentity.name, TRANSFER_NOTE_LIMIT);
+    const zaloName = normalizeTransferNote(
+      zaloIdentity.name,
+      TRANSFER_NOTE_LIMIT
+    );
+    const zaloToken = player.zaloUserId
+      ? zaloTokenForPlayer(player, roster)
+      : null;
     const prefix =
-      player.playerId != null ? `CHIATEAM ${player.playerId}` : 'CHIATEAM';
-    const rawCandidates = [`${prefix} ${cleanName}`.trim(), prefix];
+      player.playerId != null
+        ? `CHIATEAM ${player.playerId}`
+        : zaloToken
+          ? `CHIATEAM ${zaloToken}`
+          : 'CHIATEAM';
+    const displayName = player.playerId != null ? dbName : zaloName;
+    const rawCandidates = [`${prefix} ${displayName}`.trim(), prefix];
 
     for (const raw of rawCandidates) {
       const note = normalizeTransferNote(raw, TRANSFER_NOTE_LIMIT);
@@ -125,6 +156,7 @@ function createPaymentQrService({
   } = {}) {
     const initialStorage = await readBotStorage();
     const dbPlayers = await loadPlayers();
+    const zaloUsers = await loadZaloUsers();
 
     if (hasThreeTeamEntries(initialStorage)) {
       return { ok: false, code: 'THREE_TEAM_UNSUPPORTED' };
@@ -189,7 +221,10 @@ function createPaymentQrService({
     if (currentSession && dbPlayers.length > 0) {
       currentSession = {
         ...currentSession,
-        players: enrichPlayerRows(currentSession.players, dbPlayers),
+        players: enrichPlayerRows(currentSession.players, dbPlayers, {
+          zaloUsers,
+          activeVote: storage.activeVote,
+        }),
       };
     }
 
@@ -314,11 +349,219 @@ function createPaymentQrService({
     };
   }
 
+  function buildZaloCaption({ player, amount, bank, note }) {
+    const displayName = parseRosterIdentity(
+      player.zaloDisplayName || player.name
+    ).name;
+    return [
+      `${displayName} • ${player.team}`,
+      `Số tiền: ${Number(amount).toLocaleString('vi-VN')} VND`,
+      `Ngân hàng: ${bank.bankName || bank.bankBin}`,
+      `Chủ tài khoản: ${bank.accountName}`,
+      `Số tài khoản: ${bank.accountNumber}`,
+      `Nội dung CK: ${note}`,
+    ].join('\n');
+  }
+
+  async function resolveZaloQr({ zaloUserId, uploadPhoto = false } = {}) {
+    const userId = String(zaloUserId ?? '').trim();
+
+    if (!userId) {
+      return { ok: false, code: 'ZALO_NOT_LINKED' };
+    }
+
+    const initialStorage = await readBotStorage();
+
+    if (hasThreeTeamEntries(initialStorage)) {
+      return { ok: false, code: 'THREE_TEAM_UNSUPPORTED' };
+    }
+
+    const dbPlayers = await loadPlayers();
+    const zaloUsers = await loadZaloUsers();
+    let session = initialStorage.paymentSession;
+
+    if (session && !isPaymentSessionCurrent(session, initialStorage)) {
+      return { ok: false, code: 'SESSION_OUTDATED' };
+    }
+
+    if (!session) {
+      if (
+        !paymentSessions ||
+        typeof paymentSessions.ensureSessionForQr !== 'function'
+      ) {
+        return { ok: false, code: 'SESSION_OUTDATED' };
+      }
+      const ensured = await paymentSessions.ensureSessionForQr();
+      if (!ensured?.ok) {
+        return { ok: false, code: ensured?.code || 'NO_FEE_ROWS' };
+      }
+      session = ensured.session;
+    } else {
+      session = {
+        ...session,
+        players: enrichPlayerRows(session.players, dbPlayers, {
+          zaloUsers,
+          activeVote: initialStorage.activeVote,
+        }),
+      };
+    }
+
+    const effectiveStorage = {
+      ...initialStorage,
+      paymentSession: session,
+    };
+
+    if (hasThreeTeamEntries(effectiveStorage)) {
+      return { ok: false, code: 'THREE_TEAM_UNSUPPORTED' };
+    }
+
+    let roster = buildQrRosterFromState(effectiveStorage);
+    const matches = roster.players.filter(
+      player => String(player.zaloUserId || '') === userId
+    );
+
+    if (matches.length > 1) {
+      return { ok: false, code: 'ZALO_AMBIGUOUS' };
+    }
+    if (matches.length === 0) {
+      return { ok: false, code: 'PLAYER_NOT_FOUND' };
+    }
+
+    let player = matches[0];
+    if (player.remaining <= 0) {
+      return { ok: false, code: 'ALREADY_PAID', player };
+    }
+
+    const bank = await resolveBank();
+    const bankBin = String(bank.bankBin ?? '').trim();
+    const accountNumber = String(bank.accountNumber ?? '').trim();
+    const accountName = String(bank.accountName ?? '').trim();
+
+    if (!bankBin || !accountNumber || !accountName) {
+      return {
+        ok: false,
+        code:
+          bank.source === 'database'
+            ? 'BANK_CONFIG_INVALID'
+            : 'BANK_CONFIG_MISSING',
+      };
+    }
+
+    // Revalidate after the awaited bank lookup: a payment, reset, fee change
+    // or three-team split during the lookup must not leave a payable QR.
+    const freshStorage = await readBotStorage();
+
+    if (hasThreeTeamEntries(freshStorage)) {
+      return { ok: false, code: 'THREE_TEAM_UNSUPPORTED' };
+    }
+
+    const freshSession = freshStorage.paymentSession;
+    if (!freshSession || !isPaymentSessionCurrent(freshSession, freshStorage)) {
+      return { ok: false, code: 'SESSION_OUTDATED' };
+    }
+
+    const freshPlayers = enrichPlayerRows(freshSession.players, dbPlayers, {
+      zaloUsers,
+      activeVote: freshStorage.activeVote,
+    });
+    const freshRoster = buildQrRosterFromState({
+      ...freshStorage,
+      paymentSession: { ...freshSession, players: freshPlayers },
+    });
+    const freshPlayer = freshRoster.players.find(
+      entry => String(entry.zaloUserId || '') === userId
+    );
+
+    if (!freshPlayer) {
+      return { ok: false, code: 'PLAYER_NOT_FOUND' };
+    }
+    if (freshPlayer.remaining <= 0) {
+      return { ok: false, code: 'ALREADY_PAID', player: freshPlayer };
+    }
+
+    roster = freshRoster;
+    player = freshPlayer;
+
+    const note = createTransferNote(roster, player);
+    if (!note) {
+      return { ok: false, code: 'TRANSFER_NOTE_UNRESOLVED' };
+    }
+
+    let qrPayload;
+    try {
+      qrPayload = createVietQrPayload({
+        bankBin,
+        accountNumber,
+        accountName,
+        amount: player.remaining,
+        transferNote: note,
+      });
+    } catch (error) {
+      return { ok: false, code: 'BANK_CONFIG_INVALID' };
+    }
+
+    let png;
+    try {
+      png = await QRCode.toBuffer(qrPayload, {
+        type: 'png',
+        width: 512,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+      });
+    } catch (error) {
+      return { ok: false, code: 'QR_IMAGE_FAILED' };
+    }
+
+    let photoUrl = null;
+    if (uploadPhoto && zaloImageStorageService?.uploadImage) {
+      try {
+        const uploaded = await zaloImageStorageService.uploadImage({
+          dataBase64: png.toString('base64'),
+          contentType: 'image/png',
+        });
+        photoUrl =
+          typeof uploaded?.photoUrl === 'string' ? uploaded.photoUrl : null;
+      } catch (error) {
+        photoUrl = null;
+      }
+    }
+
+    const bankDetails = {
+      bankBin,
+      bankName: bank.bankName || null,
+      accountNumber,
+      accountName,
+    };
+
+    return {
+      ok: true,
+      player,
+      amount: player.remaining,
+      partial: player.paidAmount > 0,
+      bank: bankDetails,
+      transferNote: note,
+      note,
+      qrPayload,
+      qrImageBase64: png.toString('base64'),
+      qrImageDataUrl: `data:image/png;base64,${png.toString('base64')}`,
+      filename: 'vietqr.png',
+      contentType: 'image/png',
+      caption: buildZaloCaption({
+        player,
+        amount: player.remaining,
+        bank: bankDetails,
+        note,
+      }),
+      photoUrl,
+    };
+  }
+
   return {
     buildCaption,
     buildRoster: state => buildQrRosterFromState(state),
     createTransferNote,
     resolveQrTarget,
+    resolveZaloQr,
   };
 }
 

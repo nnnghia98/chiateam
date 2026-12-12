@@ -1,0 +1,89 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { ZALO_QR_MESSAGES, createZaloQrCommand } = require('./zalo-qr-command');
+
+function createContext(args = []) {
+  return {
+    command: 'qr',
+    args,
+    actor: {
+      platform: 'zalo',
+      externalId: 'zalo-user-1',
+      displayName: 'Minh Tran',
+    },
+    conversation: { externalId: 'zalo-chat-1', type: 'private' },
+  };
+}
+
+async function run(paymentClient, context = createContext()) {
+  const definition = createZaloQrCommand({ paymentClient });
+  const condition = await definition.condition(context);
+  if (!condition.ok) return definition.reply(condition, context);
+  const action = await definition.action(context, {}, condition);
+  return definition.reply(action, context);
+}
+
+test('Zalo /qr requests only the caller and returns a photo when available', async () => {
+  const calls = [];
+  const result = await run({
+    async zaloQr(payload) {
+      calls.push(payload);
+      return {
+        ok: true,
+        qr: {
+          caption: 'Số tiền: 50.000 VND\nNội dung CK: CHIATEAM ZABC123 MINH',
+          photoUrl: 'https://cdn.example/qr.png',
+        },
+      };
+    },
+  });
+
+  assert.deepEqual(calls, [
+    {
+      zaloUserId: 'zalo-user-1',
+      zaloDisplayName: 'Minh Tran',
+      uploadPhoto: true,
+    },
+  ]);
+  assert.equal(result.messages[0].photoUrl, 'https://cdn.example/qr.png');
+  assert.match(result.messages[0].text, /Nội dung CK/);
+});
+
+test('Zalo /qr falls back to text and maps safe errors', async () => {
+  const photoMissing = await run({
+    async zaloQr() {
+      return {
+        ok: true,
+        qr: { caption: 'Số tiền: 50.000 VND', photoUrl: null },
+      };
+    },
+  });
+  const notLinked = await run({
+    async zaloQr() {
+      return { ok: false, error: 'ZALO_NOT_LINKED' };
+    },
+  });
+  const paid = await run({
+    async zaloQr() {
+      return {
+        ok: true,
+        alreadyPaid: true,
+        player: { expectedAmount: 50000 },
+      };
+    },
+  });
+  const privateChat = await run(
+    {},
+    {
+      ...createContext(),
+      conversation: { externalId: 'group', type: 'group' },
+    }
+  );
+
+  assert.equal(photoMissing.messages[0].photoUrl, undefined);
+  assert.match(photoMissing.messages[0].text, /Số tiền/);
+  assert.equal(notLinked.messages[0].text, ZALO_QR_MESSAGES.notLinked);
+  assert.match(paid.messages[0].text, /Bạn đã đóng đủ 50\.000đ/);
+  assert.equal(privateChat.messages[0].text, ZALO_QR_MESSAGES.privateOnly);
+});

@@ -27,6 +27,7 @@ const {
 const {
   createApiZaloAnnouncementRepository,
 } = require('../runtime/repositories/api-zalo-announcement-repository');
+const { createPaymentClient } = require('./utils/payment-client');
 const { logEvent } = require('./utils/logger');
 
 function requireZaloToken(env = process.env) {
@@ -50,6 +51,7 @@ async function bootstrapZaloBot({
   subscriptionRepository = createApiZaloAnnouncementRepository(),
   greetingRepository = createApiZaloGreetingRepository(),
   permissionPolicy = createZaloPermissionPolicy({ env }),
+  paymentClient = createPaymentClient(),
 } = {}) {
   const botInfo = await client.getMe();
   const runtime = startZaloBotRuntime({
@@ -58,7 +60,10 @@ async function bootstrapZaloBot({
     subscriptionRepository,
     greetingRepository,
     permissionPolicy,
-    definitions: createZaloCommandDefinitions({ subscriptionRepository }),
+    definitions: createZaloCommandDefinitions({
+      subscriptionRepository,
+      paymentClient,
+    }),
     mode: 'polling',
     onError: error =>
       logEvent('zalo', 'command error', { error: error.message }, 'error'),

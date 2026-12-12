@@ -6,6 +6,7 @@ const { createZaloWebhookHandler } = require('../platforms/zalo/webhook');
 const {
   createZaloCommandDefinitions,
 } = require('./create-zalo-command-definitions');
+const { createPaymentClient } = require('../bot/utils/payment-client');
 const {
   createApiStateRepository,
 } = require('./repositories/api-state-repository');
@@ -40,6 +41,7 @@ function createZaloWebhookApplication({
   commandGate,
   subscriptionRepository,
   greetingRepository,
+  paymentClient,
   secretToken,
   leaseGuard = async () => {},
   onError = () => console.error('Zalo webhook command failed'),
@@ -54,6 +56,7 @@ function createZaloWebhookApplication({
   };
   subscriptionRepository ||= createApiZaloAnnouncementRepository({ request });
   greetingRepository ||= createApiZaloGreetingRepository({ request });
+  paymentClient ||= createPaymentClient({ request });
   const rawClient =
     client ||
     createZaloBotClient({
@@ -104,7 +107,11 @@ function createZaloWebhookApplication({
     permissionPolicy: permissionPolicy || createZaloPermissionPolicy({ env }),
     definitions:
       definitions ||
-      createZaloCommandDefinitions({ subscriptionRepository, env }),
+      createZaloCommandDefinitions({
+        subscriptionRepository,
+        paymentClient,
+        env,
+      }),
     listenForClientEvents: false,
     mode: 'webhook',
     commandGate,

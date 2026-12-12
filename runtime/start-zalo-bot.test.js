@@ -120,6 +120,7 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
     '/dempoll',
     '/bench',
     '/team',
+    '/qr',
   ].forEach(command => {
     assert.match(help, new RegExp(command));
   });

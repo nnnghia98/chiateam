@@ -191,8 +191,43 @@ function createZaloAdapter({
   async function sendResult(context, result) {
     for (const message of result.messages) {
       const rendered = formatter(message);
+      const chunks = splitZaloText(rendered.text);
+      const canSendPhoto =
+        message.photoUrl &&
+        typeof client.sendPhoto === 'function' &&
+        (() => {
+          try {
+            const photo = new URL(message.photoUrl);
+            return (
+              photo.protocol === 'https:' && !photo.username && !photo.password
+            );
+          } catch {
+            return false;
+          }
+        })();
 
-      for (const chunk of splitZaloText(rendered.text)) {
+      if (canSendPhoto) {
+        try {
+          await client.sendPhoto(
+            context.conversation.externalId,
+            message.photoUrl,
+            { caption: chunks[0] }
+          );
+          for (const chunk of chunks.slice(1)) {
+            await client.sendMessage(
+              context.conversation.externalId,
+              chunk,
+              rendered.options
+            );
+          }
+          rememberInput(context, message.input);
+          continue;
+        } catch {
+          // Fall through to the plain text payment details.
+        }
+      }
+
+      for (const chunk of chunks) {
         await client.sendMessage(
           context.conversation.externalId,
           chunk,
@@ -202,6 +237,25 @@ function createZaloAdapter({
 
       rememberInput(context, message.input);
     }
+  }
+
+  async function sendDirectMessage(chatId, text, options = {}) {
+    const target = typeof chatId === 'string' ? chatId.trim() : '';
+
+    if (!target) {
+      throw new TypeError('Zalo direct message requires a chat ID.');
+    }
+
+    const message = String(text ?? '');
+    if (!message.trim()) {
+      throw new TypeError('Zalo direct message text is required.');
+    }
+
+    const results = [];
+    for (const chunk of splitZaloText(message)) {
+      results.push(await client.sendMessage(target, chunk, options || {}));
+    }
+    return results;
   }
 
   async function handleEvent(event) {
@@ -450,6 +504,7 @@ function createZaloAdapter({
     capabilities: ZALO_CAPABILITIES,
     toCommandContext,
     sendResult,
+    sendDirectMessage,
     handleEvent,
     handleUpdate,
     start,
