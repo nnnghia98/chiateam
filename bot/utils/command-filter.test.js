@@ -6,12 +6,14 @@ const {
   normalizeCommandToken,
   isSupportedCommandText,
 } = require('./command-filter');
-const { REGISTERED_COMMANDS } = require('../commands/command-registry');
+const {
+  listSupportedCommandNames,
+} = require('../../core/commands/command-manifest');
 
 test('supported commands mirror the commands registered by the bot', () => {
   assert.deepEqual(
     [...SUPPORTED_COMMANDS].sort(),
-    [...REGISTERED_COMMANDS].sort()
+    [...listSupportedCommandNames()].sort()
   );
 });
 

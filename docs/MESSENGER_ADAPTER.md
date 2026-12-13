@@ -1,7 +1,9 @@
 # Messenger Adapter
 
-Status: the webhook MVP is implemented locally. Meta App setup, deployment,
-webhook subscription, and live tests are still required.
+Status: local MVP only. Meta App setup, deployment, webhook subscription, and
+live tests are still required. Messenger is not part of the current production
+topology; see [ARCHITECTURE.md](ARCHITECTURE.md) and
+[DEPLOYMENT.md](DEPLOYMENT.md).
 
 The Messenger adapter reuses the shared football core for:
 

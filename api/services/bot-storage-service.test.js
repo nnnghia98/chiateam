@@ -13,7 +13,6 @@ process.env.BOT_STATE_FILE = path.join(temporaryDirectory, 'storage.json');
 delete process.env.DATABASE_URL;
 
 const {
-  createDefaultBotStorage,
   readBotStorage,
   writeBotStorage,
   resetBotStorage,

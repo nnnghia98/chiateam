@@ -17,13 +17,18 @@ Releases use [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`.
 - [ ] Rotate any credential that was exposed; update every deployment.
 - [ ] Test setup from a clean clone with the documented root `.env`, database
       setup, and commands.
-- [ ] Update README and relevant docs, including command and adapter changes.
+- [ ] Update README and relevant docs, including command, route, adapter, and
+      deployment changes.
+- [ ] Check the README documentation index and `docs/ARCHITECTURE.md` /
+      `docs/DEPLOYMENT.md` against the current topology.
+- [ ] Run the relative-link check across all `.md` files and remove links to
+      retired docs.
 - [ ] Review database and state backups before any production migration.
 - [ ] Bump `package.json` version using SemVer.
 - [ ] Create a git tag matching the version, for example `v1.3.0`.
 - [ ] Create the release notes from the tag and include upgrade or rollback
       notes.
-- [ ] Verify the deployed API, Telegram bot, and Zalo webhook after release.
+- [ ] Verify the deployed API, Telegram bot, and Vercel Zalo webhook after release.
 
 Do not push from this guide. A maintainer reviews and publishes the tag and
 release through the approved repository workflow.

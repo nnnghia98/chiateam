@@ -2,15 +2,34 @@
 
 Bot and HTTP API for organising weekly amateur football sessions: signups,
 bench and team shuffling, venue and fee tracking, attendance votes, player
-registration, and match history.
+registration, match history, and match-fee payments.
 
-- Platforms: Telegram (primary), Zalo, and Messenger.
-- Storage: PostgreSQL (for example Supabase). There is no file-based state.
+- Platforms: Telegram (primary), Zalo, and a local Messenger MVP.
+- Storage: PostgreSQL, for example Supabase. There is no file-based state.
 - One installation manages one football community.
 - Bot replies are in Vietnamese and fees are in VND.
 
-The admin panel web app is a separate project and is not part of this
-repository. The API in this repository serves it.
+The admin panel web app is a separate `chiateam-admin` repository. The API and
+admin panel backend in this repository serve it.
+
+## Architecture
+
+The production topology is:
+
+| Host                  | Component                            | Runtime                            |
+| --------------------- | ------------------------------------ | ---------------------------------- |
+| Vultr VPS             | Telegram bot `chiateam-bot`          | systemd, `yarn bot`                |
+| Vultr VPS             | HTTP API `chiateam-api`              | systemd, `yarn api`                |
+| Vercel                | Zalo webhook `chiateam-zalo-webhook` | `api/zalo-webhook.mjs`             |
+| PostgreSQL / Supabase | Match, payment, and bot state        | Managed database                   |
+| Separate host         | Admin panel web app and backend      | `chiateam-admin` plus `yarn admin` |
+
+An iOS Shortcut forwards TPBank transfer notifications to the API payment
+webhook. Zalo polling (`yarn zalo`) is a local development option; production
+uses the Vercel webhook. Messenger is an undeployed local MVP.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the process and data-flow
+map.
 
 ## Quick start
 
@@ -20,7 +39,8 @@ You need Node.js 22, Yarn 1, and a PostgreSQL database.
 yarn setup        # creates .env from .env.example and installs dependencies
 ```
 
-Add your own values to `.env`, then create the tables and start the services:
+Add your own values to `.env`, then create the tables and start the local
+services:
 
 ```bash
 # fresh database: run api/db/postgres-schema.sql once, then
@@ -30,11 +50,12 @@ yarn bot          # Telegram bot
 ```
 
 Run `yarn api` and `yarn bot` in separate terminals. Each prints to its own
-terminal and appends to `logs/api.log` or `logs/bot.log`, so the two logs stay
-apart. Zalo and Messenger delivery are not started here; both use separate
-webhook deployments. See [docs/DATABASE_SETUP.md](docs/DATABASE_SETUP.md) for
-database details and [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for every
-setting.
+terminal and appends to `logs/api.log` or `logs/bot.log`. For Zalo, use the
+Vercel webhook in production or `yarn zalo` for local polling only; the two
+modes cannot run together. Messenger is webhook-only and not production-ready.
+
+See [docs/DATABASE_SETUP.md](docs/DATABASE_SETUP.md) for database details and
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md) for environment behavior.
 
 ## Common commands
 
@@ -43,8 +64,8 @@ setting.
 | `yarn api`          | Start the API (default `:8787`), log in `logs/api.log` |
 | `yarn bot`          | Start the Telegram bot, log in `logs/bot.log`          |
 | `yarn admin`        | Start the admin panel backend                          |
-| `yarn zalo`         | Start Zalo long polling                                |
-| `yarn zalo-webhook` | Start the Zalo webhook server                          |
+| `yarn zalo`         | Start Zalo long polling for local development          |
+| `yarn zalo-webhook` | Start the local Zalo webhook server                    |
 | `yarn init-db`      | Check the database and runtime tables                  |
 | `yarn test`         | Run the test suite                                     |
 | `yarn lint`         | Run ESLint                                             |
@@ -56,59 +77,60 @@ Check that the API is up with `curl http://localhost:8787/healthz`.
 ## Project layout
 
 ```text
-bot/                 Telegram bot runtime and command handlers
+bot/                 Telegram bot runtime and retained legacy handlers
 core/                Platform-independent command contracts and football rules
 platforms/           Thin platform input/output adapters
 runtime/             Shared command wiring and repository adapters
-api/                 HTTP API, data-access routes, and domain services
-api/db/              Database connection and verification scripts
+api/                 HTTP API, routes, domain services, and admin backend
+api/db/              Database connection, schema, and verification scripts
 config/              Shared environment and maintenance-mode config
-docs/                Setup, deployment, and integration notes
-Dockerfile           Image that Railway builds for the bot and API
+docs/                Architecture, deployment, API, and integration guides
+Dockerfile           Container image for the API or bot process
 ```
 
 Entrypoints: `bot/index.js` (Telegram bot), `api/index.js` (HTTP API),
-`api/messenger-webhook.mjs` and `api/zalo-webhook.mjs` (webhook handlers), and
-`config/load-env.js` (loads the root `.env`).
+`api/messenger-webhook.mjs` and `api/zalo-webhook.mjs` (webhook handlers),
+`api/management-index.js` (admin backend), and `config/load-env.js` (loads the
+root `.env`).
 
 ## Configuration
 
-All settings live in one root `.env` file, described in
-[.env.example](.env.example). In production, `INTERNAL_API_AUTH_TOKEN` must be
-a private random value; the API refuses to start with it missing or set to a
-public example value. Never commit `.env`, tokens, database credentials, or
-database files.
+All runtime settings come from one root `.env` file, described in
+[.env.example](.env.example). Some bot and Zalo settings can be managed by the
+admin panel when `MANAGEMENT_BOOTSTRAP=true`; payment, private QR, and TypeSafe
+settings stay deployment-owned. See [docs/ADMIN_PANEL.md](docs/ADMIN_PANEL.md)
+for the split.
+
+In production, `INTERNAL_API_AUTH_TOKEN` must be a private random value; the API
+refuses to start with it missing or set to a public example value. Never commit
+`.env`, tokens, database credentials, or database files.
 
 ## Deployment
 
-The maintainer runs the bot and API on Railway, which redeploys automatically
-on every push to `main`. Railway builds both services from the root
-`Dockerfile`; the API service overrides the start command with
-`node api/index.js`. See [docs/RAILWAY_SETUP.md](docs/RAILWAY_SETUP.md). Any
-host that can run `node bot/index.js` and `node api/index.js` with the same
-environment works. Back up PostgreSQL before risky rollouts.
+The bot and API run under systemd on a Vultr VPS. The Zalo webhook runs as a
+Vercel function. PostgreSQL is backed up before risky rollouts. See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for deploy order, health checks,
+rollback, and environment ownership.
 
 ## Documentation
 
-| Topic                                                 | File                                                                                                                                     |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Bot commands, Telegram menu, and platform differences | [docs/BOT_COMMANDS.md](docs/BOT_COMMANDS.md)                                                                                             |
-| Telegram mentions and Jev text actions                | [docs/TELEGRAM_JEV.md](docs/TELEGRAM_JEV.md)                                                                                             |
-| API endpoints and data storage                        | [docs/API.md](docs/API.md)                                                                                                               |
-| Environment, maintenance mode, and database checks    | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)                                                                                           |
-| Fresh database setup and migration safety             | [docs/DATABASE_SETUP.md](docs/DATABASE_SETUP.md)                                                                                         |
-| Railway deployment                                    | [docs/RAILWAY_SETUP.md](docs/RAILWAY_SETUP.md)                                                                                           |
-| Adding or changing a platform adapter                 | [docs/ADAPTER_DEVELOPMENT.md](docs/ADAPTER_DEVELOPMENT.md)                                                                               |
-| Messenger webhook setup                               | [docs/MESSENGER_ADAPTER.md](docs/MESSENGER_ADAPTER.md)                                                                                   |
-| Zalo setup and broadcasts                             | [docs/ZALO_ADAPTER.md](docs/ZALO_ADAPTER.md), [docs/ZALO_BROADCAST.md](docs/ZALO_BROADCAST.md)                                           |
-| Reply templates and private chat setup                | [docs/CHAT_REPLIES.md](docs/CHAT_REPLIES.md)                                                                                             |
-| Common problems                                       | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)                                                                                       |
-| Sample API calls                                      | [docs/HTTP_TEST_EXAMPLES.md](docs/HTTP_TEST_EXAMPLES.md)                                                                                 |
-| Match commentary with Gemini (optional)               | [docs/AI_INTEGRATION.md](docs/AI_INTEGRATION.md)                                                                                         |
-| World Cup predictions API                             | [docs/WORLD_CUP_PREDICTIONS_API.md](docs/WORLD_CUP_PREDICTIONS_API.md)                                                                   |
-| Admin panel bot settings                              | [docs/BOT_MANAGEMENT_GUIDE.md](docs/BOT_MANAGEMENT_GUIDE.md), [docs/BOT_MANAGEMENT_SETTINGS_MAP.md](docs/BOT_MANAGEMENT_SETTINGS_MAP.md) |
-| Command inventory (historical) and storage notes      | [docs/COMMAND_CATALOG.md](docs/COMMAND_CATALOG.md), [docs/JSON_STORAGE.md](docs/JSON_STORAGE.md)                                         |
-| Release checklist and versioning                      | [docs/RELEASE.md](docs/RELEASE.md)                                                                                                       |
+| Topic                                                 | Guide                                                            |
+| ----------------------------------------------------- | ---------------------------------------------------------------- |
+| Architecture and data flow                            | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)                     |
+| Deployment and rollback                               | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)                         |
+| Commands and Telegram menu                            | [docs/BOT_COMMANDS.md](docs/BOT_COMMANDS.md)                     |
+| HTTP API and authentication                           | [docs/API.md](docs/API.md)                                       |
+| Environment settings                                  | [docs/CONFIGURATION.md](docs/CONFIGURATION.md)                   |
+| Admin panel and managed settings                      | [docs/ADMIN_PANEL.md](docs/ADMIN_PANEL.md)                       |
+| Database setup and backups                            | [docs/DATABASE_SETUP.md](docs/DATABASE_SETUP.md)                 |
+| VietQR, TPBank webhook, Telegram/Zalo payment notices | [docs/PAYMENT_QR_AND_WEBHOOK.md](docs/PAYMENT_QR_AND_WEBHOOK.md) |
+| Zalo adapter and webhook                              | [docs/ZALO_ADAPTER.md](docs/ZALO_ADAPTER.md)                     |
+| Zalo subscriber broadcasts                            | [docs/ZALO_BROADCAST.md](docs/ZALO_BROADCAST.md)                 |
+| Messenger local MVP                                   | [docs/MESSENGER_ADAPTER.md](docs/MESSENGER_ADAPTER.md)           |
+| Telegram mentions and Jev actions                     | [docs/TELEGRAM_JEV.md](docs/TELEGRAM_JEV.md)                     |
+| Adapter development                                   | [docs/ADAPTER_DEVELOPMENT.md](docs/ADAPTER_DEVELOPMENT.md)       |
+| Troubleshooting                                       | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)               |
+| Release checklist                                     | [docs/RELEASE.md](docs/RELEASE.md)                               |
 
 ## Contributing and security
 

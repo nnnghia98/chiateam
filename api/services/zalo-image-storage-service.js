@@ -2,6 +2,10 @@ const { randomUUID } = require('node:crypto');
 
 const MAX_ZALO_IMAGE_BYTES = 5 * 1024 * 1024;
 const DEFAULT_BUCKET = 'zalo-announcements';
+const DEFAULT_QR_BUCKET = 'vietqr-payments';
+const DEFAULT_QR_URL_TTL_SECONDS = 300;
+const QR_PRUNE_GRACE_MS = 60_000;
+const QR_BUCKET_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const TYPES = new Map([
   [
     'image/jpeg',
@@ -80,10 +84,67 @@ function objectUrl(base, bucket, path) {
   return `${base.replace(/\/+$/, '')}/storage/v1/object/public/${encodeURIComponent(bucket)}/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+function encodedObjectPath(path) {
+  return String(path).split('/').map(encodeURIComponent).join('/');
+}
+
+function signedUrl(base, signedPath, { bucket, path } = {}) {
+  const value = String(signedPath || '').trim();
+  if (!value) throw storageError('SIGNED_URL_UNAVAILABLE');
+
+  const baseUrl = new URL(base);
+  let url;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    url = new URL(value);
+  } else if (value.startsWith('/storage/v1/')) {
+    url = new URL(`${base.replace(/\/+$/, '')}${value}`);
+  } else if (value.startsWith('/object/')) {
+    url = new URL(`${base.replace(/\/+$/, '')}/storage/v1${value}`);
+  } else {
+    url = new URL(
+      `${base.replace(/\/+$/, '')}/storage/v1/${value.replace(/^\/+/, '')}`
+    );
+  }
+
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.origin !== baseUrl.origin
+  ) {
+    throw storageError('SIGNED_URL_INVALID');
+  }
+
+  if (bucket && path) {
+    const expectedPath = `/storage/v1/object/sign/${encodeURIComponent(
+      bucket
+    )}/${encodedObjectPath(path)}`;
+    if (url.pathname !== expectedPath) {
+      throw storageError('SIGNED_URL_INVALID');
+    }
+  }
+
+  if (!String(url.searchParams.get('token') || '').trim()) {
+    throw storageError('SIGNED_URL_INVALID');
+  }
+
+  return url.toString();
+}
+
+function qrPrefix(prefix) {
+  const cleaned = String(prefix || 'qr')
+    .split('/')
+    .map(segment => segment.replace(/[^A-Za-z0-9_-]/g, ''))
+    .filter(Boolean)
+    .join('/');
+  return cleaned || 'qr';
+}
+
 function createZaloImageStorageService({
   fetchImpl = globalThis.fetch,
   env = process.env,
   createId = randomUUID,
+  now = Date.now,
   timeoutMs = 15000,
 } = {}) {
   if (
@@ -94,6 +155,182 @@ function createZaloImageStorageService({
     throw new TypeError(
       'Image storage requires a fetch function and positive timeout.'
     );
+
+  function privateStorageConfig() {
+    const base = required('SUPABASE_URL', env);
+    let parsedBase;
+    try {
+      parsedBase = new URL(base);
+    } catch {
+      throw storageError('STORAGE_NOT_CONFIGURED');
+    }
+    if (
+      parsedBase.protocol !== 'https:' ||
+      parsedBase.username ||
+      parsedBase.password ||
+      parsedBase.search ||
+      parsedBase.hash
+    ) {
+      throw storageError('STORAGE_NOT_CONFIGURED');
+    }
+    const key = required('SUPABASE_SERVICE_ROLE_KEY', env);
+    const bucket = String(
+      env.SUPABASE_QR_STORAGE_BUCKET || DEFAULT_QR_BUCKET
+    ).trim();
+    if (!QR_BUCKET_PATTERN.test(bucket)) {
+      throw storageError('STORAGE_NOT_CONFIGURED');
+    }
+    return { base: base.replace(/\/+$/, ''), key, bucket };
+  }
+
+  async function ensurePrivateBucket({ base, key, bucket, signal }) {
+    const response = await fetchImpl(
+      `${base}/storage/v1/bucket/${encodeURIComponent(bucket)}`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${key}`, apikey: key },
+        signal,
+        redirect: 'error',
+      }
+    );
+
+    if (response.status === 404) {
+      const created = await fetchImpl(`${base}/storage/v1/bucket`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          apikey: key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          id: bucket,
+          name: bucket,
+          public: false,
+          file_size_limit: MAX_ZALO_IMAGE_BYTES,
+          allowed_mime_types: ['image/jpeg', 'image/png', 'image/webp'],
+        }),
+        signal,
+        redirect: 'error',
+      });
+      if (!created.ok) throw storageError('STORAGE_BUCKET_UNAVAILABLE');
+      return;
+    }
+
+    if (!response.ok) throw storageError('STORAGE_BUCKET_UNAVAILABLE');
+
+    let metadata = null;
+    try {
+      metadata = await response.json();
+    } catch {
+      metadata = null;
+    }
+    if (!metadata || metadata.public !== false) {
+      throw storageError('QR_BUCKET_NOT_PRIVATE');
+    }
+  }
+
+  async function listPrivateObjects({ base, key, bucket, prefix, signal }) {
+    const response = await fetchImpl(
+      `${base}/storage/v1/object/list/${encodeURIComponent(bucket)}`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${key}`,
+          apikey: key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          prefix: `${prefix}/`,
+          limit: 100,
+          offset: 0,
+          sortBy: { column: 'name', order: 'asc' },
+        }),
+        signal,
+        redirect: 'error',
+      }
+    );
+    if (!response.ok) return [];
+
+    let rows;
+    try {
+      rows = await response.json();
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(rows)) return [];
+
+    return rows
+      .map(row => {
+        const name = row?.name;
+        if (typeof name !== 'string' || !name) return null;
+        const createdAt = Date.parse(row?.created_at || row?.createdAt || '');
+        return {
+          path: name.startsWith(`${prefix}/`) ? name : `${prefix}/${name}`,
+          createdAt: Number.isFinite(createdAt) ? createdAt : null,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  async function deletePrivateObjects({ base, key, bucket, paths, signal }) {
+    if (paths.length === 0) return;
+
+    await fetchImpl(`${base}/storage/v1/object/${encodeURIComponent(bucket)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        apikey: key,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prefixes: paths }),
+      signal,
+      redirect: 'error',
+    });
+  }
+
+  async function withCleanupSignal(callback) {
+    const controller = new AbortController();
+    const cleanupTimeoutMs = Math.max(100, Math.min(timeoutMs, 2000));
+    const timer = setTimeout(() => controller.abort(), cleanupTimeoutMs);
+
+    try {
+      return await callback(controller.signal);
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function cleanupExpiredPrefix({
+    base,
+    key,
+    bucket,
+    prefix,
+    olderThanMs,
+    excludePath,
+    signal,
+  }) {
+    const objects = await listPrivateObjects({
+      base,
+      key,
+      bucket,
+      prefix,
+      signal,
+    });
+    const currentTime = now();
+    const paths = objects
+      .filter(
+        object =>
+          object.path !== excludePath &&
+          object.createdAt != null &&
+          currentTime - object.createdAt >= olderThanMs
+      )
+      .map(object => object.path);
+
+    await deletePrivateObjects({ base, key, bucket, paths, signal });
+  }
+
   return Object.freeze({
     async uploadImage(payload) {
       const image = decodeImage(payload);
@@ -166,6 +403,123 @@ function createZaloImageStorageService({
       }
       if (!response.ok) throw storageError('IMAGE_UPLOAD_FAILED');
       return { photoUrl: objectUrl(base, bucket, path) };
+    },
+
+    async uploadPrivateImage(
+      payload,
+      { prefix = 'qr', expiresIn = DEFAULT_QR_URL_TTL_SECONDS } = {}
+    ) {
+      const image = decodeImage(payload);
+      const ttl = Math.floor(Number(expiresIn));
+      if (!Number.isFinite(ttl) || ttl <= 0 || ttl > 3600) {
+        throw new RangeError(
+          'QR signed-URL lifetime must be between 1 and 3600 seconds.'
+        );
+      }
+
+      const { base, key, bucket } = privateStorageConfig();
+      const cleanPrefix = qrPrefix(prefix);
+      const path = `${cleanPrefix}/${createId()}.${image.extension}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      let uploaded = false;
+      try {
+        await ensurePrivateBucket({
+          base,
+          key,
+          bucket,
+          signal: controller.signal,
+        });
+
+        const upload = await fetchImpl(
+          `${base}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedObjectPath(path)}`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${key}`,
+              apikey: key,
+              'Content-Type': image.contentType,
+              'x-upsert': 'false',
+            },
+            body: image.buffer,
+            signal: controller.signal,
+            redirect: 'error',
+          }
+        );
+        if (!upload.ok) throw storageError('IMAGE_UPLOAD_FAILED');
+        uploaded = true;
+
+        try {
+          const sign = await fetchImpl(
+            `${base}/storage/v1/object/sign/${encodeURIComponent(bucket)}/${encodedObjectPath(path)}`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${key}`,
+                apikey: key,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ expiresIn: ttl }),
+              signal: controller.signal,
+              redirect: 'error',
+            }
+          );
+          if (!sign.ok) throw storageError('SIGNED_URL_UNAVAILABLE');
+
+          let signed = null;
+          try {
+            signed = await sign.json();
+          } catch {
+            signed = null;
+          }
+          const signedPath = signed?.signedURL || signed?.signedUrl;
+          if (!signedPath) throw storageError('SIGNED_URL_UNAVAILABLE');
+
+          const photoUrl = signedUrl(base, signedPath, { bucket, path });
+          const graceMs = Math.max(QR_PRUNE_GRACE_MS, timeoutMs * 2);
+
+          await withCleanupSignal(signal =>
+            cleanupExpiredPrefix({
+              base,
+              key,
+              bucket,
+              prefix: cleanPrefix,
+              olderThanMs: ttl * 1000 + graceMs,
+              excludePath: path,
+              signal,
+            })
+          );
+
+          return {
+            photoUrl,
+            path,
+            bucket,
+            expiresAt: new Date(now() + ttl * 1000).toISOString(),
+          };
+        } catch (error) {
+          if (uploaded) {
+            await withCleanupSignal(signal =>
+              deletePrivateObjects({
+                base,
+                key,
+                bucket,
+                paths: [path],
+                signal,
+              })
+            );
+          }
+          throw error;
+        }
+      } catch (error) {
+        if (error?.code) throw error;
+        throw storageError(
+          'IMAGE_UPLOAD_FAILED',
+          error.name === 'AbortError' ? 'Upload timed out' : 'Upload failed'
+        );
+      } finally {
+        clearTimeout(timer);
+      }
     },
   });
 }

@@ -285,6 +285,10 @@
           "name": "Get Bot Storage",
           "request": {
             "method": "GET",
+            "header": [
+              { "key": "x-internal-api-auth", "value": "{{authToken}}" },
+              { "key": "x-admin-role", "value": "viewer" }
+            ],
             "url": {
               "raw": "{{baseUrl}}/api/bot-storage",
               "host": ["{{baseUrl}}"],

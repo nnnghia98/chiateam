@@ -1,6 +1,8 @@
-const { REGISTERED_COMMANDS } = require('../commands/command-registry');
+const {
+  listSupportedCommandNames,
+} = require('../../core/commands/command-manifest');
 
-const SUPPORTED_COMMANDS = new Set(REGISTERED_COMMANDS);
+const SUPPORTED_COMMANDS = new Set(listSupportedCommandNames());
 
 function getCommandToken(text) {
   if (typeof text !== 'string') return null;

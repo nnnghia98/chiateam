@@ -1,76 +1,114 @@
 # Configuration
 
-Every environment owns one root `.env` file with its own values. Runtime
-commands always load `.env`; they do not select environment-suffixed
-files. `NODE_ENV` may still identify development or production behavior, but it
-does not change which env file is loaded.
+Every environment owns one root `.env` file. Runtime commands load it directly;
+`ENV_FILE` is ignored and environment-suffixed files such as `.env.production`
+are not supported. `NODE_ENV` may describe runtime behavior, but it never selects
+the env file.
 
-`yarn setup` creates the file safely. To create it manually instead, run:
+`yarn setup` creates the file safely. To create it manually:
 
 ```bash
 cp .env.example .env
 ```
 
-Both files use two main sections:
+## Ownership
 
-| Section | Settings                                                                                                                                                 |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BOT`   | Telegram credentials and group topics; Zalo credentials and webhook; Messenger webhook credentials.                                                      |
-| `API`   | API connection and shared authentication; required database; image storage; allowed web origins; maintenance; optional AI; admin panel backend settings. |
+| Owner                     | Settings                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------- |
+| Vultr API and bot `.env`  | Database, internal auth, Telegram/Zalo fallbacks, Supabase, payments             |
+| Vercel project            | Zalo webhook token/secret, API base URL, internal API token                      |
+| Admin panel backend       | Management database, encryption key, management tokens                           |
+| Admin panel web app       | Its own login/session settings in the separate repository                        |
+| Admin panel managed store | Telegram/Zalo settings, routing, greetings, maintenance, selected runtime values |
 
-Use [.env.example](../.env.example) for the current setting names and comments.
-Shared settings appear once. `NODE_ENV`, `INTERNAL_API_AUTH_TOKEN`, and
-maintenance settings under `API` are also used by bot services. Optional
-feature settings stay in the example even when that feature is not enabled.
+The authoritative split is in [ADMIN_PANEL.md](ADMIN_PANEL.md). Payment,
+private QR, TypeSafe/Jev, Messenger, and bot-control timeout values are
+deployment-owned. `.env.example` keeps safe placeholders for all of them.
 
-`BOT_API_BASE_URL` is the main bot-to-API address. `API_INTERNAL_URL` remains
-a supported fallback and can also seed the first admin panel settings import.
-`WEB_UI_URL` and `ADMIN_UI_URL` both add allowed web origins and may have
-different values.
+### BOT section
 
-Do not put `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, or `VIEWER_PASSWORD` in
-this repository's `.env`. The admin panel web app has its own environment and
-login settings. `ENV_FILE` is ignored and is not needed. Set the Messenger
-callback URL directly in Meta settings; the code does not read a
-`MESSENGER_WEBHOOK_URL` variable.
+Contains Telegram credentials and group topics, Zalo credentials and webhook
+settings, Messenger MVP credentials, and optional TypeSafe keys. When
+`MANAGEMENT_BOOTSTRAP=true`, managed Telegram/Zalo values may override the
+startup fallbacks after the admin panel backend connects.
 
-`INTERNAL_API_AUTH_TOKEN` must be a private random value in production. The API
-refuses to start in production with it missing or set to a public example value.
+### API section
 
-`GEMINI_API_KEY` is optional. When present, match flows can generate Vietnamese
-AI commentary. When absent, AI helpers return `null` and normal match behavior
-continues.
+Contains the API listener, shared internal authentication, maintenance mode,
+required database, Supabase storage, allowed web origins, payment settings, and
+admin panel backend settings. `DATABASE_URL` is mandatory.
+
+`BOT_API_BASE_URL` is the main bot-to-API address. `API_INTERNAL_URL`,
+`API_BASE_URL`, and `API_URL` remain supported fallbacks for existing
+deployments. `WEB_UI_URL` and `ADMIN_UI_URL` both add allowed browser origins.
+
+## Database TLS
+
+Production PostgreSQL connections verify TLS by default through
+`api/db/managed-connection.js`. A `sslmode` in `DATABASE_URL` stays authoritative.
+Use `sslmode=no-verify` only for an explicitly trusted host without a valid
+certificate. See [DATABASE_SETUP.md](DATABASE_SETUP.md).
+
+## Payments and private QR
+
+Payment settings are deployment-owned:
+
+```text
+PAYMENT_WEBHOOK_SECRET
+PAYMENT_BANK_BIN
+PAYMENT_ACCOUNT_NUMBER
+PAYMENT_ACCOUNT_NAME
+PAYMENT_TELEGRAM_TIMEOUT_MS
+PAYMENT_ZALO_TIMEOUT_MS
+SUPABASE_QR_STORAGE_BUCKET
+```
+
+The active `payment_accounts` database row takes precedence over the three bank
+fallback variables. `SUPABASE_QR_STORAGE_BUCKET` defaults to a private
+`vietqr-payments` bucket; if the service role cannot create or sign it, Zalo QR
+falls back to text details. See
+[PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
+
+## Integration keys
+
+- `TYPESAFE_API_KEY` enables Telegram Jev actions and Zalo natural poll replies.
+  Set `TELEGRAM_JEV_ENABLED=false` or `ZALO_JEV_ENABLED=false` to disable one
+  platform without removing the key.
+- `TELEGRAM_JEV_SANDBOX=true` adds readable Jev decision logs.
+- `GEMINI_API_KEY` is optional and only enables match commentary. There are no
+  standalone AI commands.
+- Messenger values are for the local MVP only; the callback URL is configured in
+  Meta settings, not by an environment variable.
 
 ## Maintenance mode
 
-Set these in the active env file to pause bot/API traffic for the environment:
+Set these in the environment that serves the bot/API:
 
 ```text
 MAINTENANCE_MODE=true
 MAINTENANCE_UNTIL=2026-10-02 12:00
 ```
 
-The bot responds to commands with a maintenance message. The API keeps health,
-status, and settings routes available while maintenance mode is enabled.
+The bot replies with a maintenance message. Health, status, settings, management,
+bot-controls, and the payment webhook remain reachable so operators and
+monitoring can recover the service.
 
 ## Database checks
-
-Verify the configured database connection and ensure runtime helper columns and
-tables exist:
 
 ```bash
 yarn init-db
 ```
 
-For a fresh database, apply `api/db/postgres-schema.sql` before this command.
-See [DATABASE_SETUP.md](DATABASE_SETUP.md) for fresh setup, existing database
-checks, and backup rules.
+Use `api/db/postgres-schema.sql` once for a fresh database. `yarn drop-db` is
+destructive and only for a confirmed development database. See
+[DATABASE_SETUP.md](DATABASE_SETUP.md).
 
-Drop scripts exist for development cleanup, but they are destructive:
+## Admin panel access
 
-```bash
-yarn drop-db
-```
+The admin panel web app has its own login settings. Do not put
+`ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, or `VIEWER_PASSWORD` in this
+repository’s `.env`. The management backend reads `MANAGEMENT_*` values from its
+own host environment. See [ADMIN_PANEL.md](ADMIN_PANEL.md).
 
-Do not run destructive database commands against production unless the target
-environment and backup plan are confirmed.
+`INTERNAL_API_AUTH_TOKEN` must be private in production. The API refuses to
+start with it missing or set to a public example value. Never commit `.env`.

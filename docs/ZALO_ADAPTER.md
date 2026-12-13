@@ -1,10 +1,8 @@
 # Zalo Adapter
 
-Status: Phase 6 complete. The production Vercel webhook is registered, live
-delivery is confirmed, and the restricted-command checklist passed on
-2026-09-02. The owner confirmed `/subscribe` works and reported the Zalo bot
-working properly on 2026-09-07, completing the subscriber broadcast checkpoint.
-Local polling is stopped.
+Status: production uses the Vercel `chiateam-zalo-webhook` function, which
+calls the Vultr API. Local polling is a development option only. The command
+list below is the current supported Zalo surface.
 
 The Zalo adapter currently reuses the shared football core for:
 
@@ -18,15 +16,17 @@ The Zalo adapter currently reuses the shared football core for:
 /dempoll
 /bench
 /team
+/qr
 ```
 
 Only `/vote` changes football state. `/subscribe` and `/unsubscribe` store
-announcement preferences separately. Zalo `/zalosay` sends its text to the
-current conversation. Telegram `/zalosay` now previews and confirms a broadcast
-to opted-in Zalo subscribers, not the single owner chat. See
-[broadcast setup and recovery](ZALO_BROADCAST.md). Other commands are read-only. Roster and
-team-management commands are not registered, so commands such as `/addme` and
-`/chiateam` are hidden and cause no bot action.
+announcement preferences separately. `/qr` returns only the requesting user's
+own payment QR; see [the payment guide](PAYMENT_QR_AND_WEBHOOK.md). Zalo
+`/zalosay` sends its text to the current conversation. Telegram `/zalosay`
+previews and confirms a broadcast to opted-in Zalo subscribers, not the single
+owner chat. See [broadcast setup and recovery](ZALO_BROADCAST.md). Other
+commands are read-only. Roster and team-management commands are not registered,
+so commands such as `/addme` and `/chiateam` are hidden and cause no bot action.
 
 Zalo has no native poll-send method or message buttons in its current Bot API.
 `/poll` shows the active Telegram-created vote, tells users to send `/vote`,
@@ -64,7 +64,7 @@ state through the API.
 
 Private replies use the `chat.id` from each incoming Zalo message. Telegram
 `CHAT_ID` and `*_THREAD_ID` settings do not affect them. Standard emoji work in
-the greeting and help menu. See [reply templates and private chats](CHAT_REPLIES.md).
+the greeting and help menu. See [command and reply formatting](BOT_COMMANDS.md).
 
 ## Greeting
 

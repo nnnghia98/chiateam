@@ -8,7 +8,13 @@ const {
   formatMoney,
   normalizeFeeState,
 } = require('./fee-view');
-const { calculateTwoTeamFee, roundUpFee } = require('./two-team-fee');
+const {
+  buildSimpleFeeRows,
+  buildTwoTeamFeeRows,
+  calculateTwoTeamFee,
+  feeRowsFromBreakdown,
+  roundUpFee,
+} = require('./two-team-fee');
 
 const CHIATIEN_MESSAGES = Object.freeze({
   usage: '⚠️ Dùng /chiatien không kèm tham số.',
@@ -38,25 +44,11 @@ const paymentActions = Object.freeze([
 const createAnnouncementResult = text =>
   createTextResult(text, paymentActions, { channel: 'announcement' });
 function createDetailedFeeRows(breakdown) {
-  return [
-    ...breakdown.winnerMembers.map(name => ({
-      name,
-      team: breakdown.winnerName,
-      amount: breakdown.winnerTotal,
-    })),
-    ...breakdown.loserMembers.map(name => ({
-      name,
-      team: breakdown.loserName,
-      amount: breakdown.loserTotal,
-    })),
-  ];
+  return feeRowsFromBreakdown(breakdown, 'amount');
 }
 
 function createSimpleFeeRows(feeState, amount) {
-  return [
-    ...feeState.teamA.map(name => ({ name, team: 'HOME', amount })),
-    ...feeState.teamB.map(name => ({ name, team: 'AWAY', amount })),
-  ];
+  return buildSimpleFeeRows(feeState, amount, 'amount');
 }
 
 function normalizePlayerName(name) {
@@ -161,7 +153,10 @@ function createChiatienCommand() {
           tiensan: feeState.tiensan,
           tiennuoc: feeState.tiennuoc,
           breakdown,
-          feeRows: createDetailedFeeRows(breakdown),
+          feeRows: buildTwoTeamFeeRows(feeState, {
+            breakdown,
+            amountKey: 'amount',
+          }),
         };
       }
 
@@ -173,7 +168,7 @@ function createChiatienCommand() {
         tiennuoc: feeState.tiennuoc,
         totalMembers,
         perMember,
-        feeRows: createSimpleFeeRows(feeState, perMember),
+        feeRows: buildSimpleFeeRows(feeState, perMember, 'amount'),
       };
     },
     reply: async outcome => {

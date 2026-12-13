@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 const { formatMoney, normalizeFeeState } = require('./fee-view');
-const { calculateTwoTeamFee, roundUpFee } = require('./two-team-fee');
+const { buildTwoTeamFeeRows } = require('./two-team-fee');
 const { normalizeAttendanceVote } = require('./attendance-vote');
 
 const PAYMENT_STATUSES = Object.freeze(['unpaid', 'partial', 'paid']);
@@ -233,43 +233,11 @@ function buildFeeRowsFromState(state) {
     return null;
   }
 
-  const breakdown = calculateTwoTeamFee({
-    tiensan: feeState.tiensan,
-    tiennuoc: feeState.tiennuoc,
-    teamThua: feeState.teamThua,
-    teamA: feeState.teamA,
-    teamB: feeState.teamB,
+  const feeRows = buildTwoTeamFeeRows(feeState, {
+    amountKey: 'expectedAmount',
   });
 
-  if (breakdown) {
-    return [
-      ...breakdown.winnerMembers.map(name => ({
-        name,
-        team: breakdown.winnerName,
-        expectedAmount: breakdown.winnerTotal,
-      })),
-      ...breakdown.loserMembers.map(name => ({
-        name,
-        team: breakdown.loserName,
-        expectedAmount: breakdown.loserTotal,
-      })),
-    ];
-  }
-
-  const perMember = roundUpFee(feeState.tiensan / totalMembers);
-
-  return [
-    ...feeState.teamA.map(name => ({
-      name,
-      team: 'HOME',
-      expectedAmount: perMember,
-    })),
-    ...feeState.teamB.map(name => ({
-      name,
-      team: 'AWAY',
-      expectedAmount: perMember,
-    })),
-  ];
+  return feeRows.length > 0 ? feeRows : null;
 }
 
 function createPaymentSession({

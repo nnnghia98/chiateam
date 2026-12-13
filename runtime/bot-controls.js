@@ -52,7 +52,7 @@ function createBotControlsClient({
   let sawSuccessfulContract = false;
   let warnedLegacy = false;
 
-  async function check(command) {
+  async function check() {
     const token = resolveInternalApiToken(env) || '';
     if (!token) {
       return {

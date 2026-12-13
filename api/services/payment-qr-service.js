@@ -513,12 +513,18 @@ function createPaymentQrService({
     }
 
     let photoUrl = null;
-    if (uploadPhoto && zaloImageStorageService?.uploadImage) {
+    if (
+      uploadPhoto &&
+      typeof zaloImageStorageService?.uploadPrivateImage === 'function'
+    ) {
       try {
-        const uploaded = await zaloImageStorageService.uploadImage({
-          dataBase64: png.toString('base64'),
-          contentType: 'image/png',
-        });
+        const uploaded = await zaloImageStorageService.uploadPrivateImage(
+          {
+            dataBase64: png.toString('base64'),
+            contentType: 'image/png',
+          },
+          { prefix: `qr/${player.key}`, expiresIn: 300 }
+        );
         photoUrl =
           typeof uploaded?.photoUrl === 'string' ? uploaded.photoUrl : null;
       } catch (error) {

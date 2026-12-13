@@ -8,4 +8,11 @@ function managedConnectionOptions(connectionString, env = process.env) {
       : {}),
   };
 }
-module.exports = { managedConnectionOptions };
+
+function managedPoolOptions(connectionString, env = process.env, extra = {}) {
+  return {
+    ...managedConnectionOptions(connectionString, env),
+    ...extra,
+  };
+}
+module.exports = { managedConnectionOptions, managedPoolOptions };

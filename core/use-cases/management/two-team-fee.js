@@ -45,7 +45,69 @@ function calculateTwoTeamFee({ tiensan, tiennuoc, teamThua, teamA, teamB }) {
   });
 }
 
+function feeRowsFromBreakdown(breakdown, amountKey = 'amount') {
+  return [
+    ...breakdown.winnerMembers.map(name => ({
+      name,
+      team: breakdown.winnerName,
+      [amountKey]: breakdown.winnerTotal,
+    })),
+    ...breakdown.loserMembers.map(name => ({
+      name,
+      team: breakdown.loserName,
+      [amountKey]: breakdown.loserTotal,
+    })),
+  ];
+}
+
+function buildSimpleFeeRows(feeState, amount, amountKey = 'amount') {
+  return [
+    ...feeState.teamA.map(name => ({
+      name,
+      team: 'HOME',
+      [amountKey]: amount,
+    })),
+    ...feeState.teamB.map(name => ({
+      name,
+      team: 'AWAY',
+      [amountKey]: amount,
+    })),
+  ];
+}
+
+function buildTwoTeamFeeRows(
+  feeState,
+  { breakdown, amountKey = 'amount' } = {}
+) {
+  const resolvedBreakdown =
+    breakdown === undefined
+      ? calculateTwoTeamFee({
+          tiensan: feeState.tiensan,
+          tiennuoc: feeState.tiennuoc,
+          teamThua: feeState.teamThua,
+          teamA: feeState.teamA,
+          teamB: feeState.teamB,
+        })
+      : breakdown;
+
+  if (resolvedBreakdown) {
+    return feeRowsFromBreakdown(resolvedBreakdown, amountKey);
+  }
+
+  const totalMembers = feeState.teamA.length + feeState.teamB.length;
+  if (totalMembers === 0) return [];
+
+  return buildSimpleFeeRows(
+    feeState,
+    roundUpFee(feeState.tiensan / totalMembers),
+    amountKey
+  );
+}
+
 module.exports = {
+  buildSimpleFeeRows,
+  buildTwoTeamFeeRows,
   calculateTwoTeamFee,
+  feeRowsFromBreakdown,
   roundUpFee,
 };

@@ -584,9 +584,9 @@ test('Zalo QR notes use a deterministic token and only resolve the linked user',
       PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
     },
     zaloImageStorageService: {
-      async uploadImage(payload) {
-        uploads.push(payload);
-        return { photoUrl: 'https://cdn.example/qr.png' };
+      async uploadPrivateImage(payload, options) {
+        uploads.push({ payload, options });
+        return { photoUrl: 'https://cdn.example/qr.png?signed=1' };
       },
     },
   });
@@ -608,8 +608,10 @@ test('Zalo QR notes use a deterministic token and only resolve the linked user',
 
   assert.match(minh.transferNote, /^CHIATEAM ZABC123 /);
   assert.match(zalo.transferNote, /^CHIATEAM ZABC123 /);
-  assert.equal(zalo.photoUrl, 'https://cdn.example/qr.png');
+  assert.equal(zalo.photoUrl, 'https://cdn.example/qr.png?signed=1');
   assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].options.prefix, 'qr/p1a2b3c');
+  assert.equal(uploads[0].options.expiresIn, 300);
   assert.equal(other.code, 'PLAYER_NOT_FOUND');
   assert.match(zalo.caption, /Số tiền:/);
   assert.match(zalo.caption, /Nội dung CK:/);
@@ -646,7 +648,7 @@ test('Zalo QR returns metadata with null photoUrl when upload fails', async () =
       PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
     },
     zaloImageStorageService: {
-      async uploadImage() {
+      async uploadPrivateImage() {
         throw new Error('upload failed');
       },
     },

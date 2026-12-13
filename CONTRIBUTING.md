@@ -4,7 +4,8 @@ Thank you for helping improve ChiaTeam Bot.
 
 ## Before you start
 
-- Read the README and related files in `docs/`.
+- Read the README, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`, and the
+  relevant guide in `docs/` before changing behavior.
 - Run `yarn setup`, add your own `.env` values, and follow
   `docs/DATABASE_SETUP.md`.
 - Use the root `.env` file for local values. Do not add environment-specific
@@ -22,7 +23,9 @@ Thank you for helping improve ChiaTeam Bot.
    `yarn test`, plus any focused checks that apply to your change. The same
    checks run on every pull request. Test live integrations only with safe
    test data.
-6. Update documentation when setup, commands, or behavior changes.
+6. Update documentation when setup, commands, routes, settings, or deployment
+   behavior changes. Keep the README documentation index and the baseline
+   architecture/deployment pages current, and remove links to retired docs.
 
 Use clear commit messages in this form:
 

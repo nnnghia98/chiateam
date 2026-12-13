@@ -45,25 +45,30 @@ platform events do not enter core state.
 Telegram accepts all supported slash commands and alternate names. Its slash
 menu advertises `/start` to open the recommended button menu. Reply-keyboard
 and inline buttons use the same commands and permission checks. See
-[`COMMAND_CATALOG.md`](COMMAND_CATALOG.md) for the core action catalog.
+[`BOT_COMMANDS.md`](BOT_COMMANDS.md) for the current command surface.
 
 The Zalo adapter currently exposes:
 
 ```text
 /start
 /zalosay MESSAGE   (alias: /say; admin only)
+/subscribe
+/unsubscribe
 /poll
 /vote
 /dempoll
 /bench
 /team
+/qr
 ```
 
 Zalo `/poll` shows the shared Telegram-created vote and points users to
 `/vote`. Bare `/vote` shows two text choices. `/vote 1` means “⚽️ Đá” and
 `/vote 0` means “🫷 Thôi”. `/bench` and `/team` are read-only. Roster commands
-such as `/addme` and `/chiateam` are not registered on Zalo. See
-[`ZALO_ADAPTER.md`](ZALO_ADAPTER.md) for setup and live checks.
+such as `/addme` and `/chiateam` are not registered on Zalo. `/qr` resolves only
+the requesting user's own payment QR. See
+[`ZALO_ADAPTER.md`](ZALO_ADAPTER.md) for setup and live checks, and
+[`PAYMENT_QR_AND_WEBHOOK.md`](PAYMENT_QR_AND_WEBHOOK.md) for the payment flow.
 
 The Messenger webhook MVP exposes the same shared vote and read commands,
 without Zalo's announcement command:

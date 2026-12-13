@@ -1,4 +1,5 @@
 const { Pool } = require('pg');
+const { managedPoolOptions } = require('../db/managed-connection');
 
 const PLATFORMS = ['telegram', 'zalo'];
 const MODES = ['polling', 'webhook'];
@@ -21,16 +22,13 @@ function createBotControlsService({ db, clock = () => new Date() } = {}) {
   // An injected database is used by tests. Production must have DATABASE_URL.
   const injectedDb = Boolean(db);
   if (!db && process.env.DATABASE_URL) {
-    db = new Pool({
-      connectionString: process.env.DATABASE_URL,
-      ssl:
-        process.env.NODE_ENV === 'production'
-          ? { rejectUnauthorized: false }
-          : false,
-      statement_timeout: 2000,
-      query_timeout: 3000,
-      connectionTimeoutMillis: 5000,
-    });
+    db = new Pool(
+      managedPoolOptions(process.env.DATABASE_URL, process.env, {
+        statement_timeout: 2000,
+        query_timeout: 3000,
+        connectionTimeoutMillis: 5000,
+      })
+    );
   }
   const configured = injectedDb || Boolean(process.env.DATABASE_URL);
   let tablePromise;

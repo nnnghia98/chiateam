@@ -103,11 +103,6 @@ function normalizeOutcome(rawValue) {
   return value === 0 || value === 1 || value === 2 ? value : null;
 }
 
-function inferOutcomeFromScore(score) {
-  const parsedScore = parseScore(score);
-  return parsedScore ? parsedScore.outcome : null;
-}
-
 function normalizeScoreValue(rawValue) {
   const value =
     typeof rawValue === 'number'
@@ -579,7 +574,6 @@ async function getOverallBoard() {
   ]);
 
   const members = membersResult.rows.map(mapMember);
-  const matchById = Object.fromEntries(matches.map(match => [match.id, match]));
   const predictions = Object.fromEntries(
     members.map(member => [member.memberId, {}])
   );
@@ -698,7 +692,6 @@ async function getMemberPredictionBoard(rawKey) {
 
   const member = mapMember(memberRow);
   const matches = await listMatches();
-  const matchById = Object.fromEntries(matches.map(match => [match.id, match]));
   const { rows } = await db.query(
     `
       SELECT match_id, member_id, prediction, updated_at

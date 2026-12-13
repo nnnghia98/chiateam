@@ -1,75 +1,153 @@
-# API and data storage
+# HTTP API
 
-## API
+The API uses Node's built-in `http` module and PostgreSQL through `pg`. The full
+router lives in `api/routes/server.js`.
 
-The API uses Node's built-in `http` module and PostgreSQL via `pg`.
+## Authentication
 
-Core endpoints include:
+| Mode                | Headers                                                          | Use                                             |
+| ------------------- | ---------------------------------------------------------------- | ----------------------------------------------- |
+| Public              | None                                                             | Health, public status, safe player/match reads  |
+| Internal viewer     | `x-internal-api-auth: <token>`, `x-admin-role: viewer`           | Read settings, full bot state, full player rows |
+| Internal admin      | `x-internal-api-auth: <token>`, `x-admin-role: admin`            | Mutations and payment/admin operations          |
+| Trusted bot service | `x-internal-api-auth: <token>` with no role                      | Bot-controls runtime check, full player reads   |
+| Payment webhook     | `X-Webhook-Secret: <secret>` or `Authorization: Bearer <secret>` | TPBank transfer webhook                         |
+| Management admin    | `x-management-admin-auth: <token>`                               | Admin panel backend snapshot and operations     |
+| Management service  | `x-management-auth: <service-token>`                             | Runtime lease/report calls                      |
 
-- `GET /healthz`
-- `GET /api/status`
-- `GET /api/settings`
-- `POST /api/settings`
-- `GET /api/players`
-- `GET /api/players/:number`
-- `POST /api/players`
-- `PUT /api/players/:number`
-- `POST /api/players/:number/avatar`
-- `DELETE /api/players/:number`
-- `GET /api/matches`
-- `GET /api/matches/:date`
-- `POST /api/matches`
-- `PUT /api/matches/:date`
-- `DELETE /api/matches/:date`
-- `GET /api/bot-storage`
-- `POST /api/bot-storage`
-- `POST /api/bot-storage/reset`
-- `POST /api/bot-storage/sync`
+`INTERNAL_API_AUTH_TOKEN` must be private in production. Missing or public
+example values stop the API at startup. Management tokens are separate and must
+not be reused.
 
-Admin-only endpoints require:
+Public `GET /api/players` and `GET /api/players/:number` return only
+`number`, `name`, `username`, and `avatar`. Authenticated callers receive full
+rows. Authenticated full responses use `Cache-Control: no-store`.
 
-```text
-x-internal-api-auth: <INTERNAL_API_AUTH_TOKEN>
-x-admin-role: admin
-```
+`GET /api/bot-storage` requires viewer/admin auth and returns `Cache-Control:
+no-store`; it is never public. Its POST/reset/sync routes require admin.
 
-Viewer endpoints accept `x-admin-role: viewer` with the same internal token.
-`GET /api/bot-storage` is public and does not require authentication headers.
+## Route matrix
 
-In production, the API refuses to start unless `INTERNAL_API_AUTH_TOKEN` is set
-to a private value. Outside production, it falls back to a public development
-token and logs a warning; do not expose that API to a network.
+### Public
 
-See [HTTP_TEST_EXAMPLES.md](HTTP_TEST_EXAMPLES.md) for sample calls.
-The Telegram match-fee QR flow and incoming bank webhook are described in
-[PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
+| Method   | Path                                                  | Purpose                                        |
+| -------- | ----------------------------------------------------- | ---------------------------------------------- |
+| `GET`    | `/healthz`                                            | Plain-text health check                        |
+| `GET`    | `/api/status`                                         | Process status and public settings             |
+| `GET`    | `/api/players`                                        | Safe public roster fields                      |
+| `GET`    | `/api/players/:number`                                | Safe public player fields                      |
+| `GET`    | `/api/matches`                                        | Matches with player rosters; `limit`, `offset` |
+| `GET`    | `/api/matches/:date`                                  | One match by `YYYY-MM-DD`                      |
+| `GET`    | `/api/matches/by-id/:matchId/video-sources`           | Match video sources                            |
+| `PUT`    | `/api/matches/by-id/:matchId/video-sources`           | Replace video sources                          |
+| `GET`    | `/api/matches/by-id/:matchId/highlights`              | Match highlights                               |
+| `POST`   | `/api/matches/by-id/:matchId/highlights`              | Create a highlight                             |
+| `DELETE` | `/api/matches/by-id/:matchId/highlights`              | Delete all highlights                          |
+| `PUT`    | `/api/matches/by-id/:matchId/highlights/:highlightId` | Update a highlight                             |
+| `DELETE` | `/api/matches/by-id/:matchId/highlights/:highlightId` | Delete a highlight                             |
 
-## Data storage
+Match-media write routes currently have no internal auth check in the router.
+Treat that as a review item before exposing new write clients. Their reads are
+public.
 
-Structured data is stored in PostgreSQL, usually Supabase Postgres, through
-`DATABASE_URL`.
+All paths under `/api/world-cup-predictions` return HTTP 410
+`WORLD_CUP_PREDICTIONS_API_FROZEN` before route auth runs. The database tables
+and service code remain for historical data.
 
-Main tables:
+### Viewer or admin
 
-- `players`
-- `matches`
-- `match_players`
-- `match_player_stats`
-- `storage`
-- `current_match`
+Send `x-internal-api-auth` and a valid `x-admin-role`.
 
-Player avatars are uploaded to Supabase Storage using:
+| Method | Path                   | Purpose                   |
+| ------ | ---------------------- | ------------------------- |
+| `GET`  | `/api/settings`        | Runtime settings snapshot |
+| `GET`  | `/api/bot-storage`     | Full bot state, no-store  |
+| `GET`  | `/api/players`         | Full player rows          |
+| `GET`  | `/api/players/:number` | Full player row           |
+| `GET`  | `/api/2nikes`          | List 2Nike media          |
+| `POST` | `/api/2nikes`          | Create a 2Nike entry      |
 
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `SUPABASE_STORAGE_BUCKET`
+A trusted bot service token without a role may read full player rows and call the
+bot-controls check route.
 
-### Persistent bot state
+### Admin
 
-Next-match state is stored only in PostgreSQL table `storage`. `DATABASE_URL`
-is required. Missing configuration logs an error and fails the operation.
-Database failures are returned as errors; no local file is used as a fallback.
-An empty table returns default state without importing legacy JSON files.
-Back up the database before risky storage changes or deployment cutovers.
+Admin routes require `x-admin-role: admin` in addition to the internal token.
 
-For fresh setup and migration safety, see [DATABASE_SETUP.md](DATABASE_SETUP.md).
+| Method   | Path                                   | Purpose                                           |
+| -------- | -------------------------------------- | ------------------------------------------------- |
+| `POST`   | `/api/settings`                        | Update runtime settings                           |
+| `POST`   | `/api/players`                         | Create a player                                   |
+| `PUT`    | `/api/players/:number`                 | Update name, username, or avatar                  |
+| `POST`   | `/api/players/:number/avatar`          | Upload an avatar                                  |
+| `DELETE` | `/api/players/:number`                 | Delete a player                                   |
+| `POST`   | `/api/matches`                         | Create a match                                    |
+| `PUT`    | `/api/matches/:date`                   | Update match fields                               |
+| `DELETE` | `/api/matches/:date`                   | Delete a match                                    |
+| `GET`    | `/api/bot-controls`                    | Read platform command controls                    |
+| `POST`   | `/api/bot-controls/:platform`          | Enable or pause commands                          |
+| `POST`   | `/api/bot-storage`                     | Save bot state                                    |
+| `POST`   | `/api/bot-storage/reset`               | Reset bot state                                   |
+| `POST`   | `/api/bot-storage/sync`                | Sync bench from the active vote                   |
+| `GET`    | `/api/payment-session`                 | Read the payment session                          |
+| `POST`   | `/api/payment-session`                 | Start, mark, assign, dismiss, post, or resolve QR |
+| `POST`   | `/api/zalo-announcements/upload-image` | Upload an announcement image                      |
+| `POST`   | `/api/zalo-announcements/:operation`   | Subscriber and broadcast operations               |
+| `POST`   | `/api/zalo-greetings/claim`            | Claim a one-time greeting                         |
+| `POST`   | `/api/webhook-events/:operation`       | Claim, complete, or release a webhook event       |
+
+The `zalo-announcements` operations are `subscribe`, `unsubscribe`,
+`refreshSubscriber`, `subscribers`, `prepare`, `content`, `claim`, `next`,
+`record`, `finish`, `cancel`, and `status`. `webhook-events` operations are
+`claim`, `complete`, and `release`.
+
+`POST /api/bot-controls/:platform/check` is not an admin route. It accepts a
+trusted bot service token without a role and a body containing only `mode`.
+
+### Payment webhook
+
+| Method | Path                          | Auth           |
+| ------ | ----------------------------- | -------------- |
+| `POST` | `/webhooks/payments/incoming` | Webhook secret |
+
+The secret is checked with a timing-safe comparison before the JSON body is
+read or parsed. Missing `PAYMENT_WEBHOOK_SECRET` returns `503`; a bad or missing
+secret returns `401` without reading the payload. The endpoint accepts a JSON
+body up to 1 MB. See [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
+
+### Management backend
+
+| Path                                      | Auth                              |
+| ----------------------------------------- | --------------------------------- |
+| `/api/management` and `/api/management/*` | `x-management-admin-auth`         |
+| `/api/management/runtime/:service`        | `x-management-auth` service token |
+
+These routes return `Cache-Control: no-store`. They are served by
+`api/management/routes.js` and documented operationally in
+[ADMIN_PANEL.md](ADMIN_PANEL.md).
+
+## Responses and errors
+
+- JSON routes return JSON with an appropriate status. `/healthz` returns plain
+  `ok`.
+- `401` means missing or invalid internal authentication.
+- `403` means the caller has a valid token but not the required admin role.
+- `404` means an unknown route or record.
+- `409` means a stale session, conflict, or state mismatch.
+- `503` means webhook/storage/database configuration is unavailable.
+- Payment webhook responses are `{ ok, matched, review, duplicate, ignored }`
+  with an optional safe player summary.
+
+## Optional Gemini commentary
+
+If `GEMINI_API_KEY` is set, match responses can include a short Vietnamese
+commentary generated by `api/services/ai-service.js`. It is optional; absence or
+failure does not block match data. There are no standalone `/ai` or `/aichat`
+commands.
+
+## Related guides
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) for process boundaries.
+- [DATABASE_SETUP.md](DATABASE_SETUP.md) for schema, backups, and TLS.
+- [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md) for payment flows.
+- [ADMIN_PANEL.md](ADMIN_PANEL.md) for management routes and settings.

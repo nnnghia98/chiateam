@@ -69,6 +69,7 @@ const DEFAULT_PORT = Number(
 const defaultWebhookEventService = createWebhookEventService();
 const {
   createPaymentSessionService,
+  readWebhookSecret,
 } = require('../services/payment-session-service');
 const {
   createIncomingPaymentWebhookService,
@@ -321,6 +322,20 @@ function requireAdmin(req, res, headers) {
     return false;
   }
   return true;
+}
+
+function hasFullPlayerAccess(req) {
+  return isAuthenticated(req) || isTrustedBotService(req);
+}
+
+function publicPlayer(player) {
+  if (!player || typeof player !== 'object') return player;
+  return {
+    number: player.number,
+    name: player.name,
+    username: player.username,
+    avatar: player.avatar,
+  };
 }
 
 function sendPredictionResult(
@@ -742,6 +757,9 @@ function createUiApiServer({
   incomingPaymentService = defaultIncomingPaymentWebhookService,
   paymentQrService = defaultPaymentQrService,
   managementService,
+  getAllPlayers: getAllPlayersOverride = getAllPlayers,
+  getPlayerByNumber: getPlayerByNumberOverride = getPlayerByNumber,
+  readBotStorage: readBotStorageOverride = readBotStorage,
 } = {}) {
   if (
     !managementService &&
@@ -785,6 +803,26 @@ function createUiApiServer({
     if (path === '/webhooks/payments/incoming') {
       if (req.method !== 'POST') {
         return sendJson(res, 405, { ok: false }, headers);
+      }
+
+      // Authenticate before reading the body so rejected callers never get a
+      // JSON parse attempt or a buffered payload.
+      const webhookAuth = readWebhookSecret(req.headers, process.env);
+      if (webhookAuth.status === 503) {
+        return sendJson(
+          res,
+          503,
+          { ok: false, error: 'WEBHOOK_NOT_CONFIGURED' },
+          headers
+        );
+      }
+      if (webhookAuth.status === 401) {
+        return sendJson(
+          res,
+          401,
+          { ok: false, error: 'UNAUTHORIZED' },
+          headers
+        );
       }
 
       try {
@@ -989,8 +1027,17 @@ function createUiApiServer({
     // Players management API (for admin panel)
     if (path === '/api/players' && req.method === 'GET') {
       try {
-        const players = await getAllPlayers();
-        return sendJson(res, 200, players, headers);
+        const fullAccess = hasFullPlayerAccess(req);
+        const players = await getAllPlayersOverride();
+        const body = fullAccess
+          ? players
+          : (Array.isArray(players) ? players : []).map(publicPlayer);
+        return sendJson(
+          res,
+          200,
+          body,
+          fullAccess ? { ...headers, 'Cache-Control': 'no-store' } : headers
+        );
       } catch (e) {
         console.error('Error fetching players via UI API:', e);
         return sendJson(
@@ -1061,12 +1108,18 @@ function createUiApiServer({
       }
 
       try {
-        const player = await getPlayerByNumber(number);
+        const player = await getPlayerByNumberOverride(number);
         if (!player) {
           return sendJson(res, 404, { error: 'NOT_FOUND' }, headers);
         }
 
-        return sendJson(res, 200, player, headers);
+        const fullAccess = hasFullPlayerAccess(req);
+        return sendJson(
+          res,
+          200,
+          fullAccess ? player : publicPlayer(player),
+          fullAccess ? { ...headers, 'Cache-Control': 'no-store' } : headers
+        );
       } catch (e) {
         console.error('Error fetching player via UI API:', e);
         return sendJson(res, 500, { error: 'Failed to fetch player' }, headers);
@@ -2201,8 +2254,13 @@ function createUiApiServer({
 
     // Bot Storage API
     if (path === '/api/bot-storage' && req.method === 'GET') {
+      if (!requireAuthenticated(req, res, headers)) return;
+
       try {
-        return sendJson(res, 200, await readBotStorage(), headers);
+        return sendJson(res, 200, await readBotStorageOverride(), {
+          ...headers,
+          'Cache-Control': 'no-store',
+        });
       } catch (e) {
         console.error('Error reading bot storage:', e);
         return sendJson(

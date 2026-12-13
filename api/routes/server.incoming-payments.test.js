@@ -12,6 +12,7 @@ async function startServer(t, overrides) {
   const previous = {
     INTERNAL_API_AUTH_TOKEN: process.env.INTERNAL_API_AUTH_TOKEN,
     MAINTENANCE_MODE: process.env.MAINTENANCE_MODE,
+    PAYMENT_WEBHOOK_SECRET: process.env.PAYMENT_WEBHOOK_SECRET,
   };
   t.after(() => {
     for (const [key, value] of Object.entries(previous)) {
@@ -21,6 +22,7 @@ async function startServer(t, overrides) {
   });
   process.env.INTERNAL_API_AUTH_TOKEN = TOKEN;
   process.env.MAINTENANCE_MODE = 'false';
+  process.env.PAYMENT_WEBHOOK_SECRET = 'webhook-secret';
 
   const { createUiApiServer } = require('./server');
   const application = createUiApiServer({
@@ -67,6 +69,31 @@ test('incoming payment webhook bypasses admin auth and returns structured result
 
   const wrongMethod = await fetch(`${baseUrl}/webhooks/payments/incoming`);
   assert.equal(wrongMethod.status, 405);
+});
+
+test('payment webhook rejects an unauthenticated body before parsing', async t => {
+  const calls = [];
+  const baseUrl = await startServer(t, {
+    incomingPaymentService: {
+      async handleWebhook({ payload }) {
+        calls.push(payload);
+        return { statusCode: 200, body: { ok: true } };
+      },
+    },
+  });
+
+  const response = await fetch(`${baseUrl}/webhooks/payments/incoming`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{"text":"bank transfer secret bank content"',
+  });
+
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), {
+    ok: false,
+    error: 'UNAUTHORIZED',
+  });
+  assert.equal(calls.length, 0);
 });
 
 test('payment session API requires admin and dispatches actions', async t => {
@@ -162,7 +189,10 @@ test('invalid webhook JSON is logged by code without bank content', async t => {
 
   const response = await fetch(`${baseUrl}/webhooks/payments/incoming`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer webhook-secret',
+    },
     body: '{"text":"bank transfer secret bank content"',
   });
 

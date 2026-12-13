@@ -1,150 +1,107 @@
 # Bot commands and platforms
 
-The bot uses a shared platform-independent command runtime. Telegram input,
-output, polls, permissions, and callbacks stay under `platforms/telegram/`.
-The shared action list is defined in `core/commands/command-manifest.js`.
-Telegram starts these actions from its menu. Zalo and Messenger can still use
-slash commands from their smaller platform lists.
+The active command surface is `core/commands/command-manifest.js`. Telegram,
+Zalo, and Messenger each register a platform-specific subset from the shared
+runtime. Bot replies are in Vietnamese and fees are in VND. One installation
+manages one football community.
 
-Bot replies are in Vietnamese, and fees are in VND. One installation manages
-one football community.
+## Shared command manifest
 
-## Actions available to the shared bot runtime
+`player` commands are open to registered users. `admin` commands require the
+configured bot admin identity.
 
-| Area             | Commands                                                                       |
-| ---------------- | ------------------------------------------------------------------------------ |
-| Help             | `/start`                                                                       |
-| Zalo messaging   | `/zalosay`, `/say`                                                             |
-| Bench            | `/addme`, `/add`, `/bench`, `/editbench`, `/clearbench`                        |
-| Teams            | `/chiateam`, `/team`, `/addtoteam`, `/clearteam`                               |
-| Team constraints | `/manifest`, `/mf`, `/manifests`, `/removemanifest`, `/clearmanifests`         |
-| Venue and fees   | `/san`, `/clearsan`, `/tiensan`, `/tiennuoc`, `/winner`, `/loser`, `/chiatien` |
-| Attendance vote  | `/taovote`, `/vote`, `/clearvote`, `/demvote`, `/sync`                         |
-| Players          | `/register`, `/me`                                                             |
-| Matches          | `/match`, `/matches`                                                           |
-| Admin reset      | `/reset`                                                                       |
+| Command           | Aliases      | Access | Notes                                                                         |
+| ----------------- | ------------ | ------ | ----------------------------------------------------------------------------- |
+| `/start`          | -            | player | Help, command list, and Telegram menu                                         |
+| `/thanhtoan`      | -            | player | Payment checklist; `qr` opens the QR picker; admin actions manage reviews     |
+| `/zalosay`        | `/say`       | admin  | Prepare and confirm a Zalo subscriber broadcast                               |
+| `/addme`          | -            | player | Add the sender to the bench                                                   |
+| `/add`            | -            | player | Add one or more named guests                                                  |
+| `/bench`          | -            | player | Show the bench                                                                |
+| `/editbench`      | -            | admin  | Rename a bench member                                                         |
+| `/clearbench`     | -            | admin  | Clear selected members or `all`                                               |
+| `/chiateam`       | -            | admin  | Split two or three teams                                                      |
+| `/team`           | -            | player | Show the current team                                                         |
+| `/addtoteam`      | -            | admin  | Add a member to a team                                                        |
+| `/clearteam`      | -            | admin  | Remove selected members or clear a team                                       |
+| `/manifest`       | -            | player | Create a team-split condition                                                 |
+| `/manifests`      | `/mf`        | player | List team-split conditions                                                    |
+| `/removemanifest` | -            | player | Remove one condition                                                          |
+| `/clearmanifests` | -            | admin  | Remove all conditions                                                         |
+| `/san`            | -            | player | View venue; admin can update                                                  |
+| `/clearsan`       | -            | admin  | Clear the venue                                                               |
+| `/tiensan`        | -            | player | View pitch fee; admin can update                                              |
+| `/tiennuoc`       | -            | player | View water fee; admin can update                                              |
+| `/winner`         | -            | player | View winning side; admin can update                                           |
+| `/loser`          | -            | player | Deprecated transition name; redirects to `/winner`                            |
+| `/chiatien`       | -            | player | Preview each player's fee without posting a payment request                   |
+| `/taopoll`        | `/taovote`   | admin  | Create an attendance poll                                                     |
+| `/vote`           | -            | player | Choose or change the sender's vote                                            |
+| `/dempoll`        | `/demvote`   | player | Show poll results                                                             |
+| `/sync`           | -            | admin  | Copy attending voters to the bench                                            |
+| `/clearpoll`      | `/clearvote` | admin  | Close and remove the current poll                                             |
+| `/editpoll`       | -            | admin  | Manage the poll and participants                                              |
+| `/register`       | -            | player | Register a shirt number; `add NAME NUMBER` and `delete NUMBER` are admin-only |
+| `/me`             | -            | player | Show the sender's player record                                               |
+| `/match`          | -            | player | View a match; admin can change it                                             |
+| `/matches`        | -            | player | List recent matches                                                           |
+| `/reset`          | -            | admin  | Reset next-match state                                                        |
 
-`/chiatien` previews the costs, player count, and final HOME/AWAY player amounts
-in one group message. It does not show the calculation or result labels.
-Each final player fee is rounded up to the next 500 VND.
-
-Standalone AI and unsupported World Cup names are not
-part of the supported bot runtime.
-
-Send `/start` in Telegram to show the bot description and a reply keyboard
-below the message box. The description and keyboard appear in the chat and
-topic where you sent `/start`.
-
-Telegram accepts all supported slash commands and alternate names, including
-`/reset`, `/vote`, and `/team`. Menu buttons are recommended for convenience;
-users can still type commands. The slash menu advertises `/start` to open the
-button menu. Admin commands still require admin permission. Zalo keeps its smaller
-slash-command list and personal greeting. Sending `/start` does not change
-match data or subscribe anyone to announcements.
+`/chiatien` rounds each final player fee up to the next 500 VND. `/thanhtoan`
+and the payment QR flow are documented in
+[PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
 
 ## Telegram menu
 
-The menu has two buttons per row.
+Telegram shows eight buttons in four rows of two. Each opens a hub or asks for
+confirmation; the buttons do not bypass permissions or paused-command checks.
 
-| Menu button        | Action                                    |
-| ------------------ | ----------------------------------------- |
-| 🗳️ Vote ngay       | Open vote choices                         |
-| 🗳️ Tạo vote        | Ask for the new vote question             |
-| 📋 Bench           | Show the bench                            |
-| ✏️ Sửa bench       | Choose and rename a bench member          |
-| 🗑️ Xoá khỏi bench  | Choose members to remove                  |
-| 👤 Thêm người      | Ask for guest names                       |
-| 🎲 Chia team       | Create two teams                          |
-| ⚽ Team            | Show the two-team lineup                  |
-| 👥➕ Thêm vào team | Choose a team, then choose bench members  |
-| 🗑️ Xoá khỏi team   | Choose a team, then choose what to remove |
-| 📊 Kết quả vote    | Show the current vote result              |
-| 🔄 Đồng bộ bench   | Copy attending voters to the bench        |
-| 📣 Gửi Zalo        | Prepare a Zalo announcement (admin only)  |
+| Row | Buttons                          |
+| --- | -------------------------------- |
+| 1   | 🗳️ Bình chọn, 📋 Bench           |
+| 2   | ⚽ Chia team, 🏟️ Sân & Chi phí   |
+| 3   | 🏆 Trận đấu, 👤 Cá nhân          |
+| 4   | 📣 Gửi Zalo (admin), ⚙️ Quản trị |
 
-Telegram provides the keyboard icon near the message box to hide or reopen
-this menu. Its appearance depends on the Telegram app. The menu stays
-available after a button press. Each button sends its label as a chat message
-and runs the matching internal action with the same permission and pause
-checks.
-Private command replies stay in the user's chat. Group command results use
-their configured channels and topics. Existing
-inline buttons stay unchanged. This menu is available only in Telegram.
+The Telegram slash menu advertises `/start` to open the keyboard. Typed commands
+and their aliases remain available. Group results use their configured
+destination and topic; private replies stay in the sender's chat.
 
 ## Supported platforms
 
-- Telegram is the primary adapter. It accepts all supported slash commands and
-  alternate names, with menu buttons recommended for convenience.
-- Zalo uses the production webhook and exposes only `/start`, `/zalosay`,
-  `/subscribe`, `/unsubscribe`, `/poll`, `/vote`, `/demvote`, `/bench`, and `/team`.
-- Zalo roster and team mutation commands are intentionally disabled.
-- Messenger has a local webhook MVP with only `/start`, `/poll`, `/vote`,
-  `/demvote`, `/bench`, and `/team`.
-- Messenger `/vote` is the only write command. Admin, registration, roster,
-  and team mutation commands are not available. Delivery is webhook-only.
-- One installation manages one football community.
+| Platform  | Commands                                                                                                            | Delivery                 |
+| --------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Telegram  | All manifest commands and aliases                                                                                   | Polling on the Vultr bot |
+| Zalo      | `/start`, `/zalosay` (`/say`), `/subscribe`, `/unsubscribe`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`, `/qr` | Vercel webhook           |
+| Messenger | `/start`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`                                                           | Local webhook MVP only   |
 
-## Private chats and reply templates
+Zalo intentionally does not register roster or team mutation commands. Its
+`/qr` command returns only the requesting user's own payment QR. Messenger has
+no production deployment yet.
 
-Users can open the bot and send `/start` in a private chat. Telegram command
-replies stay in that chat even when `CHAT_ID` and group topic IDs are configured.
-Group commands keep their configured topic routing. Without `CHAT_ID`, replies
-use the incoming chat and topic; group topic settings are ignored.
+## Reply templates and formatting
 
-For use only in private chats, leave `CHAT_ID`, `DEFAULT_THREAD_ID`,
-`MAIN_THREAD_ID`, `ANNOUNCEMENT_THREAD_ID`, `VIP_THREAD_ID`, and
-`STATISTICS_THREAD_ID` empty. No new bot token or separate bot process is needed.
-The API and normal bot process must still be running. Zalo already replies to
-the incoming Zalo chat and does not use these Telegram settings.
+| Feature           | Telegram                                       | Zalo Bot API                                 |
+| ----------------- | ---------------------------------------------- | -------------------------------------------- |
+| Rich text         | MarkdownV2 for shared messages                 | Markdown or HTML                             |
+| Size limit        | 4096 characters                                | 2000 characters per message                  |
+| Buttons           | Reply keyboard and inline keyboards            | No native buttons; actions are text commands |
+| Polls             | Native Telegram polls                          | Shared vote shown as text                    |
+| Reply destination | Incoming chat/topic, or configured group route | Incoming Zalo chat                           |
+| Topics            | Optional `message_thread_id`                   | No topic field                               |
 
-If managed startup is enabled, change saved settings in the admin panel at
-`/bots` and apply them.
-Editing `.env` does not replace settings already saved in the admin panel.
+Zalo splits long messages at readable boundaries and preserves emoji surrogate
+pairs. Standard emoji work on both platforms. Telegram custom emoji and quoted
+replies are platform-specific and are not used by shared templates.
 
-Private chats use the same team, bench, match and vote data. Admin commands
-still require the configured admin user ID. A confirmed `/zalosay` broadcast
-still sends to subscribed Zalo users. `/taovote` still publishes its team poll
-to the configured group; without `CHAT_ID`, it uses the incoming chat.
+The Zalo greeting uses the sender's display name or `bạn` and lists
+`/subscribe`, `/poll`, `/team`, and `/start`. Set `ZALO_GREETING_TEXT` to
+override it; `{name}` inserts the visitor's name. `/start` escapes inserted text
+before formatting.
 
-Help and greeting templates use standard emoji with bold section headings.
-See [reply templates and private chat setup](CHAT_REPLIES.md) for examples,
-platform limits and checks after deployment.
+Keep shared templates short, with one main icon per heading. Inserted user names
+must be escaped by the platform formatter.
 
-## Command forms worth knowing
-
-- `/zalosay MESSAGE` previews a Zalo subscriber broadcast from Telegram.
-  `/say` is an alias. Both accept typed commands; the public Telegram command
-  menu still lists only `/start`.
-  It is admin-only, requires confirmation within ten minutes, and uses
-  `ZALO_BOT_TOKEN` on the Telegram bot service. Each recipient opts in with
-  `/subscribe` in a private Zalo chat and can stop with `/unsubscribe`.
-  `ZALO_BOT_OWNER_ID` is no longer the broadcast destination.
-  See [Zalo broadcast setup](ZALO_BROADCAST.md) for deployment and status commands.
-- `/clearvote confirm` requires confirmation.
-- `/reset` runs immediately and is admin-only.
-- `/register NUMBER`, `/register add NAME NUMBER`, or
-  `/register delete NUMBER`.
-- `/match view|save|sync|score|winner|loser|goal|assist|mvp|delete ...` uses one explicit action.
-- `/match sync [dd/mm/yyyy]` links saved match entries to players who
-  registered later. It uses Telegram `user_id` and skips duplicate identities.
-  Older unlinked entries without a stored `user_id` must be saved again first.
-- `/match winner HOME [dd/mm/yyyy]` or `/match loser AWAY [dd/mm/yyyy]`
-  records the result on the saved match and its per-match player rows.
-- `/matches [LIMIT] [PAGE]` supports bounded pages.
-
-Interactive commands that use inline keyboards:
-
-- `/clearbench`
-- `/editbench`
-- `/addtoteam`
-- `/clearteam`
-- `/manifest`
-- `/removemanifest`
-- `/clearmanifests`
-- `/clearvote`
-
-These commands are admin-only when they show or handle inline keyboard actions.
-Inline keyboards show at most 10 players or manifest entries per page. Their
-prompt and follow-up messages are sent back to the chat where the command or
-button was used, including the same Telegram topic when available, instead of
-using the configured `CHAT_ID`.
+Managed channel routing, Apply, and delivery checks are documented in
+[ADMIN_PANEL.md](ADMIN_PANEL.md). Environment names are in
+[CONFIGURATION.md](CONFIGURATION.md).

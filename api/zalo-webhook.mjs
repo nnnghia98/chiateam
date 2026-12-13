@@ -43,7 +43,7 @@ export function GET() {
 
 export function createPostHandler({
   resolveApplication = getApplication,
-  logError = error => console.error('Zalo webhook request failed'),
+  logError = () => console.error('Zalo webhook request failed'),
 } = {}) {
   return async function POST(request) {
     try {

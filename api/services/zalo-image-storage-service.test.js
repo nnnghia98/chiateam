@@ -134,3 +134,341 @@ test('zalo image storage accepts a valid 5 MiB image and rejects decoded bytes a
     { code: 'IMAGE_TOO_LARGE' }
   );
 });
+
+test('private QR uploads use a private bucket, signed URL and prune expired objects', async () => {
+  const requests = [];
+  const service = createZaloImageStorageService({
+    env: {
+      SUPABASE_URL: 'https://supabase.example/',
+      SUPABASE_SERVICE_ROLE_KEY: 'secret',
+      SUPABASE_QR_STORAGE_BUCKET: 'vietqr-payments',
+    },
+    createId: () => 'new-id',
+    now: () => Date.parse('2027-01-01T00:00:00.000Z'),
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('/bucket/vietqr-payments') && options.method === 'GET') {
+        return { ok: true, status: 200, json: async () => ({ public: false }) };
+      }
+      if (url.endsWith('/object/list/vietqr-payments')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { name: 'expired.png', created_at: '2026-12-31T23:50:00.000Z' },
+            { name: 'past-grace.png', created_at: '2026-12-31T23:53:59.000Z' },
+            { name: 'grace.png', created_at: '2026-12-31T23:54:30.000Z' },
+            { name: 'valid.png', created_at: '2026-12-31T23:59:00.000Z' },
+          ],
+        };
+      }
+      if (options.method === 'DELETE') {
+        return { ok: true, status: 200 };
+      }
+      if (url.includes('/object/sign/vietqr-payments/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            signedURL:
+              '/object/sign/vietqr-payments/qr/p1/new-id.png?token=signed-token',
+          }),
+        };
+      }
+      if (
+        options.method === 'POST' &&
+        url.includes('/object/vietqr-payments/qr/p1/new-id.png')
+      ) {
+        return { ok: true, status: 200 };
+      }
+      throw new Error(`unexpected request ${options.method} ${url}`);
+    },
+  });
+
+  const result = await service.uploadPrivateImage(
+    { dataBase64: png, contentType: 'image/png' },
+    { prefix: 'qr/p1', expiresIn: 300 }
+  );
+
+  assert.equal(
+    result.photoUrl,
+    'https://supabase.example/storage/v1/object/sign/vietqr-payments/qr/p1/new-id.png?token=signed-token'
+  );
+  assert.equal(result.bucket, 'vietqr-payments');
+  assert.equal(result.path, 'qr/p1/new-id.png');
+  assert.match(result.expiresAt, /^\d{4}-\d{2}-\d{2}T/);
+  const deletion = requests.find(
+    request => request.options.method === 'DELETE'
+  );
+  assert.deepEqual(JSON.parse(deletion.options.body), {
+    prefixes: ['qr/p1/expired.png', 'qr/p1/past-grace.png'],
+  });
+  const signIndex = requests.findIndex(request =>
+    request.url.includes('/object/sign/')
+  );
+  const deleteIndex = requests.findIndex(
+    request => request.options.method === 'DELETE'
+  );
+  assert.ok(signIndex >= 0 && deleteIndex > signIndex);
+});
+
+test('private QR uploads reject a public bucket and signing failures clean up', async () => {
+  const publicBucket = createZaloImageStorageService({
+    env: {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'secret',
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ public: true }),
+    }),
+  });
+  await assert.rejects(
+    publicBucket.uploadPrivateImage({
+      dataBase64: png,
+      contentType: 'image/png',
+    }),
+    { code: 'QR_BUCKET_NOT_PRIVATE' }
+  );
+
+  const requests = [];
+  const signingFailure = createZaloImageStorageService({
+    env: {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'secret',
+    },
+    createId: () => 'new-id',
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('/bucket/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => ({ public: false }) };
+      }
+      if (url.endsWith('/object/list/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (options.method === 'DELETE') {
+        return { ok: true, status: 200 };
+      }
+      if (url.includes('/object/sign/')) {
+        return { ok: false, status: 400 };
+      }
+      if (options.method === 'POST') {
+        return { ok: true, status: 200 };
+      }
+      throw new Error('unexpected request');
+    },
+  });
+
+  await assert.rejects(
+    signingFailure.uploadPrivateImage(
+      { dataBase64: png, contentType: 'image/png' },
+      { prefix: 'qr/p1' }
+    ),
+    { code: 'SIGNED_URL_UNAVAILABLE' }
+  );
+  const deletion = requests.find(
+    request => request.options.method === 'DELETE'
+  );
+  assert.deepEqual(JSON.parse(deletion.options.body), {
+    prefixes: ['qr/p1/new-id.png'],
+  });
+});
+
+test('private QR uploads create a missing private bucket', async () => {
+  const requests = [];
+  const service = createZaloImageStorageService({
+    env: {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'secret',
+    },
+    createId: () => 'new-id',
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('/bucket/vietqr-payments') && options.method === 'GET') {
+        return { ok: false, status: 404 };
+      }
+      if (url.endsWith('/storage/v1/bucket') && options.method === 'POST') {
+        return { ok: true, status: 200 };
+      }
+      if (url.endsWith('/object/list/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (url.includes('/object/sign/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            signedURL: '/object/sign/vietqr-payments/qr/p1/new-id.png?token=t',
+          }),
+        };
+      }
+      if (options.method === 'POST') return { ok: true, status: 200 };
+      throw new Error('unexpected request');
+    },
+  });
+
+  const result = await service.uploadPrivateImage(
+    {
+      dataBase64: png,
+      contentType: 'image/png',
+    },
+    { prefix: 'qr/p1' }
+  );
+  assert.equal(result.bucket, 'vietqr-payments');
+  const creation = requests.find(
+    request =>
+      request.url.endsWith('/storage/v1/bucket') &&
+      request.options.method === 'POST'
+  );
+  assert.equal(JSON.parse(creation.options.body).public, false);
+});
+
+test('private QR uploads reject signed URLs with a wrong origin, path or token', async t => {
+  const cases = [
+    [
+      'wrong origin',
+      'https://evil.example/storage/v1/object/sign/vietqr-payments/qr/p1/new-id.png?token=t',
+    ],
+    [
+      'wrong object path',
+      '/object/sign/vietqr-payments/qr/p1/other.png?token=t',
+    ],
+    ['missing token', '/object/sign/vietqr-payments/qr/p1/new-id.png?foo=bar'],
+  ];
+
+  for (const [name, signedURL] of cases) {
+    await t.test(name, async () => {
+      const requests = [];
+      const service = createZaloImageStorageService({
+        env: {
+          SUPABASE_URL: 'https://supabase.example',
+          SUPABASE_SERVICE_ROLE_KEY: 'secret',
+        },
+        createId: () => 'new-id',
+        fetchImpl: async (url, options) => {
+          requests.push({ url, options });
+          if (url.endsWith('/bucket/vietqr-payments')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ public: false }),
+            };
+          }
+          if (url.endsWith('/object/list/vietqr-payments')) {
+            return { ok: true, status: 200, json: async () => [] };
+          }
+          if (options.method === 'DELETE') {
+            return { ok: true, status: 200 };
+          }
+          if (url.includes('/object/sign/')) {
+            return { ok: true, status: 200, json: async () => ({ signedURL }) };
+          }
+          if (options.method === 'POST') return { ok: true, status: 200 };
+          throw new Error('unexpected request');
+        },
+      });
+
+      await assert.rejects(
+        service.uploadPrivateImage(
+          { dataBase64: png, contentType: 'image/png' },
+          { prefix: 'qr/p1' }
+        ),
+        { code: 'SIGNED_URL_INVALID' }
+      );
+      const deletion = requests.find(
+        request => request.options.method === 'DELETE'
+      );
+      assert.deepEqual(JSON.parse(deletion.options.body), {
+        prefixes: ['qr/p1/new-id.png'],
+      });
+    });
+  }
+});
+
+test('private QR uploads clean up when the signing request throws', async () => {
+  const requests = [];
+  const service = createZaloImageStorageService({
+    env: {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'secret',
+    },
+    createId: () => 'new-id',
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('/bucket/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => ({ public: false }) };
+      }
+      if (url.endsWith('/object/list/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (options.method === 'DELETE') {
+        return { ok: true, status: 200 };
+      }
+      if (url.includes('/object/sign/')) throw new Error('sign failed');
+      if (options.method === 'POST') return { ok: true, status: 200 };
+      throw new Error('unexpected request');
+    },
+  });
+
+  await assert.rejects(
+    service.uploadPrivateImage(
+      { dataBase64: png, contentType: 'image/png' },
+      { prefix: 'qr/p1' }
+    ),
+    { code: 'IMAGE_UPLOAD_FAILED' }
+  );
+  const deletion = requests.find(
+    request => request.options.method === 'DELETE'
+  );
+  assert.deepEqual(JSON.parse(deletion.options.body), {
+    prefixes: ['qr/p1/new-id.png'],
+  });
+});
+
+test('private QR uploads clean up after a signing timeout', async () => {
+  const requests = [];
+  const service = createZaloImageStorageService({
+    env: {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'secret',
+    },
+    createId: () => 'new-id',
+    timeoutMs: 20,
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('/bucket/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => ({ public: false }) };
+      }
+      if (url.endsWith('/object/list/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (options.method === 'DELETE') {
+        return { ok: true, status: 200 };
+      }
+      if (url.includes('/object/sign/')) {
+        return new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => {
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        });
+      }
+      if (options.method === 'POST') return { ok: true, status: 200 };
+      throw new Error('unexpected request');
+    },
+  });
+
+  await assert.rejects(
+    service.uploadPrivateImage(
+      { dataBase64: png, contentType: 'image/png' },
+      { prefix: 'qr/p1' }
+    ),
+    { code: 'IMAGE_UPLOAD_FAILED' }
+  );
+  const deletion = requests.find(
+    request => request.options.method === 'DELETE'
+  );
+  assert.deepEqual(JSON.parse(deletion.options.body), {
+    prefixes: ['qr/p1/new-id.png'],
+  });
+});

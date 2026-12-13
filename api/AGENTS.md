@@ -1,147 +1,104 @@
 # API Agent Guide
 
-This folder is the HTTP API server that backs the admin panel web app and serves as the data layer for the ChiaTeam bot.
+This folder is the HTTP API and domain layer for the ChiaTeam bot and the
+separate admin panel web app.
 
-Use **admin panel** for the bot settings and control features, as defined in the root [Agent Guide](../AGENTS.md). The separate service in `management/` is the **admin panel backend** (the server that handles admin panel requests).
+Use **admin panel** for the bot settings and control features, as defined in the
+root [Agent Guide](../AGENTS.md). The service in `management/` is the **admin
+panel backend** (the server that handles admin panel requests).
 
-The entrypoint is [index.js](./index.js). It initialises crash logging, then calls `createUiApiServer` from [routes/server.js](./routes/server.js) and starts listening.
-
-Default port resolution order: `API_PORT` → `UI_API_PORT` → `PORT` → `8787`.
-
----
+The entrypoint is [index.js](./index.js). It initialises crash logging, then
+calls `createUiApiServer` from [routes/server.js](./routes/server.js) and starts
+listening. Default port resolution: `API_PORT` → `UI_API_PORT` → `PORT` → `8787`.
 
 ## What Lives Here
 
-### Entrypoint
+### Entrypoints
 
-- [index.js](./index.js)
-  Bootstraps the API process. Sets up `uncaughtException` / `unhandledRejection` / signal handlers, then starts the server.
+- [index.js](./index.js) starts the API.
+- [management-index.js](./management-index.js) starts the admin panel backend.
+- [zalo-webhook-server.js](./zalo-webhook-server.js) runs the local Zalo webhook
+  wrapper; production uses the Vercel function `api/zalo-webhook.mjs`.
 
 ### Database
 
-- [db/config.js](./db/config.js)
-  Exports a single `pg.Pool` instance (`db`). Connection string comes from `DATABASE_URL`. SSL is enabled only in production.
+- [db/config.js](./db/config.js) exports one `pg.Pool` from `DATABASE_URL`.
+- [db/managed-connection.js](./db/managed-connection.js) builds shared pool
+  options. Production TLS verifies certificates unless the URL explicitly sets
+  `sslmode=no-verify`.
+- [db/postgres-schema.sql](./db/postgres-schema.sql) is the canonical fresh
+  database schema.
+- [db/init-database.js](./db/init-database.js) is `yarn init-db`; it ensures
+  runtime tables and columns on an existing database.
+- [db/drop-database.js](./db/drop-database.js) is destructive. Use it only on a
+  confirmed development database.
 
-- [db/tables.sql](./db/tables.sql)
-  Reference schema for core tables. Runtime bootstrapping also ensures helper tables such as `storage`, `current_match`, and World Cup prediction tables.
+### Routes
 
-- [db/init-database.js](./db/init-database.js)
-  One-shot script to ensure runtime tables in the target database.
+`routes/server.js` is the single HTTP router and auth boundary. Repository-style
+route modules hold table-specific SQL.
 
-- [db/drop-database.js](./db/drop-database.js)
-  One-shot script to drop all tables. **Destructive — do not run in production without confirmation.**
+| Module                                                         | Responsibility                                |
+| -------------------------------------------------------------- | --------------------------------------------- |
+| [routes/players.js](./routes/players.js)                       | Player CRUD and lookup                        |
+| [routes/matches.js](./routes/matches.js)                       | Match, lineup, result, and match-media SQL    |
+| [routes/payments.js](./routes/payments.js)                     | Payment account repository                    |
+| [routes/two-nikes.js](./routes/two-nikes.js)                   | 2Nike media repository                        |
+| [routes/webhook-events.js](./routes/webhook-events.js)         | Webhook claim/complete/release                |
+| [routes/zalo-announcements.js](./routes/zalo-announcements.js) | Zalo subscriptions, announcements, deliveries |
+| [routes/zalo-greetings.js](./routes/zalo-greetings.js)         | One-time Zalo greeting claims                 |
 
-### Routes (also act as data-access repositories)
+The complete route and auth matrix lives in
+[docs/API.md](../docs/API.md). Update that page when a route or auth rule changes
+instead of duplicating a partial table here.
 
-- [routes/server.js](./routes/server.js)
-  Core HTTP router built on Node's built-in `http` module. Handles CORS, auth, JSON parsing, and dispatches every endpoint to the appropriate route/service function.
+### Services
 
-- [routes/players.js](./routes/players.js)
-  Repository for the `players` table. All SQL for player CRUD lives here.
+| Area                   | Services                                                                                                                                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Players                | `player-service.js`                                                                                                                                                                                                    |
+| Bot state and controls | `bot-storage-service.js`, `bot-controls-service.js`                                                                                                                                                                    |
+| Matches                | `match-media-service.js`, `world-cup-predictions-service.js` (HTTP routes frozen at 410)                                                                                                                               |
+| Payments               | `bank-notification-parser.js`, `incoming-payment-webhook-service.js`, `payment-session-service.js`, `payment-qr-service.js`, `payment-telegram-notifier.js`, `payment-zalo-notifier.js`, `payment-providers/vietqr.js` |
+| Zalo                   | `zalo-announcement-service.js`, `zalo-greeting-service.js`, `zalo-image-storage-service.js`                                                                                                                            |
+| Media                  | `avatar-storage-service.js`, `two-nike-service.js`                                                                                                                                                                     |
+| Optional AI            | `ai-service.js` for Gemini match commentary only                                                                                                                                                                       |
 
-- [routes/matches.js](./routes/matches.js)
-  Repository for `matches`, `match_players`, and `match_player_stats`. Handles match creation, lineup management, score updates, goal/assist deltas, and MVP assignment.
+## Auth and Response Rules
 
-### Services (domain logic layer)
+- Public reads expose only safe player fields (`number`, `name`, `username`,
+  `avatar`) and public match data.
+- Full player rows and full bot state require `x-internal-api-auth` plus a
+  viewer or admin role. Authenticated player responses use
+  `Cache-Control: no-store`.
+- Admin writes require `x-admin-role: admin`.
+- `GET /api/bot-storage` is never public and must return `Cache-Control: no-store`.
+- The payment webhook verifies its timing-safe secret before reading the JSON
+  body. Missing configuration is `503`; a bad or missing secret is `401`.
+- Management routes use separate `MANAGEMENT_*` admin/service tokens, never the
+  normal internal API token.
+- World Cup prediction HTTP requests return HTTP 410 with
+  `WORLD_CUP_PREDICTIONS_API_FROZEN` before route auth runs.
 
-- [services/player-service.js](./services/player-service.js)
-  Domain logic for player registration: validates input, prevents duplicates, handles admin-created placeholder slots (negative `user_id`), and returns typed result objects (`{ ok, code, data }`).
+## Working Rules
 
-- [services/ai-service.js](./services/ai-service.js)
-  Gemini AI integration. Provides two functions:
-  - `generateMatchSummary(matchData)` — generates a fun Vietnamese commentary snippet.
-  - `parseMatchResultText(text)` — parses a natural-language Vietnamese match result into structured JSON (`home_score`, `away_score`, `goals[]`, `assists[]`).
-    Returns `null` when `GEMINI_API_KEY` is not set.
+- Keep HTTP dispatch in `routes/server.js`; keep table SQL in the route
+  repository that owns it or a dedicated service such as match media or
+  management.
+- Put domain validation and business rules in `services/`. Return typed result
+  objects (`{ ok, code, data }`) and let `server.js` choose the HTTP status.
+- Use the shared `db` pool. Use a dedicated client only for a transaction.
+- Do not expose raw database rows or platform `user_id` values on public routes.
+- `DATABASE_URL` is mandatory. Use PostgreSQL table `storage` only; never add a
+  JSON file fallback.
+- `ai-service.js` is optional. Guard its return values and keep normal match
+  behavior working without `GEMINI_API_KEY`.
+- Add focused route/service tests for every auth, projection, payment, or storage
+  change. Run `yarn test`, `yarn lint`, `yarn format:check`, and
+  `git diff --check`.
 
----
+## Bot Storage
 
-## Database Schema (quick reference)
-
-| Table                | Key columns                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `players`            | `id`, `user_id` (Telegram ID, negative = placeholder), `number` (shirt), `name`, `username`, `avatar`         |
-| `matches`            | `id`, `match_date` (unique, YYYY-MM-DD), `san`, `tiensan`, `home_score`, `away_score`, `winner_side`, `notes` |
-| `match_players`      | `match_id`, `player_id` (nullable for guests), `side` (`HOME`/`AWAY`/`EXTRA`), `display_name`                 |
-| `match_player_stats` | `match_id`, `player_id`, `goals`, `assists`, `is_mvp`, `result`                                               |
-
----
-
-## HTTP API Endpoints
-
-### No auth required
-
-| Method | Path                   | Description                                                  |
-| ------ | ---------------------- | ------------------------------------------------------------ |
-| `GET`  | `/healthz`             | Health check — returns `200 ok`                              |
-| `GET`  | `/api/status`          | Server status and public settings snapshot                   |
-| `GET`  | `/api/players`         | List all players ordered by name                             |
-| `GET`  | `/api/players/:number` | Get single player by shirt number                            |
-| `GET`  | `/api/matches`         | List matches (`?limit=20&offset=0`) with full player rosters |
-| `GET`  | `/api/matches/:date`   | Single match with players (date = `YYYY-MM-DD`)              |
-
-### Requires authentication (viewer or admin)
-
-Header: `x-internal-api-auth: <INTERNAL_API_AUTH_TOKEN>` and `x-admin-role: viewer` (or `admin`).
-
-| Method | Path            | Description           |
-| ------ | --------------- | --------------------- |
-| `GET`  | `/api/settings` | Read runtime settings |
-
-### Requires admin role
-
-Header: `x-admin-role: admin` in addition to auth header above.
-
-| Method   | Path                          | Description                                                                    |
-| -------- | ----------------------------- | ------------------------------------------------------------------------------ |
-| `POST`   | `/api/settings`               | Update `maintenanceMode`, `debugLogging`, `botCommandPrefix`, `allowedChatIds` |
-| `POST`   | `/api/players`                | Create admin-managed player (no Telegram ID)                                   |
-| `PUT`    | `/api/players/:number`        | Update player `name`, `username`, or `avatar` by shirt number                  |
-| `POST`   | `/api/players/:number/avatar` | Upload a player avatar image to Supabase Storage and update `players.avatar`   |
-| `DELETE` | `/api/players/:number`        | Delete a player by shirt number                                                |
-| `POST`   | `/api/matches`                | Create a new match                                                             |
-| `PUT`    | `/api/matches/:date`          | Update match fields (`san`, `tiensan`, scores, `notes`)                        |
-| `DELETE` | `/api/matches/:date`          | Delete match (cascades to players and stats)                                   |
-
----
-
-## Authentication Model
-
-Auth is internal (server-to-server) only:
-
-1. The caller sends `x-internal-api-auth` with the value of `INTERNAL_API_AUTH_TOKEN`.
-2. Outside production, the token defaults to `local-internal-api-token-change-me` when the env var is absent, and the API logs a warning. In production a missing token or a public example value (including `change-this-shared-internal-token`) stops the API from starting. The logic lives in `config/internal-auth.js`.
-3. The role (`admin` / `viewer`) is set via `x-admin-role`.
-4. CORS is checked against an allowlist: `localhost:3000`, `localhost:8389`, plus `WEB_UI_URL` and `ADMIN_UI_URL` from env.
-
----
-
-## Domain Result Pattern
-
-Service functions return plain objects, not thrown errors:
-
-```js
-// Success
-{ ok: true, player: {...} }
-
-// Failure
-{ ok: false, code: 'NUMBER_IN_USE', data: { player: {...} } }
-```
-
-Known error codes: `INVALID_NAME`, `INVALID_NUMBER`, `ALREADY_REGISTERED`, `NUMBER_IN_USE`, `NOT_FOUND`, `INVALID_RESULT`, `NO_VALID_PLAYER_IDS`, `UNEXPECTED_ERROR`.
-
----
-
-## How To Work In This Folder
-
-- All SQL goes in the route files (`routes/players.js`, `routes/matches.js`). Do not write raw queries in server.js or service files.
-- Domain validation and business rules belong in `services/`. Route files are pure data-access.
-- `routes/server.js` is the only file that maps HTTP paths to handlers. Add new endpoints there.
-- Use the `db` pool from `db/config.js` for all queries. Use a dedicated client (`db.connect()`) only when you need a transaction.
-- Return typed result objects (`{ ok, code, data }`) from service functions. Let `server.js` translate them to HTTP status codes.
-- `ai-service.js` is optional — always guard with a `null` check on its return value.
-
-## Bot storage
-
-`DATABASE_URL` is mandatory. Use PostgreSQL table `storage` only. Log an error
-and fail the operation if the setting is missing. Never use a JSON storage file
-for reads, writes, resets, imports, or database-error fallback.
+Bot state is PostgreSQL-only. `readBotStorage` and `writeBotStorage` use the API
+routes and database; there is no file-based state. Back up PostgreSQL before
+risky state changes. See [docs/DATABASE_SETUP.md](../docs/DATABASE_SETUP.md).

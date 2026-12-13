@@ -7,6 +7,60 @@
 - Keep the changes within the requested scope. Preserve unrelated work and existing connections unless the requested change requires updating them.
 - After editing, check for stale references and run suitable checks. Report any affected part that could not be updated or verified.
 
+## Project Map
+
+- `bot/` is the Telegram bot process. The active command surface is
+  `core/commands/command-manifest.js`; retained legacy handlers live under
+  `bot/commands/{bench,team,management}` and are not a second registry.
+- `core/` contains platform-neutral commands, football rules, and payment
+  matching. `platforms/` contains thin Telegram, Zalo, and Messenger adapters.
+- `runtime/` wires shared commands and repositories.
+- `api/` is the HTTP API, domain services, and admin panel backend. The API is
+  the only PostgreSQL writer.
+- `api/db/postgres-schema.sql` is the canonical fresh schema.
+  `api/db/init-database.js` (`yarn init-db`) ensures existing runtime tables.
+- `docs/` holds the baseline guides. Start with `docs/ARCHITECTURE.md`,
+  `docs/DEPLOYMENT.md`, `docs/API.md`, and `docs/BOT_COMMANDS.md`.
+
+## Current Deployment
+
+- Vultr VPS runs systemd services `chiateam-bot` (Telegram polling) and
+  `chiateam-api` (HTTP API and payment webhook).
+- Vercel runs `chiateam-zalo-webhook` from `api/zalo-webhook.mjs`.
+- PostgreSQL or Supabase stores all persistent state. There is no JSON storage.
+- The admin panel web app is a separate `chiateam-admin` repository. The admin
+  panel backend is `api/management-index.js` (`yarn admin`).
+- Messenger is an undeployed local MVP. Railway is retired.
+
+## Baseline Docs
+
+- Human entry: `README.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`.
+- Operations: `docs/ADMIN_PANEL.md`, `docs/DATABASE_SETUP.md`,
+  `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`.
+- Interfaces: `docs/BOT_COMMANDS.md`, `docs/API.md`, `docs/CONFIGURATION.md`,
+  `docs/PAYMENT_QR_AND_WEBHOOK.md`.
+- Platforms: `docs/ZALO_ADAPTER.md`, `docs/ZALO_BROADCAST.md`,
+  `docs/MESSENGER_ADAPTER.md`, `docs/TELEGRAM_JEV.md`,
+  `docs/ADAPTER_DEVELOPMENT.md`.
+- Folder guides: `api/AGENTS.md` and `bot/AGENTS.md`.
+- Keep this map and the README documentation index current when adding or
+  removing a doc.
+
+## Verification
+
+Run these before reporting a code or documentation change:
+
+```bash
+yarn test
+yarn lint
+yarn format:check
+git diff --check
+```
+
+For documentation, also check relative links across all `.md` files. When a
+route, command, environment setting, or deployment step changes, update the
+matching baseline doc in the same change.
+
 ## Adapter Independence and Host Channel
 
 - Telegram users can use all supported slash commands and alternate names. Recommend menu buttons for convenience, but do not force users to use them. Keep the same permission checks for typed commands and buttons.
@@ -84,7 +138,7 @@ docs(root): add git commit conventions
 - Never read, write, reset, seed from, or fall back to a bot storage JSON file.
 - Next-match data must stay in the `storage` table unless the user approves a storage change.
 - Before risky changes to live data, back up the database and restore it if needed.
-- Local, Docker, VPS, and Railway use the same database-only storage behavior.
+- Local, Docker, and VPS deployments use the same database-only storage behavior.
 
 ## Environment File Rules
 

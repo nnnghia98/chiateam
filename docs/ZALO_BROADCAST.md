@@ -38,8 +38,9 @@ tables automatically. Existing IDs and subscription choices are preserved.
    admin permissions. Text broadcasts need no new storage settings.
 
 The API and webhook use the existing `BOT_API_BASE_URL` and
-`INTERNAL_API_AUTH_TOKEN`. No new Zalo polling process or Vercel background job
-is needed. Broadcast delivery runs in the long-running Telegram bot process.
+`INTERNAL_API_AUTH_TOKEN`. The API runs on Vultr and the webhook on Vercel. No
+new Zalo polling process or Vercel background job is needed. Broadcast delivery
+runs in the long-running Telegram bot process.
 
 ## Use
 
@@ -168,7 +169,7 @@ Only the API writes these PostgreSQL tables:
 
 All endpoints require existing internal admin authentication. All three tables
 have row-level security enabled without public policies. Football state in
-`storage`, next-match data, and the JSON backup mirror are unchanged.
+`storage` and next-match data are unchanged; there is no JSON backup mirror.
 
 ## Verification
 

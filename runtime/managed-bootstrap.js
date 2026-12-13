@@ -111,7 +111,6 @@ function startManagedSupervisor({
     working = null,
     lastAttempt = null,
     held = false,
-    lastRenew = 0,
     renewing = false;
   const polling = service === 'telegram' || service === 'zalo-polling';
   const leased = polling || service === 'api';
@@ -195,7 +194,6 @@ function startManagedSupervisor({
             return;
           }
           held = true;
-          lastRenew = Date.now();
         }
         const signature = `${next.version}:${next.restartGeneration || 0}`;
         if (signature !== lastAttempt) {
@@ -256,7 +254,6 @@ function startManagedSupervisor({
       try {
         const proof = await client.lease(supervisor.instanceId, 'renew');
         if (!proof?.granted) throw new Error('LEASE_LOST');
-        lastRenew = Date.now();
       } catch {
         held = false;
         lastAttempt = null;
