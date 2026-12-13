@@ -183,7 +183,36 @@ function createZaloImageStorageService({
     return { base: base.replace(/\/+$/, ''), key, bucket };
   }
 
-  async function ensurePrivateBucket({ base, key, bucket, signal }) {
+  async function readJsonBody(response) {
+    try {
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+
+  function isBucketNotFound(response, body) {
+    if (response.status === 404) return true;
+    if (response.status !== 400) return false;
+    return (
+      String(body?.statusCode) === '404' ||
+      body?.code === 'NoSuchBucket' ||
+      /bucket not found/i.test(String(body?.error || body?.message || ''))
+    );
+  }
+
+  function isBucketAlreadyExists(response, body) {
+    if (response.status === 409) return true;
+    if (response.status !== 400) return false;
+    return (
+      String(body?.statusCode) === '409' ||
+      /duplicate|already exists/i.test(
+        String(body?.error || body?.message || body?.code || '')
+      )
+    );
+  }
+
+  async function readBucket(base, key, bucket, signal) {
     const response = await fetchImpl(
       `${base}/storage/v1/bucket/${encodeURIComponent(bucket)}`,
       {
@@ -193,8 +222,13 @@ function createZaloImageStorageService({
         redirect: 'error',
       }
     );
+    return { response, body: await readJsonBody(response) };
+  }
 
-    if (response.status === 404) {
+  async function ensurePrivateBucket({ base, key, bucket, signal }) {
+    let probe = await readBucket(base, key, bucket, signal);
+
+    if (isBucketNotFound(probe.response, probe.body)) {
       const created = await fetchImpl(`${base}/storage/v1/bucket`, {
         method: 'POST',
         headers: {
@@ -212,19 +246,20 @@ function createZaloImageStorageService({
         signal,
         redirect: 'error',
       });
-      if (!created.ok) throw storageError('STORAGE_BUCKET_UNAVAILABLE');
-      return;
+      if (created.ok) return;
+
+      const createdBody = await readJsonBody(created);
+      if (!isBucketAlreadyExists(created, createdBody)) {
+        throw storageError('STORAGE_BUCKET_UNAVAILABLE');
+      }
+
+      // Another worker created it between the probe and the POST. Re-read and
+      // enforce privacy rather than trusting the create response.
+      probe = await readBucket(base, key, bucket, signal);
     }
 
-    if (!response.ok) throw storageError('STORAGE_BUCKET_UNAVAILABLE');
-
-    let metadata = null;
-    try {
-      metadata = await response.json();
-    } catch {
-      metadata = null;
-    }
-    if (!metadata || metadata.public !== false) {
+    if (!probe.response.ok) throw storageError('STORAGE_BUCKET_UNAVAILABLE');
+    if (!probe.body || probe.body.public !== false) {
       throw storageError('QR_BUCKET_NOT_PRIVATE');
     }
   }

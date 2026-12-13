@@ -17,6 +17,22 @@ const QRCode = require('qrcode');
 const { defaultPaymentRepository } = require('../routes/payments');
 
 const TRANSFER_NOTE_LIMIT = 25;
+const QR_UPLOAD_WARNING_CODES = new Set([
+  'STORAGE_NOT_CONFIGURED',
+  'STORAGE_BUCKET_UNAVAILABLE',
+  'QR_BUCKET_NOT_PRIVATE',
+  'IMAGE_UPLOAD_FAILED',
+  'SIGNED_URL_UNAVAILABLE',
+  'SIGNED_URL_INVALID',
+  'INVALID_IMAGE_DATA',
+  'INVALID_IMAGE_TYPE',
+  'IMAGE_TOO_LARGE',
+]);
+
+function qrUploadWarningCode(error) {
+  const code = String(error?.code || '');
+  return QR_UPLOAD_WARNING_CODES.has(code) ? code : 'QR_UPLOAD_FAILED';
+}
 
 function buildCaption({ player, amount, bank, note, partial }) {
   const displayName = parseRosterIdentity(player.dbName || player.name).name;
@@ -544,6 +560,10 @@ function createPaymentQrService({
         photoUrl =
           typeof uploaded?.photoUrl === 'string' ? uploaded.photoUrl : null;
       } catch (error) {
+        logger.warn(
+          '[payments] Could not upload Zalo QR image:',
+          qrUploadWarningCode(error)
+        );
         photoUrl = null;
       }
     }

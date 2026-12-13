@@ -472,3 +472,151 @@ test('private QR uploads clean up after a signing timeout', async () => {
     prefixes: ['qr/p1/new-id.png'],
   });
 });
+
+test('private QR uploads treat a 400 bucket-not-found body as missing and create it', async () => {
+  const requests = [];
+  const service = createZaloImageStorageService({
+    env: {
+      SUPABASE_URL: 'https://supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'secret',
+    },
+    createId: () => 'new-id',
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('/bucket/vietqr-payments') && options.method === 'GET') {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({
+            statusCode: '404',
+            error: 'Bucket not found',
+            message: 'Bucket not found',
+            code: 'NoSuchBucket',
+          }),
+        };
+      }
+      if (url.endsWith('/storage/v1/bucket') && options.method === 'POST') {
+        return { ok: true, status: 200 };
+      }
+      if (url.endsWith('/object/list/vietqr-payments')) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (url.includes('/object/sign/')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            signedURL: '/object/sign/vietqr-payments/qr/p1/new-id.png?token=t',
+          }),
+        };
+      }
+      if (options.method === 'POST') return { ok: true, status: 200 };
+      throw new Error('unexpected request');
+    },
+  });
+
+  const result = await service.uploadPrivateImage(
+    { dataBase64: png, contentType: 'image/png' },
+    { prefix: 'qr/p1' }
+  );
+
+  assert.equal(result.bucket, 'vietqr-payments');
+  const creation = requests.find(
+    request =>
+      request.url.endsWith('/storage/v1/bucket') &&
+      request.options.method === 'POST'
+  );
+  assert.equal(JSON.parse(creation.options.body).public, false);
+});
+
+test('private QR bucket creation rechecks privacy after a concurrent create', async t => {
+  async function runCase(publicValue) {
+    let bucketReads = 0;
+    const requests = [];
+    const service = createZaloImageStorageService({
+      env: {
+        SUPABASE_URL: 'https://supabase.example',
+        SUPABASE_SERVICE_ROLE_KEY: 'secret',
+      },
+      createId: () => 'new-id',
+      fetchImpl: async (url, options) => {
+        requests.push({ url, options });
+        if (
+          url.endsWith('/bucket/vietqr-payments') &&
+          options.method === 'GET'
+        ) {
+          bucketReads += 1;
+          if (bucketReads === 1) {
+            return {
+              ok: false,
+              status: 400,
+              json: async () => ({
+                statusCode: '404',
+                error: 'Bucket not found',
+                code: 'NoSuchBucket',
+              }),
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ public: publicValue }),
+          };
+        }
+        if (url.endsWith('/storage/v1/bucket') && options.method === 'POST') {
+          return {
+            ok: false,
+            status: 400,
+            json: async () => ({
+              statusCode: '409',
+              error: 'Duplicate',
+              message: 'The resource already exists',
+            }),
+          };
+        }
+        if (url.endsWith('/object/list/vietqr-payments')) {
+          return { ok: true, status: 200, json: async () => [] };
+        }
+        if (url.includes('/object/sign/')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              signedURL:
+                '/object/sign/vietqr-payments/qr/p1/new-id.png?token=t',
+            }),
+          };
+        }
+        if (options.method === 'POST') return { ok: true, status: 200 };
+        throw new Error('unexpected request');
+      },
+    });
+    return {
+      service,
+      requests,
+      getBucketReads: () => bucketReads,
+    };
+  }
+
+  await t.test('private bucket is accepted', async () => {
+    const { service, getBucketReads } = await runCase(false);
+    const result = await service.uploadPrivateImage(
+      { dataBase64: png, contentType: 'image/png' },
+      { prefix: 'qr/p1' }
+    );
+    assert.equal(result.bucket, 'vietqr-payments');
+    assert.equal(getBucketReads(), 2);
+  });
+
+  await t.test('public bucket is rejected after the race', async () => {
+    const { service, getBucketReads } = await runCase(true);
+    await assert.rejects(
+      service.uploadPrivateImage(
+        { dataBase64: png, contentType: 'image/png' },
+        { prefix: 'qr/p1' }
+      ),
+      { code: 'QR_BUCKET_NOT_PRIVATE' }
+    );
+    assert.equal(getBucketReads(), 2);
+  });
+});

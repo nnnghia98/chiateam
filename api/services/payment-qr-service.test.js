@@ -30,6 +30,7 @@ function createService({
   getAllPlayers = async () => [],
   getZaloUsers = async () => [],
   zaloImageStorageService = null,
+  logger = { warn() {}, error() {} },
 } = {}) {
   return createPaymentQrService({
     readBotStorage: async () => state,
@@ -48,7 +49,7 @@ function createService({
     },
     findActiveAccount: async () => account,
     env,
-    logger: { warn() {}, error() {} },
+    logger,
   });
 }
 
@@ -641,6 +642,7 @@ test('Zalo QR returns metadata with null photoUrl when upload fails', async () =
       ],
     },
   };
+  const warnings = [];
   const service = createService({
     state,
     env: {
@@ -650,8 +652,16 @@ test('Zalo QR returns metadata with null photoUrl when upload fails', async () =
     },
     zaloImageStorageService: {
       async uploadPrivateImage() {
-        throw new Error('upload failed');
+        throw Object.assign(new Error('upload failed'), {
+          code: 'STORAGE_BUCKET_UNAVAILABLE',
+        });
       },
+    },
+    logger: {
+      warn(...args) {
+        warnings.push(args);
+      },
+      error() {},
     },
   });
 
@@ -663,6 +673,10 @@ test('Zalo QR returns metadata with null photoUrl when upload fails', async () =
   assert.equal(result.ok, true);
   assert.equal(result.photoUrl, null);
   assert.match(result.caption, /Nội dung CK:/);
+  assert.deepEqual(warnings[0], [
+    '[payments] Could not upload Zalo QR image:',
+    'STORAGE_BUCKET_UNAVAILABLE',
+  ]);
 });
 
 test('Zalo QR before a session initializes with the real Zalo identity', async () => {
@@ -947,4 +961,69 @@ test('QR does not auto-initialize a roster that was just completed', async () =>
   assert.equal(zalo.ok, false);
   assert.equal(zalo.code, 'SESSION_COMPLETED');
   assert.equal(state.paymentSession, null);
+});
+
+test('QR upload warning never logs an unknown code or raw error message', async () => {
+  const warnings = [];
+  const state = {
+    ...BASE_STATE,
+    tiensan: 150000,
+    teamA: [['1', { name: 'Minh Tran' }]],
+    teamB: [],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1a2b3c',
+          name: 'Minh Tran',
+          team: 'HOME',
+          zaloUserId: 'zalo-abc123',
+          zaloDisplayName: 'Minh Tran',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+    zaloImageStorageService: {
+      async uploadPrivateImage() {
+        throw Object.assign(
+          new Error(
+            'upload failed https://storage.example/sign?token=secret-token'
+          ),
+          { code: 'UNEXPECTED_CODE' }
+        );
+      },
+    },
+    logger: {
+      warn(...args) {
+        warnings.push(args);
+      },
+      error() {},
+    },
+  });
+
+  const result = await service.resolveZaloQr({
+    zaloUserId: 'zalo-abc123',
+    uploadPhoto: true,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.photoUrl, null);
+  assert.deepEqual(warnings[0], [
+    '[payments] Could not upload Zalo QR image:',
+    'QR_UPLOAD_FAILED',
+  ]);
+  const serialized = JSON.stringify(warnings);
+  assert.doesNotMatch(serialized, /secret-token/);
+  assert.doesNotMatch(serialized, /storage\.example/);
 });
