@@ -8,6 +8,7 @@ const {
 const {
   buildPaymentChecklistText,
   buildQrRosterFromState,
+  isCompletedPaymentRoster,
   isPaymentSessionCurrent,
 } = require('./payment-session');
 
@@ -25,7 +26,7 @@ const QR_STATE_KEYS = Object.freeze([
 ]);
 const THANHTOAN_MESSAGES = Object.freeze({
   usage:
-    '⚠️ Dùng /thanhtoan, /thanhtoan --page N hoặc thao tác admin trên menu.',
+    '⚠️ Dùng /thanhtoan, /thanhtoan done, /thanhtoan --page N hoặc thao tác admin trên menu.',
   permissionDenied: '⛔ Chỉ admin mới có quyền cập nhật thanh toán.',
   staleSession: '⚠️ Phiên thanh toán đã thay đổi. Dùng /thanhtoan để tải lại.',
   unavailable: '❌ Không thể đọc phiên thanh toán. Vui lòng thử lại.',
@@ -49,6 +50,8 @@ const THANHTOAN_MESSAGES = Object.freeze({
   qrStale: '⚠️ Danh sách team đã thay đổi. Dùng /thanhtoan qr để tải lại.',
   qrSessionOutdated:
     '⚠️ Phiên thanh toán đã lệch với team/phí hiện tại. Nhờ admin bấm 🔄 Cập nhật trong /thanhtoan rồi thử lại.',
+  qrCompleted:
+    '✅ Danh sách thanh toán của đội này đã hoàn tất và lưu DB. Admin chỉ cần bắt đầu phiên mới khi có trận mới.',
   qrPlayerMissing: '⚠️ Không tìm thấy cầu thủ đã chọn. Hãy chọn lại.',
   qrUnavailable: '❌ Không thể tạo mã QR lúc này. Vui lòng thử lại.',
   qrBankMissing:
@@ -58,6 +61,10 @@ const THANHTOAN_MESSAGES = Object.freeze({
   qrNoteUnresolved:
     '⚠️ Chưa tạo được nội dung chuyển khoản duy nhất cho cầu thủ này.',
   qrPaid: '✅ {name} đã đóng đủ {amount}đ rồi!',
+  completed:
+    '✅ Đã hoàn tất danh sách thanh toán và lưu vào DB. Danh sách đang hoạt động đã được đóng.',
+  unpaidRemaining:
+    '⚠️ Còn {count} người chưa đóng đủ. Chỉ có thể hoàn tất khi tất cả đã thanh toán.',
 });
 
 function isSessionId(value) {
@@ -111,6 +118,13 @@ function parseThanhtoanRequest(args) {
     }
 
     return null;
+  }
+
+  if (action === 'done' || action === '--done') {
+    if (args.length === 1) return { kind: 'done', sessionId: null };
+    return args.length === 2 && isSessionId(args[1])
+      ? { kind: 'done', sessionId: args[1] }
+      : null;
   }
 
   if (action === '--page') {
@@ -214,6 +228,17 @@ function createPageActions(session, page, isAdmin) {
       row: `player-${Math.floor(index / 2)}`,
     });
   });
+
+  const allPaid =
+    players.length > 0 && players.every(player => player.status === 'paid');
+  if (isAdmin && session.active !== false && allPaid) {
+    actions.push({
+      id: 'thanhtoan_done',
+      label: '✅ Hoàn tất (Lưu DB)',
+      command: `/thanhtoan --done ${session.sessionId}`,
+      row: 'done',
+    });
+  }
 
   if (currentPage > 1) {
     actions.push({
@@ -403,6 +428,19 @@ function getQrGate(state) {
     0
   );
 
+  const activeSession =
+    state.paymentSession &&
+    state.paymentSession.active !== false &&
+    Array.isArray(state.paymentSession.players) &&
+    state.paymentSession.players.length > 0;
+
+  if (activeSession) {
+    if (threeTeams > 0) return { code: 'QR_THREE_TEAM' };
+    if (twoTeams === 0) return null;
+    if (!(Number(state.tiensan) > 0)) return { code: 'QR_NO_FEE' };
+    return null;
+  }
+
   if (twoTeams + threeTeams === 0) {
     return { code: 'QR_NO_TEAM' };
   }
@@ -491,6 +529,10 @@ function createThanhtoanReply(outcome, authorization = {}) {
 
   if (outcome.code === 'QR_SESSION_OUTDATED') {
     return createTextResult(THANHTOAN_MESSAGES.qrSessionOutdated);
+  }
+
+  if (outcome.code === 'QR_COMPLETED') {
+    return createTextResult(THANHTOAN_MESSAGES.qrCompleted);
   }
 
   if (outcome.code === 'QR_STALE') {
@@ -598,8 +640,31 @@ function createThanhtoanReply(outcome, authorization = {}) {
     return createTextResult(THANHTOAN_MESSAGES.unavailable);
   }
 
+  if (outcome.code === 'PAYMENT_COMPLETED') {
+    return createTextResult(THANHTOAN_MESSAGES.completed, [
+      {
+        id: 'thanhtoan_back',
+        label: '💳 Xem thanh toán',
+        command: '/thanhtoan',
+      },
+    ]);
+  }
+
+  if (outcome.code === 'PAYMENT_UNPAID') {
+    return createTextResult(
+      THANHTOAN_MESSAGES.unpaidRemaining.replace(
+        '{count}',
+        String(outcome.unpaidCount || 0)
+      )
+    );
+  }
+
   if (outcome.code === 'NO_FEE_ROWS') {
     return createTextResult(THANHTOAN_MESSAGES.noFees);
+  }
+
+  if (outcome.code === 'NO_PLAYERS') {
+    return createTextResult(THANHTOAN_MESSAGES.noPlayers);
   }
 
   if (outcome.code === 'PLAYER_NOT_FOUND') {
@@ -687,6 +752,14 @@ function createThanhtoanCommand({ paymentClient } = {}) {
 
       try {
         if (request.kind === 'qr-picker' || request.kind === 'qr-player') {
+          if (!state?.paymentSession && isCompletedPaymentRoster(state || {})) {
+            return {
+              changed: false,
+              code: 'QR_COMPLETED',
+              request,
+            };
+          }
+
           const gate = getQrGate(state || {});
           if (gate) return { changed: false, code: gate.code, request };
 
@@ -757,6 +830,7 @@ function createThanhtoanCommand({ paymentClient } = {}) {
               BANK_CONFIG_INVALID: 'QR_BANK_INVALID',
               TRANSFER_NOTE_UNRESOLVED: 'QR_NOTE_UNRESOLVED',
               SESSION_OUTDATED: 'QR_SESSION_OUTDATED',
+              SESSION_COMPLETED: 'QR_COMPLETED',
               THREE_TEAM_UNSUPPORTED: 'QR_THREE_TEAM',
               QR_IMAGE_FAILED: 'QR_UNAVAILABLE',
             };
@@ -771,6 +845,34 @@ function createThanhtoanCommand({ paymentClient } = {}) {
             code: 'QR_CARD',
             request,
             qr: result.qr,
+          };
+        }
+
+        if (request.kind === 'done') {
+          if (!paymentClient || typeof paymentClient.complete !== 'function') {
+            return { changed: false, code: 'PAYMENT_UNAVAILABLE', request };
+          }
+          const result = await paymentClient.complete(request.sessionId);
+          if (!result?.ok) {
+            if (result?.error === 'UNPAID_PLAYERS_REMAINING') {
+              return {
+                changed: false,
+                code: 'PAYMENT_UNPAID',
+                request,
+                unpaidCount: Number(result.data?.unpaidCount) || 0,
+              };
+            }
+            return {
+              changed: false,
+              code: result?.error || 'PAYMENT_UNAVAILABLE',
+            };
+          }
+          return {
+            changed: false,
+            code: 'PAYMENT_COMPLETED',
+            request,
+            session: null,
+            archived: result.archived,
           };
         }
 

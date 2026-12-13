@@ -14,6 +14,7 @@ delete process.env.DATABASE_URL;
 
 const {
   readBotStorage,
+  updatePaymentSession,
   writeBotStorage,
   resetBotStorage,
 } = require('./bot-storage-service');
@@ -633,9 +634,129 @@ test('ordinary writes preserve the payment column unless an explicit clear is se
   });
 
   await writeBotStorage({ san: 'Sân mới' });
-  assert.equal(savedValues[15], false);
+  assert.equal(savedValues[16], false);
+  assert.equal(savedValues[17], false);
 
   await writeBotStorage({ san: 'Sân mới', clearPaymentSession: true });
-  assert.equal(savedValues[15], true);
+  assert.equal(savedValues[16], true);
   assert.match(savedSql, /CASE[\s\S]*storage\."paymentSession"/);
+
+  await writeBotStorage({
+    san: 'Sân mới',
+    completedPaymentMarker: {
+      sessionId: 'abc123',
+      rosterFingerprint: '1234abcd',
+    },
+  });
+  assert.equal(savedValues[17], true);
+  assert.deepEqual(JSON.parse(savedValues[14]), {
+    sessionId: 'abc123',
+    rosterFingerprint: '1234abcd',
+  });
+  assert.match(savedSql, /CASE[\s\S]*storage\."completedPaymentMarker"/);
+});
+
+test('payment archive uses the storage transaction client and rolls back on write failure', async t => {
+  const originalQuery = db.query;
+  const originalConnect = db.connect;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const statements = [];
+  const client = {
+    async query(statement) {
+      const sql = String(statement);
+      statements.push(sql);
+      if (sql.includes('SELECT') && sql.includes('FROM storage')) {
+        return {
+          rows: [
+            {
+              paymentSession: {
+                sessionId: 'abc123',
+                active: true,
+                players: [{ key: 'p1', status: 'paid' }],
+              },
+            },
+          ],
+        };
+      }
+      if (sql.includes('INSERT INTO public.payment_sessions')) {
+        return { rows: [] };
+      }
+      if (sql.includes('UPDATE storage')) {
+        throw new Error('storage write failed');
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  db.query = async () => ({ rows: [] });
+  db.connect = async () => client;
+  t.after(() => {
+    db.query = originalQuery;
+    db.connect = originalConnect;
+    delete process.env.DATABASE_URL;
+  });
+
+  await assert.rejects(
+    updatePaymentSession(async (current, storage, transaction) => {
+      assert.equal(transaction.client, client);
+      await transaction.client.query(
+        'INSERT INTO public.payment_sessions (session_id) VALUES ($1)',
+        ['abc123']
+      );
+      return { session: null, result: { ok: true } };
+    }),
+    /storage write failed/
+  );
+
+  assert.ok(
+    statements.some(sql => sql.includes('INSERT INTO public.payment_sessions'))
+  );
+  assert.ok(statements.includes('ROLLBACK'));
+  assert.equal(statements.includes('COMMIT'), false);
+});
+
+test('payment session update commits the marker and clear together', async t => {
+  const originalQuery = db.query;
+  const originalConnect = db.connect;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const updates = [];
+  const client = {
+    async query(statement, params = []) {
+      const sql = String(statement);
+      if (sql.includes('SELECT') && sql.includes('FROM storage')) {
+        return { rows: [{ paymentSession: { sessionId: 'abc123' } }] };
+      }
+      if (sql.includes('UPDATE storage')) {
+        updates.push(params);
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  db.query = async () => ({ rows: [] });
+  db.connect = async () => client;
+  t.after(() => {
+    db.query = originalQuery;
+    db.connect = originalConnect;
+    delete process.env.DATABASE_URL;
+  });
+
+  const marker = {
+    sessionId: 'abc123',
+    rosterFingerprint: '1234abcd',
+    completedAt: '2026-08-06T12:00:00.000Z',
+  };
+  const saved = await updatePaymentSession(() => ({
+    session: null,
+    completedPaymentMarker: marker,
+    result: { ok: true },
+  }));
+
+  assert.equal(saved.session, null);
+  assert.deepEqual(saved.completedPaymentMarker, marker);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0][1], null);
+  assert.deepEqual(JSON.parse(updates[0][2]), marker);
+  assert.equal(updates[0][3], true);
 });

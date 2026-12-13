@@ -290,3 +290,31 @@ test('checklist edits reuse the stored null-thread destination after a fallback'
   assert.equal(calls[2].payload.message_id, 555);
   assert.equal(Object.hasOwn(calls[2].payload, 'message_thread_id'), false);
 });
+
+test('completion notice edits the checklist with the saved-to-DB note', async () => {
+  const { calls, notifier } = createNotifier();
+  const paidSession = {
+    ...session,
+    players: session.players.map(player => ({
+      ...player,
+      paidAmount: player.expectedAmount,
+      status: 'paid',
+    })),
+  };
+
+  const checklist = await notifier.notifyCompleted({
+    session: paidSession,
+    archived: { id: 12 },
+  });
+
+  assert.deepEqual(checklist, {
+    chatId: '-100',
+    threadId: '10',
+    messageId: 77,
+  });
+  assert.equal(calls[0].method, 'editMessageText');
+  assert.match(
+    calls[0].payload.text,
+    /Đã hoàn tất và lưu danh sách thanh toán vào DB/
+  );
+});

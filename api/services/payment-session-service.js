@@ -3,12 +3,15 @@ const {
   addReview,
   assignReview,
   buildFeeRowsFromState,
+  buildRosterFingerprint,
   createPaymentSession,
   createShortId,
   dismissReview,
   enrichPlayerRows,
   hasChiateamKeyword,
   hasThreeTeamEntries,
+  isCompletedPaymentRoster,
+  isPaymentSessionCurrent,
   markPlayer,
   matchPaymentToPlayer,
   normalizeText,
@@ -63,9 +66,48 @@ function createReviewSession(now) {
     chatId: null,
     threadId: null,
     checklist: null,
+    san: null,
+    tiensan: 0,
+    tiennuoc: 0,
+    teamThua: null,
     players: [],
     review: [],
     processed: [],
+  };
+}
+
+function buildCompletedSessionArchive(
+  session,
+  storage,
+  completedBy,
+  completedAt
+) {
+  const players = Array.isArray(session.players) ? session.players : [];
+  const reviews = Array.isArray(session.review) ? session.review : [];
+  const totalExpected = players.reduce(
+    (total, player) => total + (Number(player.expectedAmount) || 0),
+    0
+  );
+  const totalPaid = players.reduce(
+    (total, player) => total + (Number(player.paidAmount) || 0),
+    0
+  );
+
+  return {
+    sessionId: session.sessionId,
+    matchDate: session.matchDate || null,
+    san: session.san ?? storage?.san ?? null,
+    tiensan: Number(session.tiensan ?? storage?.tiensan) || 0,
+    tiennuoc: Number(session.tiennuoc ?? storage?.tiennuoc) || 0,
+    teamThua: session.teamThua ?? storage?.teamThua ?? null,
+    totalExpected,
+    totalPaid,
+    playerCount: players.length,
+    entries: players,
+    reviewItems: reviews,
+    completedBy: completedBy == null ? null : String(completedBy),
+    sessionCreatedAt: session.createdAt || null,
+    completedAt,
   };
 }
 
@@ -76,6 +118,7 @@ function createPaymentSessionService({
   getZaloUsers = async () => [],
   notifier = null,
   zaloNotifier = null,
+  paymentRepository = null,
   now = () => new Date(),
   logger = console,
 } = {}) {
@@ -134,6 +177,133 @@ function createPaymentSessionService({
     }
   }
 
+  async function completeSession({
+    sessionId = null,
+    completedBy = null,
+  } = {}) {
+    if (
+      !paymentRepository ||
+      typeof paymentRepository.archiveCompletedSession !== 'function'
+    ) {
+      return { ok: false, code: 'PAYMENT_ARCHIVE_UNAVAILABLE' };
+    }
+
+    if (typeof paymentRepository.ensureTables === 'function') {
+      await paymentRepository.ensureTables();
+    }
+
+    const completedAt = now().toISOString();
+    const saved = await updatePaymentSession(
+      async (current, storage, transaction) => {
+        if (!current || current.active === false) {
+          return {
+            session: current,
+            result: { ok: false, code: 'NO_SESSION' },
+          };
+        }
+        if (sessionId && current.sessionId !== sessionId) {
+          return {
+            session: current,
+            result: { ok: false, code: 'STALE_SESSION' },
+          };
+        }
+
+        const players = Array.isArray(current.players) ? current.players : [];
+        if (players.length === 0) {
+          return {
+            session: current,
+            result: { ok: false, code: 'NO_PLAYERS' },
+          };
+        }
+
+        const unpaidCount = players.filter(
+          player => player.status !== 'paid'
+        ).length;
+        if (unpaidCount > 0) {
+          return {
+            session: current,
+            result: {
+              ok: false,
+              code: 'UNPAID_PLAYERS_REMAINING',
+              data: { unpaidCount },
+            },
+          };
+        }
+
+        const archive = buildCompletedSessionArchive(
+          current,
+          storage,
+          completedBy,
+          completedAt
+        );
+        const archived = await paymentRepository.archiveCompletedSession(
+          archive,
+          { client: transaction?.client }
+        );
+        if (!archived) {
+          throw Object.assign(new Error('Payment session archive failed.'), {
+            code: 'PAYMENT_ARCHIVE_FAILED',
+          });
+        }
+
+        const storageMatchesSession = isPaymentSessionCurrent(current, storage);
+
+        return {
+          session: null,
+          completedPaymentMarker: storageMatchesSession
+            ? {
+                sessionId: current.sessionId,
+                rosterFingerprint: buildRosterFingerprint(storage),
+                completedAt,
+              }
+            : null,
+          result: {
+            ok: true,
+            archived,
+            completedSession: current,
+          },
+        };
+      }
+    );
+
+    if (!saved.result?.ok) {
+      return {
+        ok: false,
+        code: saved.result?.code || 'PAYMENT_ARCHIVE_FAILED',
+        data: saved.result?.data,
+      };
+    }
+
+    try {
+      await notifier?.notifyCompleted?.({
+        session: saved.result.completedSession,
+        archived: saved.result.archived,
+      });
+    } catch (error) {
+      logger.error(
+        '[payments] Telegram completion notice failed:',
+        error.message
+      );
+    }
+
+    return { ok: true, session: null, archived: saved.result.archived };
+  }
+
+  async function listCompletedSessions({ limit = 20, offset = 0 } = {}) {
+    if (
+      !paymentRepository ||
+      typeof paymentRepository.listCompletedSessions !== 'function'
+    ) {
+      return { ok: false, code: 'PAYMENT_ARCHIVE_UNAVAILABLE' };
+    }
+
+    const result = await paymentRepository.listCompletedSessions({
+      limit,
+      offset,
+    });
+    return { ok: true, ...result };
+  }
+
   async function startSession({
     chatId = null,
     threadId = null,
@@ -167,6 +337,10 @@ function createPaymentSessionService({
       matchDate,
       chatId,
       threadId,
+      san: storage.san,
+      tiensan: storage.tiensan,
+      tiennuoc: storage.tiennuoc,
+      teamThua: storage.teamThua,
       now,
     });
     const saved = await updatePaymentSession(latest => {
@@ -175,7 +349,11 @@ function createPaymentSessionService({
       }
 
       if (!latest) {
-        return { session: fresh, result: { stale: false } };
+        return {
+          session: fresh,
+          completedPaymentMarker: null,
+          result: { stale: false },
+        };
       }
 
       if (latest.active === false) {
@@ -187,6 +365,7 @@ function createPaymentSessionService({
             chatId: chatId ?? latest.chatId ?? null,
             threadId: threadId ?? latest.threadId ?? null,
           },
+          completedPaymentMarker: null,
           result: { stale: false },
         };
       }
@@ -227,6 +406,7 @@ function createPaymentSessionService({
           review: latest.review || [],
           processed: latest.processed || [],
         },
+        completedPaymentMarker: null,
         result: { stale: false },
       };
     });
@@ -248,6 +428,13 @@ function createPaymentSessionService({
         return {
           session: current,
           result: { ok: false, code: 'THREE_TEAM_UNSUPPORTED' },
+        };
+      }
+
+      if (!current && isCompletedPaymentRoster(storage)) {
+        return {
+          session: current,
+          result: { ok: false, code: 'SESSION_COMPLETED' },
         };
       }
 
@@ -278,6 +465,10 @@ function createPaymentSessionService({
         matchDate,
         chatId,
         threadId,
+        san: storage.san,
+        tiensan: storage.tiensan,
+        tiennuoc: storage.tiennuoc,
+        teamThua: storage.teamThua,
         now,
       });
 
@@ -287,6 +478,7 @@ function createPaymentSessionService({
           review: current?.review || [],
           processed: current?.processed || [],
         },
+        completedPaymentMarker: null,
         result: { ok: true, created: true },
       };
     });
@@ -568,9 +760,11 @@ function createPaymentSessionService({
 
   return {
     assignReviewToPlayer,
+    completeSession,
     dismissReviewTransfer,
     ensureSessionForQr,
     getSession,
+    listCompletedSessions,
     markPlayerPaid,
     postChecklist,
     progress: session => paymentProgress(session),

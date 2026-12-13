@@ -13,6 +13,21 @@ const FULL_PLAYER = {
 };
 let application;
 let baseUrl;
+const completedCalls = [];
+const completeCalls = [];
+let completeResult = {
+  ok: true,
+  session: null,
+  archived: { id: 1, sessionId: 'abc123' },
+};
+const completedSession = {
+  id: 1,
+  sessionId: 'abc123',
+  matchDate: '2026-08-06',
+  totalExpected: 400000,
+  totalPaid: 400000,
+  playerCount: 2,
+};
 
 test.before(async () => {
   process.env.INTERNAL_API_AUTH_TOKEN = TOKEN;
@@ -27,6 +42,22 @@ test.before(async () => {
       activeVote: { id: 'vote-1' },
       paymentSession: { sessionId: 'pay-1', players: [] },
     }),
+    paymentSessionService: {
+      async completeSession(payload) {
+        completeCalls.push(payload);
+        return completeResult;
+      },
+      async listCompletedSessions({ limit, offset }) {
+        completedCalls.push({ limit, offset });
+        return {
+          ok: true,
+          sessions: [completedSession],
+          total: 1,
+          limit,
+          offset,
+        };
+      },
+    },
   });
   const started = await application.start(0, '127.0.0.1');
   baseUrl = `http://127.0.0.1:${started.port}`;
@@ -40,6 +71,14 @@ test.after(async () => {
 
 function get(path, headers = {}) {
   return fetch(`${baseUrl}${path}`, { headers });
+}
+
+function post(path, body, headers = {}) {
+  return fetch(`${baseUrl}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
 }
 
 test('public player list exposes only safe fields', async () => {
@@ -102,4 +141,77 @@ test('full bot storage requires internal authentication', async () => {
     activeVote: { id: 'vote-1' },
     paymentSession: { sessionId: 'pay-1', players: [] },
   });
+});
+
+test('completed payment sessions require internal auth and use no-store', async () => {
+  const denied = await get('/api/payment-sessions');
+  assert.equal(denied.status, 401);
+
+  const auth = await get('/api/payment-sessions?limit=5&offset=10', {
+    'x-internal-api-auth': TOKEN,
+    'x-admin-role': 'viewer',
+  });
+  assert.equal(auth.status, 200);
+  assert.equal(auth.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(completedCalls, [{ limit: 5, offset: 10 }]);
+  assert.deepEqual(await auth.json(), {
+    ok: true,
+    sessions: [completedSession],
+    pagination: { limit: 5, offset: 10, total: 1 },
+  });
+
+  const bounded = await get('/api/payment-sessions?offset=999999', {
+    'x-internal-api-auth': TOKEN,
+    'x-admin-role': 'viewer',
+  });
+  assert.equal(bounded.status, 200);
+  assert.deepEqual(completedCalls.at(-1), { limit: 20, offset: 10000 });
+  assert.equal((await bounded.json()).pagination.offset, 10000);
+});
+
+test('complete payment session is admin-only and returns unpaid counts', async () => {
+  const authHeaders = {
+    'x-internal-api-auth': TOKEN,
+    'x-admin-role': 'admin',
+    'x-admin-user-id': 'admin-1',
+  };
+  const ok = await post(
+    '/api/payment-session',
+    { action: 'complete', sessionId: 'abc123' },
+    authHeaders
+  );
+  assert.equal(ok.status, 200);
+  assert.deepEqual(completeCalls.at(-1), {
+    sessionId: 'abc123',
+    completedBy: 'admin-1',
+  });
+  assert.deepEqual(await ok.json(), {
+    ok: true,
+    session: null,
+    archived: { id: 1, sessionId: 'abc123' },
+  });
+
+  completeResult = {
+    ok: false,
+    code: 'UNPAID_PLAYERS_REMAINING',
+    data: { unpaidCount: 1 },
+  };
+  const unpaid = await post(
+    '/api/payment-session',
+    { action: 'mark-done', sessionId: 'abc123' },
+    authHeaders
+  );
+  assert.equal(unpaid.status, 409);
+  assert.deepEqual(await unpaid.json(), {
+    ok: false,
+    error: 'UNPAID_PLAYERS_REMAINING',
+    data: { unpaidCount: 1 },
+  });
+
+  const viewer = await post(
+    '/api/payment-session',
+    { action: 'complete', sessionId: 'abc123' },
+    { 'x-internal-api-auth': TOKEN, 'x-admin-role': 'viewer' }
+  );
+  assert.equal(viewer.status, 403);
 });

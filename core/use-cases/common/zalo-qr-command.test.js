@@ -64,6 +64,11 @@ test('Zalo /qr falls back to text and maps safe errors', async () => {
       return { ok: false, error: 'ZALO_NOT_LINKED' };
     },
   });
+  const completed = await run({
+    async zaloQr() {
+      return { ok: false, error: 'SESSION_COMPLETED' };
+    },
+  });
   const paid = await run({
     async zaloQr() {
       return {
@@ -84,6 +89,7 @@ test('Zalo /qr falls back to text and maps safe errors', async () => {
   assert.equal(photoMissing.messages[0].photoUrl, undefined);
   assert.match(photoMissing.messages[0].text, /Số tiền/);
   assert.equal(notLinked.messages[0].text, ZALO_QR_MESSAGES.notLinked);
+  assert.equal(completed.messages[0].text, ZALO_QR_MESSAGES.completed);
   assert.match(paid.messages[0].text, /Bạn đã đóng đủ 50\.000đ/);
   assert.equal(privateChat.messages[0].text, ZALO_QR_MESSAGES.privateOnly);
 });

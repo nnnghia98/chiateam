@@ -2,7 +2,6 @@ const {
   getApiBaseUrl,
   readBotStorage,
   writeBotStorage,
-  resetBotStorage,
 } = require('./api-client');
 const { logEvent } = require('./logger');
 
@@ -319,28 +318,6 @@ function createStateFromData(data) {
     return saveQueue;
   };
 
-  const resetPersist = () => {
-    saveQueue = saveQueue
-      .then(() => resetBotStorage())
-      .then(saved => {
-        if (saved && saved.lastUpdated) {
-          lastUpdated = saved.lastUpdated;
-        } else {
-          lastUpdated = null;
-        }
-      })
-      .catch(error => {
-        logEvent(
-          'storage',
-          'failed to persist reset',
-          { error: error.message },
-          'error'
-        );
-      });
-
-    return saveQueue;
-  };
-
   if (activeVote) {
     logEvent('storage', 'active vote loaded', {
       question: activeVote.question,
@@ -427,8 +404,8 @@ function createStateFromData(data) {
       teamThua = null;
       activeVote = null;
 
-      logEvent('storage', 'reset all data to defaults', {}, 'warn');
-      return resetPersist();
+      logEvent('storage', 'reset next-match data to defaults', {}, 'warn');
+      return persist();
     },
     save: () => persist(),
   };

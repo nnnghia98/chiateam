@@ -19,7 +19,7 @@ const RESET_STATE_KEYS = Object.freeze([
   'tiennuoc',
   'teamThua',
   'activeVote',
-  'paymentSession',
+  'completedPaymentMarker',
 ]);
 
 const RESET_CHANGES = Object.freeze({
@@ -35,7 +35,7 @@ const RESET_CHANGES = Object.freeze({
   tiennuoc: 0,
   teamThua: null,
   activeVote: null,
-  paymentSession: null,
+  completedPaymentMarker: null,
 });
 
 const RESET_MESSAGES = Object.freeze({
@@ -44,10 +44,11 @@ const RESET_MESSAGES = Object.freeze({
   cancelled: '✅ Đã hủy reset.',
   permissionDenied: '⛔ Chỉ admin mới có quyền reset dữ liệu.',
   success:
-    '🔄 ĐÃ RESET TOÀN BỘ DỮ LIỆU TRẬN KẾ TIẾP\n\n' +
-    'Đã xóa bench, team, manifest, sân, phí, kết quả và vote.',
+    '🔄 ĐÃ RESET DỮ LIỆU TRẬN KẾ TIẾP\n\n' +
+    'Đã xóa bench, team, manifest, sân, phí, kết quả và vote.\n' +
+    'Danh sách thanh toán đang hoạt động được giữ nguyên; hoàn tất bằng /thanhtoan.',
   successCloseFailed:
-    '🔄 Đã reset dữ liệu, nhưng không thể đóng poll. Hãy đóng poll thủ công.',
+    '🔄 Đã reset dữ liệu và giữ danh sách thanh toán, nhưng không thể đóng poll. Hãy đóng poll thủ công.',
   loadError: '❌ Không thể tải dữ liệu hiện tại từ API.',
   saveError: '❌ Không thể reset dữ liệu. Vui lòng thử lại.',
 });

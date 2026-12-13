@@ -51,6 +51,14 @@ configured bot admin identity.
 and the payment QR flow are documented in
 [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
 
+When every player is marked paid, admins see `✅ Hoàn tất (Lưu DB)` on the
+`/thanhtoan` checklist. The same action is available as `/thanhtoan done` or
+`/thanhtoan --done <sessionId>`. If anyone is still unpaid, the bot reports the
+remaining count instead of closing the list. After completion, QR requests
+show a completed notice instead of starting a new unpaid list. `/reset` keeps
+the active payment list and clears the completed-roster marker; an explicit
+`/thanhtoan --start` also starts a fresh session.
+
 ## Telegram menu
 
 Telegram shows eight buttons in four rows of two. Each opens a hub or asks for

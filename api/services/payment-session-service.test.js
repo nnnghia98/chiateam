@@ -13,14 +13,18 @@ function createHarness({
   activeVote = null,
   notifier: customNotifier,
   zaloNotifier: customZaloNotifier,
+  paymentRepository = null,
 } = {}) {
   let session = null;
   const pings = [];
   const reviews = [];
+  const completed = [];
   const zaloPings = [];
   let checklistId = 100;
 
+  const txClient = { query: async () => ({ rows: [] }) };
   const storage = {
+    completedPaymentMarker: null,
     ...(feeState || {
       tiensan: 500000,
       tiennuoc: 60000,
@@ -41,6 +45,9 @@ function createHarness({
     async notifyReview(payload) {
       reviews.push(payload);
     },
+    async notifyCompleted(payload) {
+      completed.push(payload);
+    },
     async syncChecklist() {
       return {
         chatId: '-100',
@@ -59,11 +66,20 @@ function createHarness({
       return { ...storage, paymentSession: session };
     },
     async updatePaymentSession(mutator) {
-      const outcome = await mutator(session, storage);
+      const outcome = await mutator(session, storage, {
+        client: txClient,
+      });
       session =
         outcome && Object.hasOwn(outcome, 'session')
           ? outcome.session
           : outcome;
+      if (
+        outcome &&
+        Object.hasOwn(outcome, 'completedPaymentMarker') &&
+        outcome.completedPaymentMarker !== undefined
+      ) {
+        storage.completedPaymentMarker = outcome.completedPaymentMarker;
+      }
       return { session, result: outcome?.result ?? null };
     },
     async getAllPlayers() {
@@ -74,6 +90,7 @@ function createHarness({
     },
     notifier,
     zaloNotifier,
+    paymentRepository,
     now: () => new Date('2026-08-06T12:00:00.000Z'),
   });
 
@@ -81,6 +98,9 @@ function createHarness({
     service,
     pings,
     reviews,
+    completed,
+    storage,
+    txClient,
     zaloPings,
     getSession: () => session,
     getPlayers: () => players,
@@ -993,4 +1013,295 @@ test('a subscriber display name alone cannot link an unlinked roster row', async
 
   assert.equal(started.session.players[0].zaloUserId, null);
   assert.equal(started.session.players[0].zaloChatId, null);
+});
+
+test('completeSession archives a fully paid snapshot before clearing storage', async () => {
+  const archives = [];
+  const archiveClients = [];
+  const paymentRepository = {
+    async ensureTables() {},
+    async archiveCompletedSession(archive, options) {
+      archives.push(archive);
+      archiveClients.push(options?.client);
+      return { id: 1, ...archive };
+    },
+  };
+  const harness = createHarness({
+    feeState: {
+      san: 'San A',
+      tiensan: 500000,
+      tiennuoc: 60000,
+      teamThua: 'HOME',
+      teamA: [['1', { name: 'Alice' }]],
+      teamB: [['2', { name: 'Bob' }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+    paymentRepository,
+  });
+  const started = await harness.service.startSession({
+    chatId: '-100',
+    threadId: '10',
+  });
+
+  for (const player of started.session.players) {
+    await harness.service.markPlayerPaid(
+      started.session.sessionId,
+      player.key,
+      true
+    );
+  }
+
+  const result = await harness.service.completeSession({
+    sessionId: started.session.sessionId,
+    completedBy: 'admin-1',
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(harness.getSession(), null);
+  assert.equal(archives.length, 1);
+  assert.equal(archives[0].sessionId, started.session.sessionId);
+  assert.equal(archives[0].san, 'San A');
+  assert.equal(archives[0].tiensan, 500000);
+  assert.equal(archives[0].tiennuoc, 60000);
+  assert.equal(archives[0].teamThua, 'HOME');
+  assert.equal(archives[0].playerCount, 2);
+  assert.equal(
+    archives[0].totalExpected,
+    archives[0].entries.reduce(
+      (total, player) => total + player.expectedAmount,
+      0
+    )
+  );
+  assert.equal(archives[0].totalPaid, archives[0].totalExpected);
+  assert.equal(archives[0].completedBy, 'admin-1');
+  assert.equal(archives[0].completedAt, '2026-08-06T12:00:00.000Z');
+  assert.equal(archiveClients[0], harness.txClient);
+  assert.equal(
+    harness.storage.completedPaymentMarker.sessionId,
+    started.session.sessionId
+  );
+  assert.match(
+    harness.storage.completedPaymentMarker.rosterFingerprint,
+    /^[0-9a-f]{8}$/
+  );
+  assert.equal(harness.completed.length, 1);
+  assert.equal(harness.completed[0].archived.id, 1);
+});
+
+test('completeSession rejects unpaid players without archiving or clearing', async () => {
+  let archiveCalls = 0;
+  const harness = createHarness({
+    paymentRepository: {
+      async archiveCompletedSession() {
+        archiveCalls += 1;
+        return { id: 1 };
+      },
+    },
+  });
+  const started = await harness.service.startSession();
+
+  const result = await harness.service.completeSession({
+    sessionId: started.session.sessionId,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'UNPAID_PLAYERS_REMAINING');
+  assert.deepEqual(result.data, { unpaidCount: 2 });
+  assert.equal(archiveCalls, 0);
+  assert.notEqual(harness.getSession(), null);
+  assert.equal(harness.completed.length, 0);
+});
+
+test('completeSession keeps the active session when the archive insert fails', async () => {
+  const harness = createHarness({
+    paymentRepository: {
+      async archiveCompletedSession() {
+        throw new Error('database unavailable');
+      },
+    },
+  });
+  const started = await harness.service.startSession();
+  for (const player of started.session.players) {
+    await harness.service.markPlayerPaid(
+      started.session.sessionId,
+      player.key,
+      true
+    );
+  }
+
+  await assert.rejects(
+    harness.service.completeSession({
+      sessionId: started.session.sessionId,
+    }),
+    /database unavailable/
+  );
+  assert.notEqual(harness.getSession(), null);
+  assert.equal(harness.completed.length, 0);
+});
+
+test('webhook transfers still match the active session after reset clears fees', async () => {
+  const harness = createHarness();
+  const started = await harness.service.startSession();
+  const player = started.session.players.find(entry => entry.name === 'Alice');
+
+  Object.assign(harness.storage, {
+    teamA: [],
+    teamB: [],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    tiensan: 0,
+    tiennuoc: 0,
+    teamThua: null,
+  });
+
+  const result = await harness.service.recordTransfer({
+    memo: `CHIATEAM ${player.name} dong tien`,
+    amount: player.expectedAmount,
+    rawText: 'reset-preserved-session',
+  });
+
+  assert.equal(result.matched, true);
+  assert.equal(result.player.name, 'Alice');
+  assert.equal(result.player.status, 'paid');
+});
+
+test('listCompletedSessions delegates pagination to the archive repository', async () => {
+  const calls = [];
+  const harness = createHarness({
+    paymentRepository: {
+      async listCompletedSessions(options) {
+        calls.push(options);
+        return {
+          sessions: [{ id: 1, sessionId: 'abc123' }],
+          total: 1,
+          limit: options.limit,
+          offset: options.offset,
+        };
+      },
+    },
+  });
+
+  const result = await harness.service.listCompletedSessions({
+    limit: 5,
+    offset: 10,
+  });
+
+  assert.deepEqual(calls, [{ limit: 5, offset: 10 }]);
+  assert.equal(result.ok, true);
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.sessions, [{ id: 1, sessionId: 'abc123' }]);
+});
+
+test('QR auto-init does not rebill a just-completed roster', async () => {
+  const harness = createHarness({
+    paymentRepository: {
+      async ensureTables() {},
+      async archiveCompletedSession(archive) {
+        return { id: 1, ...archive };
+      },
+    },
+  });
+  const started = await harness.service.startSession();
+  for (const player of started.session.players) {
+    await harness.service.markPlayerPaid(
+      started.session.sessionId,
+      player.key,
+      true
+    );
+  }
+  await harness.service.completeSession({
+    sessionId: started.session.sessionId,
+  });
+
+  const blocked = await harness.service.ensureSessionForQr();
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'SESSION_COMPLETED');
+  assert.equal(harness.getSession(), null);
+
+  const explicit = await harness.service.startSession();
+  assert.equal(explicit.ok, true);
+  assert.notEqual(harness.getSession(), null);
+  assert.equal(harness.storage.completedPaymentMarker, null);
+
+  harness.setSession(null);
+  harness.storage.completedPaymentMarker = null;
+  const afterReset = await harness.service.ensureSessionForQr();
+  assert.equal(afterReset.ok, true);
+  assert.equal(afterReset.created, undefined);
+  assert.equal(afterReset.session.players.length, 2);
+});
+
+test('a changed roster can initialize a new session after completion', async () => {
+  const harness = createHarness({
+    paymentRepository: {
+      async ensureTables() {},
+      async archiveCompletedSession(archive) {
+        return { id: 1, ...archive };
+      },
+    },
+  });
+  const started = await harness.service.startSession();
+  for (const player of started.session.players) {
+    await harness.service.markPlayerPaid(
+      started.session.sessionId,
+      player.key,
+      true
+    );
+  }
+  await harness.service.completeSession({
+    sessionId: started.session.sessionId,
+  });
+
+  harness.storage.teamA = [['3', { name: 'Carol' }]];
+  harness.storage.teamB = [['4', { name: 'Dan' }]];
+
+  const fresh = await harness.service.ensureSessionForQr();
+  assert.equal(fresh.ok, true);
+  assert.deepEqual(fresh.session.players.map(player => player.name).sort(), [
+    'Carol',
+    'Dan',
+  ]);
+  assert.equal(harness.storage.completedPaymentMarker, null);
+});
+
+test('completing an old session does not mark a newly entered roster complete', async () => {
+  const harness = createHarness({
+    paymentRepository: {
+      async ensureTables() {},
+      async archiveCompletedSession(archive) {
+        return { id: 1, ...archive };
+      },
+    },
+  });
+  const started = await harness.service.startSession();
+  for (const player of started.session.players) {
+    await harness.service.markPlayerPaid(
+      started.session.sessionId,
+      player.key,
+      true
+    );
+  }
+
+  harness.storage.teamA = [['3', { name: 'Carol' }]];
+  harness.storage.teamB = [['4', { name: 'Dan' }]];
+  harness.storage.tiensan = 400000;
+  harness.storage.tiennuoc = 0;
+
+  const completed = await harness.service.completeSession({
+    sessionId: started.session.sessionId,
+  });
+
+  assert.equal(completed.ok, true);
+  assert.equal(harness.getSession(), null);
+  assert.equal(harness.storage.completedPaymentMarker, null);
+
+  const fresh = await harness.service.ensureSessionForQr();
+  assert.equal(fresh.ok, true);
+  assert.deepEqual(fresh.session.players.map(player => player.name).sort(), [
+    'Carol',
+    'Dan',
+  ]);
 });

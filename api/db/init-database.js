@@ -11,7 +11,10 @@ const {
 const { ensureMatchMediaTables } = require('../services/match-media-service');
 const { ensureTwoNikeTable } = require('../routes/two-nikes');
 const { ensureWebhookEventsTable } = require('../routes/webhook-events');
-const { ensurePaymentTables } = require('../routes/payments');
+const {
+  ensurePaymentSessionTable,
+  ensurePaymentTables,
+} = require('../routes/payments');
 const {
   ensureZaloAnnouncementTables,
 } = require('../routes/zalo-announcements');
@@ -44,6 +47,8 @@ async function initDatabase() {
     await ensureTwoNikeTable();
     await ensureWebhookEventsTable();
     await ensurePaymentTables();
+    // Includes the public.payment_sessions archive and its RLS/grant rules.
+    await ensurePaymentSessionTable();
     await ensureZaloAnnouncementTables();
     await ensureZaloGreetingsTable();
     console.log(
@@ -59,7 +64,9 @@ async function initDatabase() {
     console.log('✅ Ensured match media tables exist');
     console.log('✅ Ensured 2nike table exists');
     console.log('✅ Ensured webhook event table exists');
-    console.log('✅ Ensured payment account table exists');
+    console.log(
+      '✅ Ensured payment account and completed payment session tables exist'
+    );
     console.log('✅ Ensured Zalo subscriber and announcement tables exist');
     console.log('✅ Ensured Zalo greeting table exists');
   } catch (err) {

@@ -16,6 +16,7 @@ function createPaymentClient({ request = requestJson } = {}) {
         return {
           ok: false,
           error: error.responseBody?.error || 'PAYMENT_ACTION_FAILED',
+          data: error.responseBody?.data || null,
         };
       }
       throw error;
@@ -59,6 +60,9 @@ function createPaymentClient({ request = requestJson } = {}) {
     },
     async post(sessionId) {
       return call({ action: 'post', sessionId });
+    },
+    async complete(sessionId) {
+      return call({ action: 'complete', sessionId });
     },
   };
 }

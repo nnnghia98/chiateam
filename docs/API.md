@@ -58,14 +58,15 @@ and service code remain for historical data.
 
 Send `x-internal-api-auth` and a valid `x-admin-role`.
 
-| Method | Path                   | Purpose                   |
-| ------ | ---------------------- | ------------------------- |
-| `GET`  | `/api/settings`        | Runtime settings snapshot |
-| `GET`  | `/api/bot-storage`     | Full bot state, no-store  |
-| `GET`  | `/api/players`         | Full player rows          |
-| `GET`  | `/api/players/:number` | Full player row           |
-| `GET`  | `/api/2nikes`          | List 2Nike media          |
-| `POST` | `/api/2nikes`          | Create a 2Nike entry      |
+| Method | Path                    | Purpose                   |
+| ------ | ----------------------- | ------------------------- |
+| `GET`  | `/api/settings`         | Runtime settings snapshot |
+| `GET`  | `/api/bot-storage`      | Full bot state, no-store  |
+| `GET`  | `/api/players`          | Full player rows          |
+| `GET`  | `/api/players/:number`  | Full player row           |
+| `GET`  | `/api/payment-sessions` | Completed payment archive |
+| `GET`  | `/api/2nikes`           | List 2Nike media          |
+| `POST` | `/api/2nikes`           | Create a 2Nike entry      |
 
 A trusted bot service token without a role may read full player rows and call the
 bot-controls check route.
@@ -74,27 +75,39 @@ bot-controls check route.
 
 Admin routes require `x-admin-role: admin` in addition to the internal token.
 
-| Method   | Path                                   | Purpose                                           |
-| -------- | -------------------------------------- | ------------------------------------------------- |
-| `POST`   | `/api/settings`                        | Update runtime settings                           |
-| `POST`   | `/api/players`                         | Create a player                                   |
-| `PUT`    | `/api/players/:number`                 | Update name, username, or avatar                  |
-| `POST`   | `/api/players/:number/avatar`          | Upload an avatar                                  |
-| `DELETE` | `/api/players/:number`                 | Delete a player                                   |
-| `POST`   | `/api/matches`                         | Create a match                                    |
-| `PUT`    | `/api/matches/:date`                   | Update match fields                               |
-| `DELETE` | `/api/matches/:date`                   | Delete a match                                    |
-| `GET`    | `/api/bot-controls`                    | Read platform command controls                    |
-| `POST`   | `/api/bot-controls/:platform`          | Enable or pause commands                          |
-| `POST`   | `/api/bot-storage`                     | Save bot state                                    |
-| `POST`   | `/api/bot-storage/reset`               | Reset bot state                                   |
-| `POST`   | `/api/bot-storage/sync`                | Sync bench from the active vote                   |
-| `GET`    | `/api/payment-session`                 | Read the payment session                          |
-| `POST`   | `/api/payment-session`                 | Start, mark, assign, dismiss, post, or resolve QR |
-| `POST`   | `/api/zalo-announcements/upload-image` | Upload an announcement image                      |
-| `POST`   | `/api/zalo-announcements/:operation`   | Subscriber and broadcast operations               |
-| `POST`   | `/api/zalo-greetings/claim`            | Claim a one-time greeting                         |
-| `POST`   | `/api/webhook-events/:operation`       | Claim, complete, or release a webhook event       |
+| Method   | Path                                   | Purpose                                             |
+| -------- | -------------------------------------- | --------------------------------------------------- |
+| `POST`   | `/api/settings`                        | Update runtime settings                             |
+| `POST`   | `/api/players`                         | Create a player                                     |
+| `PUT`    | `/api/players/:number`                 | Update name, username, or avatar                    |
+| `POST`   | `/api/players/:number/avatar`          | Upload an avatar                                    |
+| `DELETE` | `/api/players/:number`                 | Delete a player                                     |
+| `POST`   | `/api/matches`                         | Create a match                                      |
+| `PUT`    | `/api/matches/:date`                   | Update match fields                                 |
+| `DELETE` | `/api/matches/:date`                   | Delete a match                                      |
+| `GET`    | `/api/bot-controls`                    | Read platform command controls                      |
+| `POST`   | `/api/bot-controls/:platform`          | Enable or pause commands                            |
+| `POST`   | `/api/bot-storage`                     | Save bot state                                      |
+| `POST`   | `/api/bot-storage/reset`               | Reset bot state                                     |
+| `POST`   | `/api/bot-storage/sync`                | Sync bench from the active vote                     |
+| `GET`    | `/api/payment-session`                 | Read the active payment session                     |
+| `POST`   | `/api/payment-session`                 | Start, mark, assign, dismiss, post, QR, or complete |
+| `POST`   | `/api/zalo-announcements/upload-image` | Upload an announcement image                        |
+| `POST`   | `/api/zalo-announcements/:operation`   | Subscriber and broadcast operations                 |
+| `POST`   | `/api/zalo-greetings/claim`            | Claim a one-time greeting                           |
+| `POST`   | `/api/webhook-events/:operation`       | Claim, complete, or release a webhook event         |
+
+`GET /api/payment-sessions` accepts `limit` (1–100, default 20) and `offset`
+(default 0, capped at 10000), requires viewer or admin auth, and returns
+archived sessions with `Cache-Control: no-store`.
+
+`POST /api/payment-session` with `action: "complete"` or `"mark-done"` archives
+a fully paid session. It requires admin auth and returns
+`UNPAID_PLAYERS_REMAINING` with `{ data: { unpaidCount } }` when anyone still
+owes. The archive insert and active-session clear run on one locked transaction;
+a completed-roster marker prevents the same roster from being billed again until
+reset or an explicit start.
+See [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
 
 The `zalo-announcements` operations are `subscribe`, `unsubscribe`,
 `refreshSubscriber`, `subscribers`, `prepare`, `content`, `claim`, `next`,

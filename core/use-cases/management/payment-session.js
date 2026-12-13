@@ -245,6 +245,10 @@ function createPaymentSession({
   matchDate,
   chatId = null,
   threadId = null,
+  san = null,
+  tiensan = 0,
+  tiennuoc = 0,
+  teamThua = null,
   now = () => new Date(),
 }) {
   if (!Array.isArray(feeRows) || feeRows.length === 0) {
@@ -263,6 +267,10 @@ function createPaymentSession({
     updatedAt: createdAt,
     chatId: chatId == null ? null : String(chatId),
     threadId: threadId == null ? null : String(threadId),
+    san: san == null || String(san).trim() === '' ? null : String(san).trim(),
+    tiensan: Number(tiensan) || 0,
+    tiennuoc: Number(tiennuoc) || 0,
+    teamThua: ['HOME', 'AWAY'].includes(teamThua) ? teamThua : null,
     checklist: null,
     players: feeRows.map(row => ({
       key: createShortId('p'),
@@ -299,13 +307,31 @@ function hasThreeTeamEntries(state) {
   );
 }
 
+function hasAnyTeamEntries(state) {
+  return ['teamA', 'teamB', 'team3A', 'team3B', 'team3C'].some(
+    key => Array.isArray(state?.[key]) && state[key].length > 0
+  );
+}
+
 function isPaymentSessionCurrent(session, state) {
   if (
     !session ||
     session.active === false ||
     !Array.isArray(session.players) ||
-    session.players.length === 0
+    session.players.length === 0 ||
+    !state ||
+    typeof state !== 'object'
   ) {
+    return false;
+  }
+
+  // A reset clears the next-match roster and fees. Keep the active payment
+  // session usable until a new fee roster is actually created.
+  if (!hasAnyTeamEntries(state)) {
+    return true;
+  }
+
+  if (hasThreeTeamEntries(state)) {
     return false;
   }
 
@@ -405,6 +431,33 @@ function buildQrRosterFromState(state) {
     fingerprint,
     sessionId: useSession ? session.sessionId : null,
   };
+}
+
+function buildRosterFingerprint(state) {
+  return buildQrRosterFromState({
+    ...(state && typeof state === 'object' ? state : {}),
+    paymentSession: null,
+  }).fingerprint;
+}
+
+function getCompletedPaymentMarker(state) {
+  const marker = state?.completedPaymentMarker;
+  if (
+    !marker ||
+    state?.paymentSession ||
+    typeof marker.rosterFingerprint !== 'string' ||
+    !marker.rosterFingerprint
+  ) {
+    return null;
+  }
+
+  return buildRosterFingerprint(state) === marker.rosterFingerprint
+    ? marker
+    : null;
+}
+
+function isCompletedPaymentRoster(state) {
+  return getCompletedPaymentMarker(state) !== null;
 }
 
 function paymentProgress(session) {
@@ -784,11 +837,14 @@ module.exports = {
   buildFeeRowsFromState,
   buildPaymentChecklistText,
   buildQrRosterFromState,
+  buildRosterFingerprint,
   cleanPaymentMemo,
   countPaidPlayers,
   enrichPlayerRows,
+  getCompletedPaymentMarker,
   hasChiateamKeyword,
   hasThreeTeamEntries,
+  isCompletedPaymentRoster,
   isPaymentSessionCurrent,
   createPaymentSession,
   dismissReview,

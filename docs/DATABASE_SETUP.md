@@ -46,6 +46,13 @@ disable certificate verification globally to work around one host.
 | Zalo                | `zalo_announcement_subscriptions`, announcement/delivery tables, greeting claims, `webhook_events` |
 | World Cup           | Prediction tables remain, but the HTTP API is frozen at 410                                        |
 
+Completed payment sessions are append-only summaries in
+`public.payment_sessions`, with player and review JSON snapshots. They are
+written by the admin `complete` action only after every player is paid. The
+archive insert and the `storage` update that clears `paymentSession` and writes
+`completedPaymentMarker` share one locked transaction, so both commit or both
+roll back.
+
 Next-match state is read and written only through PostgreSQL table `storage`.
 An empty table returns default state without importing a legacy JSON file.
 Database failures return an error; they never fall back to a file.

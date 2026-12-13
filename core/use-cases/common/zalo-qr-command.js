@@ -17,6 +17,8 @@ const ZALO_QR_MESSAGES = Object.freeze({
     '⚠️ Tên Zalo của bạn trùng với nhiều người trong đội. Nhờ admin kiểm tra lại.',
   sessionOutdated:
     '⚠️ Phiên thanh toán đã thay đổi. Nhờ admin bấm 🔄 Cập nhật trong /thanhtoan rồi thử lại.',
+  completed:
+    '✅ Danh sách thanh toán của đội này đã hoàn tất và lưu DB. Không cần đóng lại.',
   noFees: '⚠️ Chưa có tiền sân. Nhờ admin nhập /tiensan trước.',
   threeTeams: '⚠️ Chưa hỗ trợ QR cho 3 team.',
   bankMissing: '⚠️ Chưa cấu hình tài khoản nhận tiền. Nhờ admin kiểm tra lại.',
@@ -111,6 +113,9 @@ function createZaloQrCommand({ paymentClient } = {}) {
       }
       if (outcome.code === 'SESSION_OUTDATED') {
         return createTextResult(ZALO_QR_MESSAGES.sessionOutdated);
+      }
+      if (outcome.code === 'SESSION_COMPLETED') {
+        return createTextResult(ZALO_QR_MESSAGES.completed);
       }
       if (outcome.code === 'NO_FEE_ROWS' || outcome.code === 'NO_SESSION') {
         return createTextResult(ZALO_QR_MESSAGES.noFees);

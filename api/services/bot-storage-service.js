@@ -20,6 +20,7 @@ const STORAGE_SELECT_COLUMNS = `
   "teamThua",
   "activeVote",
   "paymentSession",
+  "completedPaymentMarker",
   "lastUpdated"
 `;
 
@@ -38,6 +39,7 @@ function createDefaultBotStorage() {
     teamThua: null,
     activeVote: null,
     paymentSession: null,
+    completedPaymentMarker: null,
     lastUpdated: null,
   };
 }
@@ -83,6 +85,7 @@ function storageRowToPayload(row) {
     teamThua: row.teamThua ?? null,
     activeVote: row.activeVote ?? null,
     paymentSession: row.paymentSession ?? null,
+    completedPaymentMarker: row.completedPaymentMarker ?? null,
     lastUpdated: row.lastUpdated ?? null,
   };
 }
@@ -125,6 +128,7 @@ async function ensureStorageTableUncached(query) {
       "teamThua" TEXT,
       "activeVote" JSONB,
       "paymentSession" JSONB,
+      "completedPaymentMarker" JSONB,
       "lastUpdated" TEXT
     )
   `);
@@ -145,6 +149,9 @@ async function ensureStorageTableUncached(query) {
   );
   await query(
     'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "paymentSession" JSONB'
+  );
+  await query(
+    'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "completedPaymentMarker" JSONB'
   );
   await query(
     'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "lastUpdated" TEXT'
@@ -264,7 +271,7 @@ function mergeActiveVotePatch(currentVote, patch) {
 async function writeBotStorageToDb(
   storage,
   queryable = db,
-  { writePaymentSession = false } = {}
+  { writePaymentSession = false, writeCompletedPaymentMarker = false } = {}
 ) {
   if (queryable === db) {
     await ensureStorageTable();
@@ -286,6 +293,7 @@ async function writeBotStorageToDb(
         "teamThua",
         "activeVote",
         "paymentSession",
+        "completedPaymentMarker",
         "lastUpdated"
       )
       VALUES (
@@ -303,7 +311,8 @@ async function writeBotStorageToDb(
         $12,
         $13::jsonb,
         $14::jsonb,
-        $15
+        $15::jsonb,
+        $16
       )
       ON CONFLICT (id)
       DO UPDATE SET
@@ -320,8 +329,12 @@ async function writeBotStorageToDb(
         "teamThua" = EXCLUDED."teamThua",
         "activeVote" = EXCLUDED."activeVote",
         "paymentSession" = CASE
-          WHEN $16 THEN EXCLUDED."paymentSession"
+          WHEN $17 THEN EXCLUDED."paymentSession"
           ELSE storage."paymentSession"
+        END,
+        "completedPaymentMarker" = CASE
+          WHEN $18 THEN EXCLUDED."completedPaymentMarker"
+          ELSE storage."completedPaymentMarker"
         END,
         "lastUpdated" = EXCLUDED."lastUpdated"
       RETURNING ${STORAGE_SELECT_COLUMNS}
@@ -341,8 +354,10 @@ async function writeBotStorageToDb(
       storage.teamThua ?? null,
       serializeJsonColumn(storage.activeVote),
       serializeJsonColumn(storage.paymentSession),
+      serializeJsonColumn(storage.completedPaymentMarker),
       storage.lastUpdated ?? null,
       writePaymentSession,
+      writeCompletedPaymentMarker,
     ]
   );
 
@@ -407,6 +422,10 @@ async function writeBotStorage(payload) {
   requireStorageDatabase();
   const storagePayload = { ...payload };
   const clearPaymentSession = storagePayload.clearPaymentSession === true;
+  const writeCompletedPaymentMarker = Object.hasOwn(
+    payload || {},
+    'completedPaymentMarker'
+  );
   delete storagePayload.clearPaymentSession;
   delete storagePayload.expectedActiveVoteId;
   delete storagePayload.vote;
@@ -417,6 +436,7 @@ async function writeBotStorage(payload) {
     const toSave = buildStoragePayload(storagePayload);
     await writeBotStorageToDb(toSave, db, {
       writePaymentSession: clearPaymentSession,
+      writeCompletedPaymentMarker,
     });
     try {
       await writeActiveVoteToDb(toSave.activeVote ?? null);
@@ -494,9 +514,18 @@ async function updatePaymentSession(mutator) {
       [STORAGE_ROW_ID]
     );
     const current = storageRowToPayload(result.rows[0]);
-    const outcome = await mutator(current.paymentSession ?? null, current);
+    const outcome = await mutator(current.paymentSession ?? null, current, {
+      client,
+    });
     const session =
       outcome && Object.hasOwn(outcome, 'session') ? outcome.session : outcome;
+    const hasCompletedPaymentMarker =
+      outcome &&
+      Object.hasOwn(outcome, 'completedPaymentMarker') &&
+      outcome.completedPaymentMarker !== undefined;
+    const completedPaymentMarker = hasCompletedPaymentMarker
+      ? outcome.completedPaymentMarker
+      : current.completedPaymentMarker;
     const extra = outcome?.result ?? null;
     const lastUpdated = getCurrentVietnamTimestamp();
 
@@ -505,14 +534,29 @@ async function updatePaymentSession(mutator) {
         UPDATE storage
         SET
           "paymentSession" = $2::jsonb,
-          "lastUpdated" = $3
+          "completedPaymentMarker" = CASE
+            WHEN $4 THEN $3::jsonb
+            ELSE storage."completedPaymentMarker"
+          END,
+          "lastUpdated" = $5
         WHERE id = $1
       `,
-      [STORAGE_ROW_ID, serializeJsonColumn(session), lastUpdated]
+      [
+        STORAGE_ROW_ID,
+        serializeJsonColumn(session),
+        serializeJsonColumn(completedPaymentMarker),
+        hasCompletedPaymentMarker,
+        lastUpdated,
+      ]
     );
     await client.query('COMMIT');
 
-    return { session: session ?? null, result: extra, lastUpdated };
+    return {
+      session: session ?? null,
+      completedPaymentMarker,
+      result: extra,
+      lastUpdated,
+    };
   } catch (error) {
     try {
       await client.query('ROLLBACK');
@@ -533,7 +577,10 @@ async function writePaymentSession(session) {
 async function resetBotStorage() {
   requireStorageDatabase();
   const defaultStorage = createDefaultBotStorage();
-  await writeBotStorageToDb(defaultStorage, db, { writePaymentSession: true });
+  await writeBotStorageToDb(defaultStorage, db, {
+    writePaymentSession: true,
+    writeCompletedPaymentMarker: true,
+  });
   try {
     await writeActiveVoteToDb(null);
   } catch (error) {

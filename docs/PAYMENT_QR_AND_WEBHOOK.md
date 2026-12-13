@@ -66,21 +66,22 @@ API parses, deduplicates and matches the player
 
 The QR flow requires all of these:
 
-- a two-team split from `/chiateam` (`teamA` and `teamB`);
-- `tiensan > 0` from `/tiensan`;
+- a two-team split from `/chiateam` (`teamA` and `teamB`) with `tiensan > 0`,
+  or an active payment session retained after `/reset` cleared next-match state;
 - no non-empty three-team state (`team3A`, `team3B` or `team3C`);
 - a current payment session, or no session yet. A missing session is created
   atomically before a payable QR is returned;
 - a bank account from `payment_accounts` or the host `.env` fallback.
 
-If an existing payment session no longer matches the current teams or expected
-fees, QR generation is blocked with a refresh message. An admin must tap
+If an existing payment session no longer matches a **new** non-empty team/fee
+roster, QR generation is blocked with a refresh message. An admin must tap
 `🔄 Cập nhật` in `/thanhtoan` to refresh the session. A player tap never
 mutates a drifted ledger. Refresh preserves already-paid totals.
 
 The identity list uses a roster fingerprint. Old buttons from before
-`/chiateam`, `/tiensan`, a session refresh or `/reset` are rejected with a
-friendly stale-roster message.
+`/chiateam`, `/tiensan` or a session refresh are rejected with a friendly
+stale-roster message. `/reset` preserves an active payment session, so its QR
+fingerprint and webhook matching remain valid after next-match state is cleared.
 
 Roster names such as `Minh Tran (@minhtran)` are linked to
 `public.players` by `@username` first, then by normalized name with the handle
@@ -88,6 +89,40 @@ suffix removed. A matched session player carries the real database `id`,
 `user_id`, `username` and `dbName`. Guests with no database row keep
 `playerId`, `userId`, `username` and `dbName` empty; no identifiers are
 invented.
+
+### Reset and completion
+
+`/reset` clears bench, teams, venue, fees, result and vote, but deliberately
+keeps `storage.paymentSession`. The active ledger remains payable through
+Telegram `/thanhtoan qr`, Zalo `/qr`, and the bank webhook until an admin
+completes it.
+
+Completing a session stores a `completedPaymentMarker` with the session id,
+roster/fee fingerprint and completion time only when the locked next-match
+roster/fees still match that session. If an admin has already entered a new
+roster, no marker is written, so the new match can initialize normally. While a
+matching marker exists, QR and Zalo `/qr` return a completed notice instead of
+creating a new unpaid session. `/reset confirm` clears the marker. An explicit
+admin `/thanhtoan --start` starts a fresh session and clears it; a genuinely
+different team/fee roster also initializes normally.
+
+Admins see `✅ Hoàn tất (Lưu DB)` when every entry is paid. The same action is
+available as `/thanhtoan done` and `/thanhtoan --done <sessionId>`. Completion:
+
+1. runs inside the payment-session row lock;
+2. rejects with `UNPAID_PLAYERS_REMAINING` and `{ unpaidCount }` if anyone is
+   unpaid or partial;
+3. inserts the summary and player/review JSON snapshot into
+   `public.payment_sessions`, idempotent on `session_id`, on the same locked
+   PostgreSQL transaction client as the storage update;
+4. clears `paymentSession` and writes `completedPaymentMarker` in that same
+   transaction;
+5. best-effort edits the Telegram checklist to say it was completed and saved.
+
+Either the archive insert and storage clear commit together, or both roll back.
+A database failure leaves the active session untouched. The authenticated
+`GET /api/payment-sessions?limit=20&offset=0` endpoint lists completed sessions
+with `Cache-Control: no-store`; `offset` is capped at 10000.
 
 Zalo IDs are established only from an existing session `zaloUserId` or from
 a unique active-vote voter with `platform: 'zalo'` and a matching name. The
@@ -552,6 +587,10 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) for the Vultr and Vercel rollout order.
 7. Confirm an outgoing or debit notification returns `ignored`.
 8. Confirm a non-forum group or missing announcement topic does not produce
    repeated `message thread not found` errors.
+9. Run `/reset confirm`, then request a QR for an unpaid player from the active
+   session and confirm it still works.
+10. Pay all players, tap `✅ Hoàn tất (Lưu DB)`, and confirm
+    `GET /api/payment-sessions` returns the archived summary.
 
 ## Verification
 
@@ -566,6 +605,10 @@ The current test suite verifies:
 - webhook auth, incoming matching, duplicate guard, review entries and
   sanitized invalid JSON logging;
 - stale-roster, outdated-session and three-team rejection;
+- `/reset` preserving the active session, with Telegram QR, Zalo QR and webhook
+  matching still working afterwards;
+- completed-session archive insert, idempotency on `session_id`, unpaid guard,
+  and archive failure leaving the active session intact;
 - checklist edit reuse after a null-thread fallback;
 - real `public.players` and Zalo subscriber linking, `CHIATEAM` ID/Zalo-token
   notes, Zalo `/qr` photo delivery and text fallback;

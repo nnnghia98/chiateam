@@ -7,10 +7,14 @@ const { createPermissionPolicy } = require('../../ports/permission-policy');
 const { createStateRepository } = require('../../ports/state-repository');
 const {
   THANHTOAN_MESSAGES,
+  createPageActions,
   createThanhtoanCommand,
   parseThanhtoanRequest,
 } = require('./thanhtoan-command');
-const { buildQrRosterFromState } = require('./payment-session');
+const {
+  buildQrRosterFromState,
+  buildRosterFingerprint,
+} = require('./payment-session');
 
 function makeSession(overrides = {}) {
   return {
@@ -52,6 +56,7 @@ function createHarness({
   session = makeSession(),
   isAdmin = true,
   state = {},
+  completeResult = { ok: true, archived: { id: 1 } },
   qrResult = {
     ok: true,
     qr: {
@@ -89,6 +94,10 @@ function createHarness({
     async post(sessionId) {
       calls.push(['post', sessionId]);
       return { ok: true, session: current };
+    },
+    async complete(sessionId) {
+      calls.push(['complete', sessionId]);
+      return completeResult;
     },
     async qr(payload) {
       calls.push(['qr', payload]);
@@ -557,4 +566,113 @@ test('drifted payment sessions block the QR picker', async () => {
     THANHTOAN_MESSAGES.qrSessionOutdated
   );
   assert.deepEqual(calls, []);
+});
+
+test('thanhtoan parser accepts done and --done session actions', () => {
+  assert.deepEqual(parseThanhtoanRequest(['done']), {
+    kind: 'done',
+    sessionId: null,
+  });
+  assert.deepEqual(parseThanhtoanRequest(['--done', 'abc123']), {
+    kind: 'done',
+    sessionId: 'abc123',
+  });
+  assert.equal(parseThanhtoanRequest(['done', 'not-a-session']), null);
+});
+
+test('completion button is admin-only and appears only when everyone paid', () => {
+  const allPaid = makeSession({
+    players: makeSession().players.map(player => ({
+      ...player,
+      paidAmount: player.expectedAmount,
+      status: 'paid',
+    })),
+  });
+
+  const adminActions = createPageActions(allPaid, 1, true);
+  assert.ok(
+    adminActions.some(
+      action =>
+        action.id === 'thanhtoan_done' &&
+        action.label === '✅ Hoàn tất (Lưu DB)' &&
+        `core:cmd:${action.command.slice(1)}` ===
+          'core:cmd:thanhtoan --done abc123'
+    )
+  );
+  assert.equal(
+    createPageActions(allPaid, 1, false).some(
+      action => action.id === 'thanhtoan_done'
+    ),
+    false
+  );
+  assert.equal(
+    createPageActions(makeSession(), 1, true).some(
+      action => action.id === 'thanhtoan_done'
+    ),
+    false
+  );
+});
+
+test('admin /thanhtoan done completes and archives the session', async () => {
+  const harness = createHarness();
+
+  const routed = await harness.router.run(context(['done']));
+
+  assert.deepEqual(harness.calls, [['complete', null]]);
+  assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.completed);
+});
+
+test('/thanhtoan done reports how many players still owe', async () => {
+  const harness = createHarness({
+    completeResult: {
+      ok: false,
+      error: 'UNPAID_PLAYERS_REMAINING',
+      data: { unpaidCount: 2 },
+    },
+  });
+
+  const routed = await harness.router.run(context(['done']));
+
+  assert.match(routed.result.messages[0].text, /Còn 2 người chưa đóng đủ/);
+  assert.deepEqual(harness.calls, [['complete', null]]);
+});
+
+test('QR picker remains available after reset keeps an active payment session', async () => {
+  const session = makeSession();
+  const harness = createHarness({
+    state: {
+      ...QR_STATE,
+      teamA: [],
+      teamB: [],
+      tiensan: 0,
+      paymentSession: session,
+    },
+    isAdmin: false,
+  });
+
+  const routed = await harness.router.run(context(['qr'], '999'));
+
+  assert.match(routed.result.messages[0].text, /Chọn đúng tên/);
+  assert.ok(
+    routed.result.messages[0].actions.some(action =>
+      action.command.startsWith('/thanhtoan qr pick ')
+    )
+  );
+});
+
+test('QR picker refuses a completed roster without starting a new session', async () => {
+  const state = {
+    ...QR_STATE,
+    completedPaymentMarker: {
+      sessionId: 'abc123',
+      rosterFingerprint: buildRosterFingerprint(QR_STATE),
+      completedAt: '2026-08-06T12:00:00.000Z',
+    },
+  };
+  const harness = createHarness({ state, isAdmin: false });
+
+  const routed = await harness.router.run(context(['qr'], '999'));
+
+  assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.qrCompleted);
+  assert.deepEqual(harness.calls, []);
 });

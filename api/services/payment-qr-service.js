@@ -2,6 +2,7 @@ const {
   buildQrRosterFromState,
   enrichPlayerRows,
   hasThreeTeamEntries,
+  isCompletedPaymentRoster,
   isPaymentSessionCurrent,
   matchPaymentToPlayer,
   normalizeText,
@@ -161,6 +162,12 @@ function createPaymentQrService({
     if (hasThreeTeamEntries(initialStorage)) {
       return { ok: false, code: 'THREE_TEAM_UNSUPPORTED' };
     }
+    if (
+      !initialStorage.paymentSession &&
+      isCompletedPaymentRoster(initialStorage)
+    ) {
+      return { ok: false, code: 'SESSION_COMPLETED' };
+    }
 
     const initialRoster = buildQrRosterFromState(initialStorage);
     const initialPlayer = initialRoster.players.find(
@@ -211,6 +218,9 @@ function createPaymentQrService({
 
     let currentSession = storage.paymentSession;
 
+    if (!currentSession && isCompletedPaymentRoster(storage)) {
+      return { ok: false, code: 'SESSION_COMPLETED' };
+    }
     if (currentSession && !isPaymentSessionCurrent(currentSession, storage)) {
       return { ok: false, code: 'SESSION_OUTDATED' };
     }
@@ -380,6 +390,9 @@ function createPaymentQrService({
     const zaloUsers = await loadZaloUsers();
     let session = initialStorage.paymentSession;
 
+    if (!session && isCompletedPaymentRoster(initialStorage)) {
+      return { ok: false, code: 'SESSION_COMPLETED' };
+    }
     if (session && !isPaymentSessionCurrent(session, initialStorage)) {
       return { ok: false, code: 'SESSION_OUTDATED' };
     }
@@ -456,6 +469,9 @@ function createPaymentQrService({
     }
 
     const freshSession = freshStorage.paymentSession;
+    if (!freshSession && isCompletedPaymentRoster(freshStorage)) {
+      return { ok: false, code: 'SESSION_COMPLETED' };
+    }
     if (!freshSession || !isPaymentSessionCurrent(freshSession, freshStorage)) {
       return { ok: false, code: 'SESSION_OUTDATED' };
     }

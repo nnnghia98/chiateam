@@ -117,10 +117,10 @@ function createPaymentTelegramNotifier({
     }
   }
 
-  async function sendChecklistMessage(session, destination) {
+  async function sendChecklistMessage(session, destination, text) {
     const sent = await sendMessageWithThreadFallback(
       destination,
-      buildPaymentChecklistText(session)
+      text || buildPaymentChecklistText(session)
     );
     return sent.result?.message_id == null
       ? null
@@ -131,7 +131,7 @@ function createPaymentTelegramNotifier({
         };
   }
 
-  async function syncChecklist(session) {
+  async function upsertChecklist(session, text) {
     const destination = resolveDestination(session);
     if (!destination?.chatId) {
       return null;
@@ -149,7 +149,7 @@ function createPaymentTelegramNotifier({
       };
       try {
         await call('editMessageText', {
-          ...buildPayload(editDestination, buildPaymentChecklistText(session)),
+          ...buildPayload(editDestination, text),
           message_id: existing.messageId,
         });
         return {
@@ -175,7 +175,18 @@ function createPaymentTelegramNotifier({
       }
     }
 
-    return sendChecklistMessage(session, destination);
+    return sendChecklistMessage(session, destination, text);
+  }
+
+  async function syncChecklist(session) {
+    return upsertChecklist(session, buildPaymentChecklistText(session));
+  }
+
+  async function notifyCompleted({ session }) {
+    return upsertChecklist(
+      session,
+      `${buildPaymentChecklistText(session)}\n\n✅ Đã hoàn tất và lưu danh sách thanh toán vào DB.`
+    );
   }
 
   async function notifyPayment({ session, player, amount, excess = 0 }) {
@@ -221,6 +232,7 @@ function createPaymentTelegramNotifier({
   }
 
   return {
+    notifyCompleted,
     notifyPayment,
     notifyReview,
     resolveDestination,

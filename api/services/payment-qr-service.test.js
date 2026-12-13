@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
   buildFeeRowsFromState,
   buildQrRosterFromState,
+  buildRosterFingerprint,
   createPaymentSession,
   matchPaymentToPlayer,
 } = require('../../core/use-cases/management/payment-session');
@@ -854,4 +855,96 @@ test('Zalo QR rechecks three-team state after the bank lookup', async () => {
   const result = await pending;
 
   assert.equal(result.code, 'THREE_TEAM_UNSUPPORTED');
+});
+
+test('QR stays payable for an active session after /reset clears next-match state', async () => {
+  const beforeReset = {
+    ...BASE_STATE,
+    san: 'San A',
+    tiensan: 300000,
+    tiennuoc: 0,
+    teamA: [['1', { name: 'Alice' }]],
+    teamB: [['2', { name: 'Bob' }]],
+  };
+  const session = createPaymentSession({
+    feeRows: buildFeeRowsFromState(beforeReset),
+    matchDate: '2026-08-06',
+    san: beforeReset.san,
+    tiensan: beforeReset.tiensan,
+    tiennuoc: beforeReset.tiennuoc,
+  });
+  session.players = session.players.map((player, index) => ({
+    ...player,
+    zaloUserId: index === 0 ? 'zalo-alice' : null,
+  }));
+  const state = {
+    ...BASE_STATE,
+    tiensan: 0,
+    tiennuoc: 0,
+    teamA: [],
+    teamB: [],
+    paymentSession: session,
+  };
+  const service = createService({
+    state,
+    account: {
+      bankBin: '970406',
+      bankName: 'TPBank',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    },
+  });
+  const roster = buildQrRosterFromState(state);
+
+  const telegram = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: roster.players[0].key,
+    sessionId: session.sessionId,
+  });
+  assert.equal(telegram.ok, true);
+  assert.equal(telegram.player.name, 'Alice');
+
+  const zalo = await service.resolveZaloQr({
+    zaloUserId: 'zalo-alice',
+    uploadPhoto: false,
+  });
+  assert.equal(zalo.ok, true);
+  assert.equal(zalo.player.name, 'Alice');
+  assert.equal(zalo.photoUrl, null);
+});
+
+test('QR does not auto-initialize a roster that was just completed', async () => {
+  const state = {
+    ...BASE_STATE,
+    completedPaymentMarker: {
+      sessionId: 'abc123',
+      rosterFingerprint: buildRosterFingerprint(BASE_STATE),
+      completedAt: '2026-08-06T12:00:00.000Z',
+    },
+  };
+  const service = createService({
+    state,
+    account: {
+      bankBin: '970406',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    },
+  });
+  const roster = buildQrRosterFromState(state);
+
+  const telegram = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: roster.players[0].key,
+  });
+  assert.equal(telegram.ok, false);
+  assert.equal(telegram.code, 'SESSION_COMPLETED');
+  assert.equal(state.paymentSession, null);
+
+  const zalo = await service.resolveZaloQr({
+    zaloUserId: 'zalo-user',
+    uploadPhoto: false,
+  });
+  assert.equal(zalo.ok, false);
+  assert.equal(zalo.code, 'SESSION_COMPLETED');
+  assert.equal(state.paymentSession, null);
 });

@@ -1,7 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createPaymentRepository } = require('./payments');
+const {
+  createPaymentRepository,
+  ensurePaymentSessionTable,
+} = require('./payments');
 
 test('findActiveAccount prefers an active VietQR row over an earlier other provider', async () => {
   const rows = [
@@ -62,4 +65,201 @@ test('findActiveAccount prefers an active VietQR row over an earlier other provi
   assert.equal(account.id, 2);
   assert.equal(account.bankBin, '970423');
   assert.equal(account.accountNumber, '222222');
+});
+
+function createArchive(overrides = {}) {
+  return {
+    sessionId: 'abc123',
+    matchDate: '2026-08-06',
+    san: 'San A',
+    tiensan: 300000,
+    tiennuoc: 50000,
+    teamThua: 'HOME',
+    totalExpected: 400000,
+    totalPaid: 400000,
+    playerCount: 2,
+    entries: [{ name: 'Alice', status: 'paid' }],
+    reviewItems: [],
+    completedBy: 'admin-1',
+    sessionCreatedAt: '2026-08-06T10:00:00.000Z',
+    completedAt: '2026-08-06T12:00:00.000Z',
+    ...overrides,
+  };
+}
+
+function fakeRow(overrides = {}) {
+  return {
+    id: 9,
+    session_id: 'abc123',
+    match_date: '2026-08-06',
+    san: 'San A',
+    tiensan: '300000',
+    tiennuoc: '50000',
+    team_thua: 'HOME',
+    total_expected: '400000',
+    total_paid: '400000',
+    player_count: 2,
+    entries: [{ name: 'Alice', status: 'paid' }],
+    review_items: [],
+    completed_by: 'admin-1',
+    session_created_at: '2026-08-06T10:00:00.000Z',
+    completed_at: '2026-08-06T12:00:00.000Z',
+    created_at: '2026-08-06T12:00:01.000Z',
+    ...overrides,
+  };
+}
+
+function createFakeDatabase({
+  insertRows = [],
+  selectRows = [],
+  listRows = [],
+  total = 0,
+  insertError = null,
+} = {}) {
+  const queries = [];
+  const database = {
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      if (insertError && sql.includes('INSERT INTO public.payment_sessions')) {
+        throw insertError;
+      }
+      if (sql.includes('CREATE TABLE IF NOT EXISTS public.payment_sessions')) {
+        return { rows: [] };
+      }
+      if (sql.includes('DO $payment_session_roles$')) return { rows: [] };
+      if (sql.includes('INSERT INTO public.payment_sessions')) {
+        return { rows: insertRows };
+      }
+      if (sql.includes('WHERE session_id = $1')) {
+        return { rows: selectRows };
+      }
+      if (sql.includes('COUNT(*)')) return { rows: [{ count: total }] };
+      if (sql.includes('ORDER BY completed_at DESC')) {
+        return { rows: listRows };
+      }
+      return { rows: [] };
+    },
+  };
+  return { database, queries };
+}
+
+test('payment_sessions table enables RLS and revokes API roles', async () => {
+  const { database, queries } = createFakeDatabase();
+  await ensurePaymentSessionTable(database);
+
+  assert.match(
+    queries[0].sql,
+    /CREATE TABLE IF NOT EXISTS public\.payment_sessions/
+  );
+  assert.match(queries[0].sql, /ENABLE ROW LEVEL SECURITY/);
+  assert.match(
+    queries[1].sql,
+    /REVOKE ALL PRIVILEGES ON TABLE public\.payment_sessions/
+  );
+  assert.match(
+    queries[1].sql,
+    /REVOKE ALL PRIVILEGES ON SEQUENCE public\.payment_sessions_id_seq/
+  );
+});
+
+test('archive repository inserts the structured snapshot and maps the row', async () => {
+  const { database, queries } = createFakeDatabase({ insertRows: [fakeRow()] });
+  const repository = createPaymentRepository({ database });
+
+  const archived = await repository.archiveCompletedSession(createArchive());
+
+  assert.equal(archived.id, 9);
+  assert.equal(archived.sessionId, 'abc123');
+  assert.equal(archived.totalExpected, 400000);
+  assert.deepEqual(archived.entries, [{ name: 'Alice', status: 'paid' }]);
+  const insert = queries.find(query =>
+    query.sql.includes('INSERT INTO public.payment_sessions')
+  );
+  assert.match(insert.sql, /ON CONFLICT \(session_id\) DO NOTHING/);
+  assert.equal(insert.params[0], 'abc123');
+  assert.equal(insert.params[9], JSON.stringify(createArchive().entries));
+});
+
+test('archive repository is idempotent on session_id', async () => {
+  const { database, queries } = createFakeDatabase({
+    insertRows: [],
+    selectRows: [fakeRow()],
+  });
+  const repository = createPaymentRepository({ database });
+
+  const archived = await repository.archiveCompletedSession(
+    createArchive({ completedAt: '2026-08-06T13:00:00.000Z' })
+  );
+
+  assert.equal(archived.sessionId, 'abc123');
+  assert.ok(
+    queries.some(query => query.sql.includes('WHERE session_id = $1')),
+    'expected a fallback select for the existing archive row'
+  );
+});
+
+test('archive repository propagates insert failure', async () => {
+  const { database } = createFakeDatabase({
+    insertError: new Error('database unavailable'),
+  });
+  const repository = createPaymentRepository({ database });
+
+  await assert.rejects(
+    repository.archiveCompletedSession(createArchive()),
+    /database unavailable/
+  );
+});
+
+test('listCompletedSessions returns rows with pagination totals', async () => {
+  const { database, queries } = createFakeDatabase({
+    listRows: [fakeRow(), fakeRow({ id: 10, session_id: 'def456' })],
+    total: 12,
+  });
+  const repository = createPaymentRepository({ database });
+
+  const result = await repository.listCompletedSessions({
+    limit: 5,
+    offset: 10,
+  });
+
+  assert.equal(result.total, 12);
+  assert.equal(result.limit, 5);
+  assert.equal(result.offset, 10);
+  assert.deepEqual(
+    result.sessions.map(session => session.sessionId),
+    ['abc123', 'def456']
+  );
+  const list = queries.find(query =>
+    query.sql.includes('ORDER BY completed_at DESC')
+  );
+  assert.deepEqual(list.params, [5, 10]);
+});
+
+test('archive repository uses the supplied transaction client without pool DDL', async () => {
+  const { database, queries } = createFakeDatabase();
+  const clientQueries = [];
+  const client = {
+    async query(sql, params) {
+      clientQueries.push({ sql, params });
+      return { rows: [fakeRow()] };
+    },
+  };
+  const repository = createPaymentRepository({ database });
+
+  const archived = await repository.archiveCompletedSession(createArchive(), {
+    client,
+  });
+
+  assert.equal(archived.sessionId, 'abc123');
+  assert.equal(
+    queries.some(query =>
+      query.sql.includes('CREATE TABLE IF NOT EXISTS public.payment_sessions')
+    ),
+    false
+  );
+  assert.ok(
+    clientQueries.some(query =>
+      query.sql.includes('INSERT INTO public.payment_sessions')
+    )
+  );
 });

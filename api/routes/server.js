@@ -66,6 +66,7 @@ const {
 const DEFAULT_PORT = Number(
   process.env.API_PORT || process.env.UI_API_PORT || process.env.PORT || 8787
 );
+const MAX_PAYMENT_SESSION_OFFSET = 10000;
 const defaultWebhookEventService = createWebhookEventService();
 const {
   createPaymentSessionService,
@@ -104,6 +105,7 @@ const defaultPaymentSessionService = createPaymentSessionService({
   getZaloUsers,
   notifier: createPaymentTelegramNotifier(),
   zaloNotifier: createPaymentZaloNotifier(),
+  paymentRepository: defaultPaymentRepository,
 });
 const defaultIncomingPaymentWebhookService =
   createIncomingPaymentWebhookService({
@@ -2109,6 +2111,54 @@ function createUiApiServer({
       }
     }
 
+    if (path === '/api/payment-sessions' && req.method === 'GET') {
+      if (!requireAuthenticated(req, res, headers)) return;
+      const limit = Math.min(
+        Math.max(parseInt(url.searchParams.get('limit') || '20', 10) || 20, 1),
+        100
+      );
+      const offset = Math.min(
+        Math.max(parseInt(url.searchParams.get('offset') || '0', 10) || 0, 0),
+        MAX_PAYMENT_SESSION_OFFSET
+      );
+      try {
+        const result = await paymentSessionService.listCompletedSessions({
+          limit,
+          offset,
+        });
+        if (!result.ok) {
+          return sendJson(
+            res,
+            503,
+            { ok: false, error: result.code || 'PAYMENT_ARCHIVE_UNAVAILABLE' },
+            headers
+          );
+        }
+        return sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            sessions: result.sessions,
+            pagination: {
+              limit: result.limit,
+              offset: result.offset,
+              total: result.total,
+            },
+          },
+          { ...headers, 'Cache-Control': 'no-store' }
+        );
+      } catch (error) {
+        console.error('Error listing completed payment sessions:', error);
+        return sendJson(
+          res,
+          500,
+          { ok: false, error: 'PAYMENT_SESSION_READ_FAILED' },
+          headers
+        );
+      }
+    }
+
     if (path === '/api/payment-session' && req.method === 'GET') {
       if (!requireAdmin(req, res, headers)) return;
       try {
@@ -2190,7 +2240,16 @@ function createUiApiServer({
           return sendJson(res, 200, { ok: true, qr }, headers);
         }
 
-        if (action === 'start') {
+        if (
+          action === 'complete' ||
+          action === 'mark-done' ||
+          action === 'done'
+        ) {
+          result = await paymentSessionService.completeSession({
+            sessionId: payload.sessionId,
+            completedBy: getAdminActorId(req),
+          });
+        } else if (action === 'start') {
           result = await paymentSessionService.startSession({
             chatId: payload.chatId,
             threadId: payload.threadId,
@@ -2225,12 +2284,26 @@ function createUiApiServer({
         }
 
         if (!result.ok) {
+          const status =
+            result.code === 'PAYMENT_ARCHIVE_UNAVAILABLE'
+              ? 503
+              : [
+                    'NO_SESSION',
+                    'NO_PLAYERS',
+                    'NO_FEE_ROWS',
+                    'STALE_SESSION',
+                    'UNPAID_PLAYERS_REMAINING',
+                  ].includes(result.code)
+                ? 409
+                : 404;
           return sendJson(
             res,
-            ['NO_SESSION', 'NO_FEE_ROWS', 'STALE_SESSION'].includes(result.code)
-              ? 409
-              : 404,
-            { ok: false, error: result.code },
+            status,
+            {
+              ok: false,
+              error: result.code,
+              ...(result.data ? { data: result.data } : {}),
+            },
             headers
           );
         }
@@ -2238,7 +2311,11 @@ function createUiApiServer({
         return sendJson(
           res,
           200,
-          { ok: true, session: result.session },
+          {
+            ok: true,
+            session: result.session,
+            ...(result.archived ? { archived: result.archived } : {}),
+          },
           headers
         );
       } catch (error) {
