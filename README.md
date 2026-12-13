@@ -25,8 +25,12 @@ The production topology is:
 | Separate host         | Admin panel web app and backend      | `chiateam-admin` plus `yarn admin` |
 
 An iOS Shortcut forwards TPBank transfer notifications to the API payment
-webhook. Zalo polling (`yarn zalo`) is a local development option; production
-uses the Vercel webhook. Messenger is an undeployed local MVP.
+webhook. Active match payment lists survive `/reset` and are archived to
+`public.payment_sessions` once everyone has paid and an admin marks the session
+done in `/thanhtoan`. Zalo `/qr` images are served through short-lived signed
+URLs from a private Supabase bucket (`vietqr-payments` by default). Zalo
+polling (`yarn zalo`) is a local development option; production uses the Vercel
+webhook. Messenger is an undeployed local MVP.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the process and data-flow
 map.
