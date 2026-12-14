@@ -96,7 +96,7 @@ test('independent /add atomically adds valid guests and skips duplicates', async
       'minh\n' +
       'ALICE'
   );
-  assert.equal(routed.result.messages[0].channel, 'default');
+  assert.equal(routed.result.messages[0].channel, 'source');
 });
 
 test('independent /add rejects the full batch when one name is invalid', async () => {
@@ -126,6 +126,7 @@ test('independent add action prompts for names and handles duplicates', async ()
   );
 
   assert.equal(missingResult.result.messages[0].text, ADD_MESSAGES.prompt);
+  assert.equal(missingResult.result.messages[0].channel, 'source');
   assert.deepEqual(missingResult.result.messages[0].input, {
     command: 'add',
     args: [],

@@ -79,8 +79,7 @@ function buildSuccessMessage(addedNames, skippedNames) {
   return sections.join('\n\n');
 }
 
-const createAddResult = text =>
-  createTextResult(text, [], { channel: 'default' });
+const createAddResult = text => createTextResult(text);
 
 function createAddCommand({
   createGuestId = () => `guest:${randomUUID()}`,
@@ -166,7 +165,6 @@ function createAddCommand({
         outcome.code === 'MISSING_NAMES'
       ) {
         return createTextResult(ADD_MESSAGES.prompt, [], {
-          channel: 'default',
           input: { command: 'add' },
         });
       }

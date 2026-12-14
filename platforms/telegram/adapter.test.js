@@ -2727,6 +2727,41 @@ test('Telegram keeps private add and taopoll menus while prompting', async () =>
   poll.runtime.stop();
 });
 
+test('Telegram add action replies in the clicked chat and topic instead of default channel', async () => {
+  const { runtime, bot } = createFlowRuntime();
+  const from = createEvent().from;
+  const menu = {
+    chat: { id: -456, type: 'supergroup' },
+    message_id: 61,
+    message_thread_id: 42,
+  };
+
+  await runtime.adapter.handleAction({
+    id: 'add-source',
+    data: 'core:cmd:add',
+    from,
+    message: menu,
+  });
+
+  assert.equal(bot.sentMessages.length, 1);
+  assert.equal(bot.sentMessages[0].chatId, '-456');
+  assert.equal(bot.sentMessages[0].options.message_thread_id, '42');
+  assert.match(bot.sentMessages[0].text, /Nhập tên cầu ngoài/);
+
+  const handled = await runtime.adapter.handleEvent({
+    ...createEvent('Nam'),
+    chat: { id: -456, type: 'supergroup' },
+    message_thread_id: 42,
+  });
+
+  assert.equal(handled, true);
+  assert.equal(bot.sentMessages.length, 2);
+  assert.equal(bot.sentMessages[1].chatId, '-456');
+  assert.equal(bot.sentMessages[1].options.message_thread_id, '42');
+  assert.match(bot.sentMessages[1].text, /Đã thêm 1 member/);
+  runtime.stop();
+});
+
 test('Telegram editpoll question keeps its menu, adds Back, and restores it', async () => {
   const { runtime, bot } = createFlowRuntime();
   const from = createEvent().from;
