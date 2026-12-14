@@ -43,8 +43,7 @@ function buildVoteSummarySegments(summary) {
   return segments;
 }
 
-const createDefaultResult = text =>
-  createTextResult(text, [], { channel: 'default' });
+const createDefaultResult = text => createTextResult(text);
 
 function createDemvoteCommand() {
   return createCommandDefinition({
@@ -92,13 +91,7 @@ function createDemvoteCommand() {
         return createDefaultResult(DEMVOTE_MESSAGES.loadError);
       }
 
-      return createRichTextResult(
-        buildVoteSummarySegments(outcome.summary),
-        [],
-        {
-          channel: 'main',
-        }
-      );
+      return createRichTextResult(buildVoteSummarySegments(outcome.summary));
     },
   });
 }

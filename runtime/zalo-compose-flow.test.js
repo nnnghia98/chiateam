@@ -28,11 +28,17 @@ class FakeTelegramBot extends EventEmitter {
     this.token = 'telegram-token';
     this.sentMessages = [];
     this.sentPhotos = [];
+    this.deletedMessages = [];
   }
 
   async sendMessage(chatId, text, options = {}) {
     this.sentMessages.push({ chatId, text, options });
-    return { message_id: `telegram-${this.sentMessages.length}` };
+    return { message_id: this.sentMessages.length };
+  }
+
+  async deleteMessage(chatId, messageId) {
+    this.deletedMessages.push({ chatId: String(chatId), messageId });
+    return true;
   }
 
   async sendPhoto(chatId, photo, options = {}) {
@@ -255,7 +261,14 @@ test('compose menu, direct text, and multiline text preview require confirmation
     message: { chat: { id: -42 }, message_thread_id: 9, message_id: 1 },
   });
   assert.match(h.telegram.sentMessages.at(-1).text, /Gửi nội dung thông báo/);
+  assert.deepEqual(h.telegram.deletedMessages, [
+    { chatId: '-42', messageId: 1 },
+  ]);
   await h.adapter.handleEvent(telegramText('menu text'));
+  assert.deepEqual(h.telegram.deletedMessages, [
+    { chatId: '-42', messageId: 1 },
+    { chatId: '-42', messageId: 2 },
+  ]);
 
   await h.adapter.handleEvent(telegramText('/zalosay@ChiaTeamBot direct text'));
   assert.equal(h.prepareCalls, 2);
@@ -514,4 +527,36 @@ test('stop cancels a pending draft and permission denial never uploads or sends'
   assert.equal(denied.uploadCalls, 0);
   assert.equal(denied.prepareCalls, 0);
   assert.match(denied.telegram.sentMessages.at(-1).text, /admin/i);
+});
+
+test('compose prompt cancel deletes prompt and denied tap keeps compose menu', async () => {
+  const h = createHarness();
+  await h.adapter.handleEvent(telegramText('📣 Gửi Zalo'));
+  const menu = h.telegram.sentMessages.at(-1);
+  await h.adapter.handleAction({
+    id: 'pick-image',
+    data: menu.options.reply_markup.inline_keyboard[1][0].callback_data,
+    from: telegramText('').from,
+    message: { chat: { id: -42 }, message_thread_id: 9, message_id: 1 },
+  });
+  const prompt = h.telegram.sentMessages.at(-1);
+  await h.adapter.handleAction({
+    id: 'stop-prompt',
+    data: prompt.options.reply_markup.inline_keyboard[0][0].callback_data,
+    from: telegramText('').from,
+    message: { chat: { id: -42 }, message_thread_id: 9, message_id: 2 },
+  });
+  assert.deepEqual(h.telegram.deletedMessages, [
+    { chatId: '-42', messageId: 1 },
+    { chatId: '-42', messageId: 2 },
+  ]);
+
+  const denied = createHarness({ permission: false });
+  await denied.adapter.handleAction({
+    id: 'denied-text',
+    data: 'core:cmd:zalosay --text',
+    from: telegramText('', { userId: 99 }).from,
+    message: { chat: { id: -42 }, message_thread_id: 9, message_id: 10 },
+  });
+  assert.deepEqual(denied.telegram.deletedMessages, []);
 });

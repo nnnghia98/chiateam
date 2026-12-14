@@ -54,7 +54,7 @@ test('independent /dempoll reports no active vote', async () => {
     const routed = await router.run({ ...createContext(), command });
     assert.equal(routed.command, 'dempoll');
     assert.equal(routed.result.messages[0].text, DEMVOTE_MESSAGES.noVote);
-    assert.equal(routed.result.messages[0].channel, 'default');
+    assert.equal(routed.result.messages[0].channel, 'source');
   }
   assert.equal(getSaveCount(), 0);
 });
@@ -113,7 +113,7 @@ test('independent /dempoll summarizes legacy and neutral choices', async () => {
   assert.match(message.text, /Đá \(2\)\nAi vote\? Alice, Bob/);
   assert.match(message.text, /Thôi \(1\)\nAi vote\? Carol/);
   assert.match(message.text, /Số người vote: 8$/);
-  assert.equal(message.channel, 'main');
+  assert.equal(message.channel, 'source');
   assert.equal(message.segments[0].bold, true);
   assert.equal(getSaveCount(), 0);
 });

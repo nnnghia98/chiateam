@@ -1498,6 +1498,11 @@ test('Telegram create-vote menu asks for a question and publishes the vote', asy
 
 test('bot runtime renders migrated /demvote from normalized vote choices', async () => {
   const bot = new MockTelegramBot();
+  const editedMessages = [];
+  bot.editMessageText = async (text, options) => {
+    editedMessages.push({ text, options });
+    return { ok: true };
+  };
   const state = { activeVote: null };
   let loadCount = 0;
   let saveCount = 0;
@@ -1544,15 +1549,33 @@ test('bot runtime renders migrated /demvote from normalized vote choices', async
   assert.match(bot.sentMessages[1].text, /Sân A 20h/);
   assert.match(bot.sentMessages[1].text, /Alice/);
   assert.match(bot.sentMessages[1].text, /Số người vote:\* 2/);
-  assert.equal(bot.sentMessages[1].options.message_thread_id, '55');
+  assert.equal(bot.sentMessages[1].chatId, '456');
+  assert.equal(bot.sentMessages[1].options.message_thread_id, undefined);
 
   assert.equal(
     await runtime.adapter.handleEvent(createEvent('/demvote extra')),
     true
   );
   assert.match(bot.sentMessages[2].text, /không kèm tham số/);
-  assert.equal(bot.sentMessages[2].options.message_thread_id, '7');
-  assert.equal(loadCount, 3);
+  assert.equal(bot.sentMessages[2].chatId, '456');
+  assert.equal(bot.sentMessages[2].options.message_thread_id, undefined);
+
+  await runtime.adapter.handleAction({
+    id: 'dempoll-tap',
+    data: 'core:cmd:dempoll',
+    from: createEvent().from,
+    message: {
+      chat: { id: -456, type: 'supergroup' },
+      message_id: 77,
+      message_thread_id: 10,
+    },
+  });
+  assert.equal(editedMessages.length, 1);
+  assert.equal(editedMessages[0].options.chat_id, '-456');
+  assert.equal(editedMessages[0].options.message_id, 77);
+  assert.match(editedMessages[0].text, /Sân A 20h/);
+  assert.equal(bot.sentMessages.length, 3);
+  assert.equal(loadCount, 4);
   assert.equal(saveCount, 0);
 
   runtime.stop();

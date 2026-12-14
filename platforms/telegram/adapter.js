@@ -1002,6 +1002,13 @@ function createTelegramAdapter({
       return true;
     }
 
+    if (
+      (context.command === 'dempoll' || context.command === 'demvote') &&
+      message.input == null
+    ) {
+      return true;
+    }
+
     // A group menu is shared by everyone in the chat, so only menu navigation
     // may replace it. Prompts, confirmations and errors stay separate messages.
     return message.actions.length > 0 && message.input == null;
@@ -1446,6 +1453,16 @@ function createTelegramAdapter({
 
       if (!edited) {
         await sendResult(context, routed.result, version, isSuperseded);
+        if (
+          pending &&
+          COMPOSE_COMMANDS.includes(pending.pending.command) &&
+          pending.pending.prompt
+        ) {
+          await deleteMessageBestEffort(
+            pending.pending.prompt.chatId,
+            pending.pending.prompt.messageId
+          );
+        }
       }
     } catch (error) {
       if (!pending?.pending.kind) throw error;
@@ -1540,6 +1557,10 @@ function createTelegramAdapter({
       return true;
     }
 
+    const activeComposePrompt = usesComposeDelivery(context)
+      ? (pendingInputs.get(getInteractionKey(context))?.prompt ?? null)
+      : null;
+
     if (usesComposeDelivery(context)) {
       clearInputState(context);
     } else {
@@ -1580,6 +1601,28 @@ function createTelegramAdapter({
 
     if (!edited) {
       await sendResult(context, routed.result, version, isSuperseded);
+      if (
+        usesComposeDelivery(context) &&
+        query?.message?.chat?.id != null &&
+        query?.message?.message_id != null
+      ) {
+        const tappedNewPrompt = routed.result.messages.some(
+          message => message.input != null
+        );
+        const tappedOwnComposePrompt =
+          activeComposePrompt != null &&
+          String(activeComposePrompt.chatId) ===
+            String(query.message.chat.id) &&
+          Number(activeComposePrompt.messageId) ===
+            Number(query.message.message_id);
+
+        if (tappedNewPrompt || tappedOwnComposePrompt) {
+          await deleteMessageBestEffort(
+            query.message.chat.id,
+            query.message.message_id
+          );
+        }
+      }
     }
 
     return true;
