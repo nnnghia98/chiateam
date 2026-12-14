@@ -59,6 +59,11 @@ show a completed notice instead of starting a new unpaid list. `/reset` keeps
 the active payment list and clears the completed-roster marker; an explicit
 `/thanhtoan --start` also starts a fresh session.
 
+On an active checklist, `🔄 Tải lại` reloads the session and always remains
+available after `/reset`. `🔄 Cập nhật từ phí mới` appears only when new team
+and fee data exists, so a post-reset admin is not sent into the missing-fee
+error. QR memos use the session slot code, such as `CHIATEAM P7K401 MINH TRAN`.
+
 ## Telegram menu
 
 Telegram shows eight buttons in four rows of two. Each opens a hub or asks for

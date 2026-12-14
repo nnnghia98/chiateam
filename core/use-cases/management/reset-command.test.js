@@ -42,6 +42,7 @@ function createResetRouter({ isAdmin = true, loadError, saveError } = {}) {
       sessionId: 'abc123',
       rosterFingerprint: '1234abcd',
     },
+    lastPaymentCodePrefix: '7K4',
   };
   const loads = [];
   const saves = [];
@@ -114,6 +115,7 @@ test('/reset confirm closes vote and saves one full reset', async () => {
   assert.equal(state.activeVote, null);
   assert.deepEqual(state.paymentSession, { id: 'pay-1', players: [] });
   assert.equal(state.completedPaymentMarker, null);
+  assert.equal(state.lastPaymentCodePrefix, '7K4');
   assert.equal(saves[0].paymentSession, undefined);
   assert.match(
     routed.result.messages[0].text,

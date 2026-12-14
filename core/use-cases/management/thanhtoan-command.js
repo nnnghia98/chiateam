@@ -6,6 +6,7 @@ const {
   createTextResult,
 } = require('../../contracts/command-result');
 const {
+  buildFeeRowsFromState,
   buildPaymentChecklistText,
   buildQrRosterFromState,
   isCompletedPaymentRoster,
@@ -13,7 +14,7 @@ const {
 } = require('./payment-session');
 
 const PAGE_SIZE = 8;
-const QR_STATE_KEYS = Object.freeze([
+const FEE_STATE_KEYS = Object.freeze([
   'tiensan',
   'tiennuoc',
   'teamThua',
@@ -22,8 +23,8 @@ const QR_STATE_KEYS = Object.freeze([
   'team3A',
   'team3B',
   'team3C',
-  'paymentSession',
 ]);
+const QR_STATE_KEYS = Object.freeze([...FEE_STATE_KEYS, 'paymentSession']);
 const THANHTOAN_MESSAGES = Object.freeze({
   usage:
     '⚠️ Dùng /thanhtoan, /thanhtoan done, /thanhtoan --page N hoặc thao tác admin trên menu.',
@@ -206,7 +207,12 @@ function shortName(name, limit = 12) {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
 }
 
-function createPageActions(session, page, isAdmin) {
+function createPageActions(
+  session,
+  page,
+  isAdmin,
+  { hasFeeRows = false } = {}
+) {
   const actions = [];
   const players = Array.isArray(session.players) ? session.players : [];
   const totalPages = Math.max(1, Math.ceil(players.length / PAGE_SIZE));
@@ -294,22 +300,35 @@ function createPageActions(session, page, isAdmin) {
       });
     }
 
-    actions.push(
-      {
-        id: 'thanhtoan_start',
-        label: '🔄 Bắt đầu / làm mới',
-        command: session.active
-          ? `/thanhtoan --start ${session.sessionId}`
-          : '/thanhtoan --start',
+    if (session.active !== false) {
+      actions.push({
+        id: 'thanhtoan_reload',
+        label: '🔄 Tải lại',
+        command: `/thanhtoan --page ${currentPage}`,
         row: 'manage',
-      },
-      {
-        id: 'thanhtoan_post',
-        label: '📣 Đăng checklist',
-        command: `/thanhtoan --post ${session.sessionId}`,
-        row: 'manage',
+      });
+      if (hasFeeRows) {
+        actions.push({
+          id: 'thanhtoan_start',
+          label: '🔄 Cập nhật từ phí mới',
+          command: `/thanhtoan --start ${session.sessionId}`,
+          row: 'manage',
+        });
       }
-    );
+    } else {
+      actions.push({
+        id: 'thanhtoan_start',
+        label: '▶️ Bắt đầu phiên',
+        command: '/thanhtoan --start',
+        row: 'manage',
+      });
+    }
+    actions.push({
+      id: 'thanhtoan_post',
+      label: '📣 Đăng checklist',
+      command: `/thanhtoan --post ${session.sessionId}`,
+      row: 'manage',
+    });
   }
 
   return actions;
@@ -504,7 +523,7 @@ function createQrPickerReply(roster, page = 1) {
   );
 }
 
-function createThanhtoanReply(outcome, authorization = {}) {
+function createThanhtoanReply(outcome, authorization = {}, state = {}) {
   const isAdmin = authorization.isAdmin === true;
 
   if (outcome.code === 'PERMISSION_DENIED') {
@@ -708,10 +727,12 @@ function createThanhtoanReply(outcome, authorization = {}) {
 
   const page = outcome.request?.page || 1;
   const prefix = outcome.message ? `${outcome.message}\n\n` : '';
+  const feeRows = buildFeeRowsFromState(state);
+  const hasFeeRows = Array.isArray(feeRows) && feeRows.length > 0;
 
   return createTextResult(
     `${prefix}${buildPaymentChecklistText(outcome.session)}`,
-    createPageActions(outcome.session, page, isAdmin)
+    createPageActions(outcome.session, page, isAdmin, { hasFeeRows })
   );
 }
 
@@ -739,8 +760,12 @@ function createThanhtoanCommand({ paymentClient } = {}) {
         : 'admin';
     },
     stateKeys: [],
-    resolveStateKeys: context =>
-      String(context.args[0] || '').toLowerCase() === 'qr' ? QR_STATE_KEYS : [],
+    resolveStateKeys: context => {
+      const action = String(context.args[0] || '').toLowerCase();
+      if (action === 'qr') return QR_STATE_KEYS;
+      if (action === '' || action === '--page') return FEE_STATE_KEYS;
+      return [];
+    },
     condition: async context => {
       const request = parseThanhtoanRequest(context.args);
       return request
@@ -1011,7 +1036,7 @@ function createThanhtoanCommand({ paymentClient } = {}) {
       }
     },
     reply: async (outcome, context, state, authorization = {}) =>
-      createThanhtoanReply(outcome, authorization),
+      createThanhtoanReply(outcome, authorization, state),
   });
 }
 

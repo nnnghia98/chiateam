@@ -176,10 +176,45 @@ function enrichPlayerRows(
   });
 }
 
+function chiateamIndexes(memo) {
+  const text = normalizeText(memo);
+  const indexes = [];
+  let index = 0;
+
+  while ((index = text.indexOf('chiateam', index)) !== -1) {
+    const before = text[index - 1];
+    const prefix = text.slice(0, index);
+    const bankGlued = /(?:^|[^a-z])ibft$/.test(prefix);
+    if (!before || !/[a-z]/.test(before) || bankGlued) indexes.push(index);
+    index += 'chiateam'.length;
+  }
+
+  return indexes;
+}
+
 function hasChiateamKeyword(memo) {
-  return normalizeText(memo)
-    .split(' ')
-    .some(token => token === 'chiateam');
+  return chiateamIndexes(memo).length > 0;
+}
+
+function analyzePaymentCodes(memo) {
+  const text = normalizeText(memo);
+  const primary = new Set();
+  for (const index of chiateamIndexes(memo)) {
+    const after = text.slice(index + 'chiateam'.length);
+    const match = /^\s*(p[a-z0-9]{3}\d{2,3})/.exec(after);
+    if (match) primary.add(match[1].toUpperCase());
+  }
+
+  const compact = text.toUpperCase().replace(/\s+/g, '');
+  const all = new Set(
+    [...compact.matchAll(/P[A-Z0-9]{3}\d{2,3}/g)].map(match => match[0])
+  );
+
+  return { primaryCodes: [...primary], allCodes: [...all] };
+}
+
+function extractPaymentCodes(memo) {
+  return analyzePaymentCodes(memo).primaryCodes;
 }
 
 const TRANSFER_FILLER_PHRASES = Object.freeze([
@@ -220,6 +255,175 @@ function createShortId(prefix) {
   return `${prefix}${crypto.randomBytes(3).toString('hex')}`;
 }
 
+const PAYMENT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PAYMENT_CODE_PATTERN = /^P([A-Z0-9]{3})(\d{2,3})$/;
+let lastPaymentCodePrefix = null;
+
+function createPaymentCodePrefix(excludedPrefixes = []) {
+  const excluded = new Set(
+    (Array.isArray(excludedPrefixes) ? excludedPrefixes : [excludedPrefixes])
+      .filter(Boolean)
+      .map(value => String(value).toUpperCase())
+  );
+  let prefix = '';
+  do {
+    prefix = '';
+    for (let index = 0; index < 3; index += 1) {
+      prefix +=
+        PAYMENT_CODE_ALPHABET[
+          crypto.randomInt(0, PAYMENT_CODE_ALPHABET.length)
+        ];
+    }
+  } while (prefix === lastPaymentCodePrefix || excluded.has(prefix));
+  lastPaymentCodePrefix = prefix;
+  return prefix;
+}
+
+function formatPaymentCode(prefix, slot) {
+  const width = slot > 99 ? 3 : 2;
+  return `P${prefix}${String(slot).padStart(width, '0')}`;
+}
+
+function parsePaymentCode(value) {
+  const code = String(value ?? '')
+    .trim()
+    .toUpperCase();
+  const match = PAYMENT_CODE_PATTERN.exec(code);
+  return match ? { code, prefix: match[1], slot: Number(match[2]) } : null;
+}
+
+function getExistingPaymentCodePrefix(players, fallback = null) {
+  for (const player of Array.isArray(players) ? players : []) {
+    const parsed = parsePaymentCode(player?.paymentCode);
+    if (parsed) return parsed.prefix;
+  }
+
+  const fallbackCode = parsePaymentCode(fallback ? `P${fallback}00` : null);
+  return fallbackCode ? fallbackCode.prefix : null;
+}
+
+function getPaymentCodePrefix(players, fallback = null) {
+  return (
+    getExistingPaymentCodePrefix(players, fallback) || createPaymentCodePrefix()
+  );
+}
+
+function allocatePaymentCodes(
+  players,
+  prefix,
+  usedCodes = new Set(),
+  startSlot = 1
+) {
+  const used = new Set(usedCodes);
+  const maxUsed = Math.max(
+    0,
+    ...[...used].map(code => parsePaymentCode(code)?.slot || 0)
+  );
+  let slot = Math.max(Number(startSlot) || 1, maxUsed + 1, 1);
+  const rows = (Array.isArray(players) ? players : []).map(player => {
+    const parsed = parsePaymentCode(player?.paymentCode);
+    if (parsed) {
+      used.add(parsed.code);
+      return { ...player, paymentCode: parsed.code };
+    }
+
+    let paymentCode = formatPaymentCode(prefix, slot);
+    while (used.has(paymentCode)) {
+      slot += 1;
+      paymentCode = formatPaymentCode(prefix, slot);
+    }
+    used.add(paymentCode);
+    slot += 1;
+    return { ...player, paymentCode };
+  });
+
+  const nextPaymentSlot = Math.max(
+    slot,
+    maxUsed + 1,
+    ...[...used].map(code => (parsePaymentCode(code)?.slot || 0) + 1),
+    1
+  );
+  return { players: rows, nextPaymentSlot };
+}
+
+function assignPaymentCodes(
+  players,
+  previousPlayers = [],
+  fallbackPrefix = null,
+  previousNextSlot = null
+) {
+  const previous = Array.isArray(previousPlayers) ? previousPlayers : [];
+  const prefix = getPaymentCodePrefix(previous, fallbackPrefix);
+  const withPreservedCodes = (Array.isArray(players) ? players : []).map(
+    player => {
+      const playerName = normalizeText(player?.name);
+      const oldPlayer = previous.find(
+        entry =>
+          (player?.key && entry?.key === player.key) ||
+          (playerName && normalizeText(entry?.name) === playerName)
+      );
+      const parsed = parsePaymentCode(oldPlayer?.paymentCode);
+      if (parsed) return { ...player, paymentCode: parsed.code };
+      const rest = { ...player };
+      delete rest.paymentCode;
+      return rest;
+    }
+  );
+  const usedCodes = new Set();
+  for (const player of [...previous, ...withPreservedCodes]) {
+    const parsed = parsePaymentCode(player?.paymentCode);
+    if (parsed) usedCodes.add(parsed.code);
+  }
+
+  const allocated = allocatePaymentCodes(
+    withPreservedCodes,
+    prefix,
+    usedCodes,
+    previousNextSlot
+  );
+  return {
+    paymentCodePrefix: prefix,
+    nextPaymentSlot: allocated.nextPaymentSlot,
+    players: allocated.players,
+  };
+}
+
+function ensurePaymentCodes(session) {
+  if (
+    !session ||
+    !Array.isArray(session.players) ||
+    session.players.length === 0
+  ) {
+    return session;
+  }
+
+  const prefix = getPaymentCodePrefix(
+    session.players,
+    session.paymentCodePrefix
+  );
+  const allocated = allocatePaymentCodes(session.players, prefix);
+  const nextPaymentSlot = Math.max(
+    Number(session.nextPaymentSlot) || 0,
+    allocated.nextPaymentSlot,
+    session.players.length + 1
+  );
+  const changed =
+    session.paymentCodePrefix !== prefix ||
+    session.nextPaymentSlot !== nextPaymentSlot ||
+    allocated.players.some(
+      (player, index) =>
+        player.paymentCode !== session.players[index]?.paymentCode
+    );
+  return changed
+    ? {
+        ...session,
+        paymentCodePrefix: prefix,
+        nextPaymentSlot,
+        players: allocated.players,
+      }
+    : session;
+}
+
 function buildFeeRowsFromState(state) {
   const feeState = normalizeFeeState(state);
 
@@ -249,6 +453,7 @@ function createPaymentSession({
   tiensan = 0,
   tiennuoc = 0,
   teamThua = null,
+  excludedPaymentPrefix = null,
   now = () => new Date(),
 }) {
   if (!Array.isArray(feeRows) || feeRows.length === 0) {
@@ -257,6 +462,9 @@ function createPaymentSession({
 
   const createdAt = now().toISOString();
   const sessionId = createShortId('');
+  const paymentCodePrefix = createPaymentCodePrefix(
+    excludedPaymentPrefix ? [excludedPaymentPrefix] : []
+  );
 
   return {
     id: `pay-${matchDate}-${sessionId}`,
@@ -271,9 +479,12 @@ function createPaymentSession({
     tiensan: Number(tiensan) || 0,
     tiennuoc: Number(tiennuoc) || 0,
     teamThua: ['HOME', 'AWAY'].includes(teamThua) ? teamThua : null,
+    paymentCodePrefix,
+    nextPaymentSlot: feeRows.length + 1,
     checklist: null,
-    players: feeRows.map(row => ({
+    players: feeRows.map((row, index) => ({
       key: createShortId('p'),
+      paymentCode: formatPaymentCode(paymentCodePrefix, index + 1),
       name: String(row.name).trim(),
       team: row.team,
       number: Number.isSafeInteger(row.number) ? row.number : null,
@@ -362,6 +573,7 @@ function buildQrRosterFromState(state) {
   const players = useSession
     ? session.players.map(player => ({
         key: player.key,
+        paymentCode: parsePaymentCode(player.paymentCode)?.code || null,
         name: player.name,
         team: player.team,
         number: Number.isSafeInteger(player.number) ? player.number : null,
@@ -530,6 +742,25 @@ function matchPaymentToPlayer(session, { memo }) {
     player.status === 'paid'
       ? { status: 'review', reason: 'ALREADY_PAID' }
       : { status: 'matched', player };
+  const { primaryCodes, allCodes } = analyzePaymentCodes(memo);
+  if (allCodes.length > 1) {
+    return { status: 'review', reason: 'CONFLICTING_MATCH' };
+  }
+  if (allCodes.length === 1) {
+    if (primaryCodes.length === 0) {
+      return { status: 'review', reason: 'PLAYER_ID_NOT_FOUND' };
+    }
+    const code = primaryCodes[0];
+    const matches = candidates.filter(
+      player => parsePaymentCode(player.paymentCode)?.code === code
+    );
+    if (matches.length > 1) {
+      return { status: 'review', reason: 'CONFLICTING_MATCH' };
+    }
+    return matches.length === 1
+      ? resolve(matches[0])
+      : { status: 'review', reason: 'PLAYER_ID_NOT_FOUND' };
+  }
   const playerName = player => parseRosterIdentity(player.name).name;
   const playerUsername = player =>
     normalizeUsername(player.username) ||
@@ -835,13 +1066,21 @@ module.exports = {
   createShortId,
   assignReview,
   buildFeeRowsFromState,
+  PAYMENT_CODE_ALPHABET,
+  assignPaymentCodes,
   buildPaymentChecklistText,
   buildQrRosterFromState,
   buildRosterFingerprint,
   cleanPaymentMemo,
+  createPaymentCodePrefix,
   countPaidPlayers,
+  ensurePaymentCodes,
   enrichPlayerRows,
+  extractPaymentCodes,
+  formatPaymentCode,
   getCompletedPaymentMarker,
+  getExistingPaymentCodePrefix,
+  getPaymentCodePrefix,
   hasChiateamKeyword,
   hasThreeTeamEntries,
   isCompletedPaymentRoster,
@@ -852,6 +1091,7 @@ module.exports = {
   matchPaymentToPlayer,
   normalizeText,
   normalizeUsername,
+  parsePaymentCode,
   parseRosterIdentity,
   sanitizeZaloId,
   zaloTokenForPlayer,

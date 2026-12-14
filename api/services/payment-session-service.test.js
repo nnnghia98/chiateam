@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 
 const { createPaymentSessionService } = require('./payment-session-service');
 const {
+  createPaymentCodePrefix,
+  createPaymentSession,
   matchPaymentToPlayer,
 } = require('../../core/use-cases/management/payment-session');
 
@@ -25,6 +27,7 @@ function createHarness({
   const txClient = { query: async () => ({ rows: [] }) };
   const storage = {
     completedPaymentMarker: null,
+    lastPaymentCodePrefix: null,
     ...(feeState || {
       tiensan: 500000,
       tiennuoc: 60000,
@@ -80,7 +83,18 @@ function createHarness({
       ) {
         storage.completedPaymentMarker = outcome.completedPaymentMarker;
       }
-      return { session, result: outcome?.result ?? null };
+      if (
+        outcome &&
+        Object.hasOwn(outcome, 'lastPaymentCodePrefix') &&
+        outcome.lastPaymentCodePrefix !== undefined
+      ) {
+        storage.lastPaymentCodePrefix = outcome.lastPaymentCodePrefix;
+      }
+      return {
+        session,
+        lastPaymentCodePrefix: storage.lastPaymentCodePrefix,
+        result: outcome?.result ?? null,
+      };
     },
     async getAllPlayers() {
       return players;
@@ -1067,6 +1081,11 @@ test('completeSession archives a fully paid snapshot before clearing storage', a
   assert.equal(archives[0].tiennuoc, 60000);
   assert.equal(archives[0].teamThua, 'HOME');
   assert.equal(archives[0].playerCount, 2);
+  assert.ok(
+    archives[0].entries.every(player =>
+      /^P[A-Z0-9]{3}\d{2,3}$/.test(player.paymentCode)
+    )
+  );
   assert.equal(
     archives[0].totalExpected,
     archives[0].entries.reduce(
@@ -1081,6 +1100,14 @@ test('completeSession archives a fully paid snapshot before clearing storage', a
   assert.equal(
     harness.storage.completedPaymentMarker.sessionId,
     started.session.sessionId
+  );
+  assert.equal(
+    harness.storage.completedPaymentMarker.paymentCodePrefix,
+    started.session.paymentCodePrefix
+  );
+  assert.equal(
+    harness.storage.lastPaymentCodePrefix,
+    started.session.paymentCodePrefix
   );
   assert.match(
     harness.storage.completedPaymentMarker.rosterFingerprint,
@@ -1216,6 +1243,7 @@ test('QR auto-init does not rebill a just-completed roster', async () => {
     sessionId: started.session.sessionId,
   });
 
+  const completedPrefix = started.session.paymentCodePrefix;
   const blocked = await harness.service.ensureSessionForQr();
   assert.equal(blocked.ok, false);
   assert.equal(blocked.code, 'SESSION_COMPLETED');
@@ -1232,6 +1260,7 @@ test('QR auto-init does not rebill a just-completed roster', async () => {
   assert.equal(afterReset.ok, true);
   assert.equal(afterReset.created, undefined);
   assert.equal(afterReset.session.players.length, 2);
+  assert.notEqual(afterReset.session.paymentCodePrefix, completedPrefix);
 });
 
 test('a changed roster can initialize a new session after completion', async () => {
@@ -1297,6 +1326,10 @@ test('completing an old session does not mark a newly entered roster complete', 
   assert.equal(completed.ok, true);
   assert.equal(harness.getSession(), null);
   assert.equal(harness.storage.completedPaymentMarker, null);
+  assert.equal(
+    harness.storage.lastPaymentCodePrefix,
+    started.session.paymentCodePrefix
+  );
 
   const fresh = await harness.service.ensureSessionForQr();
   assert.equal(fresh.ok, true);
@@ -1304,4 +1337,214 @@ test('completing an old session does not mark a newly entered roster complete', 
     'Carol',
     'Dan',
   ]);
+  assert.notEqual(
+    fresh.session.paymentCodePrefix,
+    started.session.paymentCodePrefix
+  );
+});
+
+test('slot codes match bank-wrapped memos and reject old or conflicting codes', () => {
+  const players = [
+    {
+      key: 'p1',
+      name: 'Truong D',
+      team: 'HOME',
+      expectedAmount: 100000,
+      paidAmount: 0,
+      status: 'unpaid',
+      paymentCode: 'P7K401',
+    },
+    {
+      key: 'p2',
+      name: 'Alice',
+      team: 'AWAY',
+      expectedAmount: 100000,
+      paidAmount: 0,
+      status: 'unpaid',
+      paymentCode: 'P7K402',
+    },
+  ];
+
+  for (const memo of [
+    'MBVCB.12345.CHIATEAM P7K401 TRUONG D.CT tu ...',
+    'FT26348CHIATEAM P7K401',
+    'IBFTCHIATEAMP7K401',
+    'CHIATEAMP7K401TRUONGD',
+    'CHIATEAM P7K401',
+  ]) {
+    const result = matchPaymentToPlayer({ players }, { memo });
+    assert.equal(result.status, 'matched', memo);
+    assert.equal(result.player.key, 'p1', memo);
+  }
+
+  assert.deepEqual(
+    matchPaymentToPlayer({ players }, { memo: 'CHIATEAM P9Z999 OLD QR' }),
+    { status: 'review', reason: 'PLAYER_ID_NOT_FOUND' }
+  );
+  assert.deepEqual(
+    matchPaymentToPlayer(
+      { players },
+      { memo: 'CHIATEAM P7K401 CHIATEAM P7K402' }
+    ),
+    { status: 'review', reason: 'CONFLICTING_MATCH' }
+  );
+  assert.deepEqual(
+    matchPaymentToPlayer(
+      { players },
+      {
+        memo: 'CHIATEAM P7K401 XXXXXXXXXXXXXXXXXXXX P7K402',
+      }
+    ),
+    { status: 'review', reason: 'CONFLICTING_MATCH' }
+  );
+  assert.deepEqual(
+    matchPaymentToPlayer({ players }, { memo: 'NOTCHIATEAMXYZP7K401' }),
+    { status: 'ignored', reason: 'NOT_CHIATEAM' }
+  );
+  assert.deepEqual(
+    matchPaymentToPlayer({ players }, { memo: 'CHIATEAMXYZP7K401' }),
+    { status: 'review', reason: 'PLAYER_ID_NOT_FOUND' }
+  );
+  assert.deepEqual(
+    matchPaymentToPlayer({ players }, { memo: 'OTHER BANK P7K401' }),
+    { status: 'ignored', reason: 'NOT_CHIATEAM' }
+  );
+  assert.equal(
+    matchPaymentToPlayer({ players }, { memo: 'CHIATEAM Alice' }).player.key,
+    'p2'
+  );
+});
+
+test('new sessions assign unique slot codes and preserve them on refresh', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 300000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [
+        ['1', { name: 'Alice' }],
+        ['2', { name: 'Bob' }],
+      ],
+      teamB: [['3', { name: 'Carol' }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+  });
+  const first = await harness.service.startSession();
+  const firstCodes = new Map(
+    first.session.players.map(player => [player.name, player.paymentCode])
+  );
+  assert.equal(new Set(firstCodes.values()).size, 3);
+  assert.ok(
+    [...firstCodes.values()].every(code => /^P[A-Z0-9]{3}\d{2,3}$/.test(code))
+  );
+  assert.ok(
+    [...firstCodes.values()].every(code =>
+      code.startsWith(`P${first.session.paymentCodePrefix}`)
+    )
+  );
+
+  harness.storage.teamA.push(['4', { name: 'Dan' }]);
+  const refreshed = await harness.service.startSession({
+    sessionId: first.session.sessionId,
+  });
+  const refreshedCodes = new Map(
+    refreshed.session.players.map(player => [player.name, player.paymentCode])
+  );
+  for (const [name, code] of firstCodes) {
+    assert.equal(refreshedCodes.get(name), code);
+  }
+  assert.match(refreshedCodes.get('Dan'), /^P[A-Z0-9]{3}\d{2,3}$/);
+  assert.ok(
+    refreshedCodes.get('Dan').startsWith(`P${first.session.paymentCodePrefix}`),
+    JSON.stringify({
+      firstPrefix: first.session.paymentCodePrefix,
+      refreshedPrefix: refreshed.session.paymentCodePrefix,
+      firstCodes: [...firstCodes],
+      refreshedCodes: [...refreshedCodes],
+    })
+  );
+});
+
+test('slot numbers switch to three digits above 99', () => {
+  const feeRows = Array.from({ length: 101 }, (value, index) => ({
+    name: `Player ${index + 1}`,
+    team: index % 2 === 0 ? 'HOME' : 'AWAY',
+    expectedAmount: 100000,
+  }));
+  const session = createPaymentSession({
+    feeRows,
+    matchDate: '2026-08-06',
+  });
+
+  assert.match(session.players[0].paymentCode, /^P[A-Z0-9]{3}01$/);
+  assert.match(session.players[98].paymentCode, /^P[A-Z0-9]{3}99$/);
+  assert.match(session.players[99].paymentCode, /^P[A-Z0-9]{3}100$/);
+  assert.match(session.players[100].paymentCode, /^P[A-Z0-9]{3}101$/);
+});
+
+test('ensureSessionForQr backfills missing codes on an existing session', async () => {
+  const harness = createHarness();
+  harness.setSession({
+    sessionId: 'abc123',
+    matchDate: '2026-08-06',
+    active: true,
+    createdAt: '2026-08-01T00:00:00.000Z',
+    updatedAt: '2026-08-01T00:00:00.000Z',
+    players: [
+      {
+        key: 'p1',
+        name: 'Alice',
+        team: 'HOME',
+        expectedAmount: 280000,
+        paidAmount: 0,
+        status: 'unpaid',
+      },
+    ],
+    review: [],
+    processed: [],
+  });
+
+  const ensured = await harness.service.ensureSessionForQr();
+
+  assert.equal(ensured.ok, true);
+  assert.match(ensured.session.players[0].paymentCode, /^P[A-Z0-9]{3}01$/);
+  assert.equal(
+    harness.getSession().players[0].paymentCode,
+    ensured.session.players[0].paymentCode
+  );
+});
+
+test('refresh never reuses a removed player slot', async () => {
+  const harness = createHarness();
+  const first = await harness.service.startSession();
+  const bobCode = first.session.players.find(
+    player => player.name === 'Bob'
+  ).paymentCode;
+  assert.equal(first.session.nextPaymentSlot, 3);
+
+  harness.storage.teamA = [['1', { name: 'Alice' }]];
+  harness.storage.teamB = [];
+  const afterRemoval = await harness.service.startSession({
+    sessionId: first.session.sessionId,
+  });
+  assert.equal(afterRemoval.session.nextPaymentSlot, 3);
+
+  harness.storage.teamB = [['3', { name: 'Carol' }]];
+  const afterAdd = await harness.service.startSession({
+    sessionId: afterRemoval.session.sessionId,
+  });
+  const carolCode = afterAdd.session.players.find(
+    player => player.name === 'Carol'
+  ).paymentCode;
+  assert.notEqual(carolCode, bobCode);
+  assert.ok(carolCode.endsWith('03'));
+  assert.equal(afterAdd.session.nextPaymentSlot, 4);
+});
+
+test('new session prefixes exclude the previous session prefix', () => {
+  for (let index = 0; index < 30; index += 1) {
+    assert.notEqual(createPaymentCodePrefix(['7K4']), '7K4');
+  }
 });

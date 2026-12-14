@@ -147,13 +147,28 @@ function createPaymentQrService({
     const zaloToken = player.zaloUserId
       ? zaloTokenForPlayer(player, roster)
       : null;
+    const displayName = player.playerId != null ? dbName : zaloName;
+
+    if (player.paymentCode) {
+      const code = String(player.paymentCode).trim().toUpperCase();
+      const codeCandidates = [
+        `CHIATEAM ${code} ${displayName}`.trim(),
+        `CHIATEAM ${code}`,
+      ];
+      for (const raw of codeCandidates) {
+        const note = normalizeTransferNote(raw, TRANSFER_NOTE_LIMIT);
+        if (!note) continue;
+        if (note.length > TRANSFER_NOTE_LIMIT) continue;
+        if (noteMatches(note, roster, player)) return note;
+      }
+    }
+
     const prefix =
       player.playerId != null
         ? `CHIATEAM ${player.playerId}`
         : zaloToken
           ? `CHIATEAM ${zaloToken}`
           : 'CHIATEAM';
-    const displayName = player.playerId != null ? dbName : zaloName;
     const rawCandidates = [`${prefix} ${displayName}`.trim(), prefix];
 
     for (const raw of rawCandidates) {

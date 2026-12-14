@@ -634,11 +634,12 @@ test('ordinary writes preserve the payment column unless an explicit clear is se
   });
 
   await writeBotStorage({ san: 'Sân mới' });
-  assert.equal(savedValues[16], false);
   assert.equal(savedValues[17], false);
+  assert.equal(savedValues[18], false);
+  assert.equal(savedValues[19], false);
 
   await writeBotStorage({ san: 'Sân mới', clearPaymentSession: true });
-  assert.equal(savedValues[16], true);
+  assert.equal(savedValues[17], true);
   assert.match(savedSql, /CASE[\s\S]*storage\."paymentSession"/);
 
   await writeBotStorage({
@@ -648,12 +649,17 @@ test('ordinary writes preserve the payment column unless an explicit clear is se
       rosterFingerprint: '1234abcd',
     },
   });
-  assert.equal(savedValues[17], true);
+  assert.equal(savedValues[18], true);
   assert.deepEqual(JSON.parse(savedValues[14]), {
     sessionId: 'abc123',
     rosterFingerprint: '1234abcd',
   });
   assert.match(savedSql, /CASE[\s\S]*storage\."completedPaymentMarker"/);
+
+  await writeBotStorage({ san: 'Sân mới', lastPaymentCodePrefix: '7K4' });
+  assert.equal(savedValues[15], '7K4');
+  assert.equal(savedValues[19], true);
+  assert.match(savedSql, /CASE[\s\S]*storage\."lastPaymentCodePrefix"/);
 });
 
 test('payment archive uses the storage transaction client and rolls back on write failure', async t => {
@@ -750,13 +756,17 @@ test('payment session update commits the marker and clear together', async t => 
   const saved = await updatePaymentSession(() => ({
     session: null,
     completedPaymentMarker: marker,
+    lastPaymentCodePrefix: '7K4',
     result: { ok: true },
   }));
 
   assert.equal(saved.session, null);
   assert.deepEqual(saved.completedPaymentMarker, marker);
+  assert.equal(saved.lastPaymentCodePrefix, '7K4');
   assert.equal(updates.length, 1);
   assert.equal(updates[0][1], null);
   assert.deepEqual(JSON.parse(updates[0][2]), marker);
   assert.equal(updates[0][3], true);
+  assert.equal(updates[0][4], '7K4');
+  assert.equal(updates[0][5], true);
 });

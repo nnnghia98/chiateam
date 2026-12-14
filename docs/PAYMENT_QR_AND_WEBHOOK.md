@@ -107,7 +107,10 @@ admin `/thanhtoan --start` starts a fresh session and clears it; a genuinely
 different team/fee roster also initializes normally.
 
 Admins see `✅ Hoàn tất (Lưu DB)` when every entry is paid. The same action is
-available as `/thanhtoan done` and `/thanhtoan --done <sessionId>`. Completion:
+available as `/thanhtoan done` and `/thanhtoan --done <sessionId>`. On an active
+checklist, `🔄 Tải lại` reloads the session from the database and always works
+after `/reset`; `🔄 Cập nhật từ phí mới` appears only when new team/fee data
+exists. Completion:
 
 1. runs inside the payment-session row lock;
 2. rejects with `UNPAID_PLAYERS_REMAINING` and `{ unpaidCount }` if anyone is
@@ -144,13 +147,27 @@ The selected player receives a Telegram photo with:
 A player who has already paid in full gets a paid notice instead of a new QR.
 
 The transfer note is deterministic, at most 25 ASCII characters, and must
-resolve back to that exact player through the payment matcher. The priority is:
+resolve back to that exact player through the payment matcher. New sessions use
+a per-session slot code on every player row, formatted
+`P<3-char session prefix><2-digit slot>` (three digits above 99), for example
+`P7K401`. Telegram and Zalo QR notes use:
 
-1. linked `public.players` row:
-   `CHIATEAM <players.id> <name>`;
+1. `CHIATEAM <paymentCode> <name>` (or `CHIATEAM <paymentCode>` if the name
+   would exceed 25 characters).
+
+Pre-existing session rows without a code keep the legacy fallback:
+
+1. linked `public.players` row: `CHIATEAM <players.id> <name>`;
 2. linked Zalo user without a database player row:
    `CHIATEAM Z<zalo-token> <name>`;
 3. unlinked guest: `CHIATEAM <name>`.
+
+Refreshing or restarting an active session preserves existing codes and the
+session prefix, and allocates the next unused slot from a monotonic high-water
+mark. A removed player's slot is never reused on a later refresh. Old QR codes
+therefore keep working. A memo with a slot code from an older session is sent to
+review instead of guessing by name. Multiple distinct slot codes in one memo
+also go to review.
 
 The ID or Zalo token prefix is never truncated. The name is ASCII-normalized
 and shortened to fit the 25-character limit. A guest with no database row gets
@@ -604,14 +621,17 @@ The current test suite verifies:
   missing-table behavior;
 - webhook auth, incoming matching, duplicate guard, review entries and
   sanitized invalid JSON logging;
+- slot code generation, refresh preservation, bank-wrapped/glued/stripped
+  memo matching, old-code review and conflicting-code review;
 - stale-roster, outdated-session and three-team rejection;
+- post-`/reset` reload visibility and fee-refresh hiding;
 - `/reset` preserving the active session, with Telegram QR, Zalo QR and webhook
   matching still working afterwards;
 - completed-session archive insert, idempotency on `session_id`, unpaid guard,
   and archive failure leaving the active session intact;
 - checklist edit reuse after a null-thread fallback;
-- real `public.players` and Zalo subscriber linking, `CHIATEAM` ID/Zalo-token
-  notes, Zalo `/qr` photo delivery and text fallback;
+- real `public.players` and Zalo subscriber linking, slot-code notes with
+  legacy ID/Zalo-token fallback, Zalo `/qr` photo delivery and text fallback;
 - Zalo direct-message payment confirmations, including partial, excess,
   missing-token, timeout and API-error isolation.
 

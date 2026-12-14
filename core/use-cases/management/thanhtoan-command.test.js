@@ -187,8 +187,8 @@ test('players see the checklist without admin controls', async () => {
   );
 });
 
-test('admins see mark, review, start, and post actions', async () => {
-  const { router } = createHarness();
+test('admins see mark, review, reload, refresh, and post actions', async () => {
+  const { router } = createHarness({ state: QR_STATE });
   const routed = await router.run(context());
   const commands = routed.result.messages[0].actions.map(
     action => action.command
@@ -198,6 +198,7 @@ test('admins see mark, review, start, and post actions', async () => {
   assert.ok(commands.includes('/thanhtoan --mark abc123 p2 unpaid'));
   assert.ok(commands.includes('/thanhtoan --review abc123 r1'));
   assert.ok(commands.includes('/thanhtoan --dismiss abc123 r1'));
+  assert.ok(commands.includes('/thanhtoan --page 1'));
   assert.ok(commands.includes('/thanhtoan --start abc123'));
   assert.ok(commands.includes('/thanhtoan --post abc123'));
   for (const action of routed.result.messages[0].actions) {
@@ -675,4 +676,24 @@ test('QR picker refuses a completed roster without starting a new session', asyn
 
   assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.qrCompleted);
   assert.deepEqual(harness.calls, []);
+});
+
+test('post-reset active session shows reload but hides fee refresh', async () => {
+  const harness = createHarness({
+    state: {
+      ...QR_STATE,
+      teamA: [],
+      teamB: [],
+      tiensan: 0,
+      paymentSession: makeSession(),
+    },
+  });
+
+  const routed = await harness.router.run(context());
+  const commands = routed.result.messages[0].actions.map(
+    action => action.command
+  );
+
+  assert.ok(commands.includes('/thanhtoan --page 1'));
+  assert.equal(commands.includes('/thanhtoan --start abc123'), false);
 });

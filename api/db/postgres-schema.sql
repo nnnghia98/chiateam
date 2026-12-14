@@ -129,6 +129,7 @@ CREATE TABLE public.storage (
   "activeVote" jsonb,
   "paymentSession" jsonb,
   "completedPaymentMarker" jsonb,
+  "lastPaymentCodePrefix" text,
   "lastUpdated" text,
   CONSTRAINT storage_pkey PRIMARY KEY (id),
   CONSTRAINT storage_id_check CHECK (id = 1)

@@ -455,7 +455,7 @@ test('uses real player ids in CHIATEAM notes and leaves guests id-free', async (
   );
 });
 
-test('a QR created before a session uses the real DB id after initialization', async () => {
+test('a QR created before a session uses the new slot code after initialization', async () => {
   const state = { ...BASE_STATE, paymentSession: null };
   const { paymentSessions } = createInMemorySessions(state, [
     {
@@ -492,7 +492,13 @@ test('a QR created before a session uses the real DB id after initialization', a
   });
 
   assert.equal(result.ok, true);
-  assert.match(result.transferNote, /^CHIATEAM 42/);
+  assert.match(result.transferNote, /^CHIATEAM P[A-Z0-9]{3}\d{2} /);
+  assert.equal(
+    matchPaymentToPlayer(state.paymentSession, {
+      memo: result.transferNote,
+    }).player.playerId,
+    42
+  );
   assert.ok(result.transferNote.length <= 25);
 });
 
@@ -679,7 +685,7 @@ test('Zalo QR returns metadata with null photoUrl when upload fails', async () =
   ]);
 });
 
-test('Zalo QR before a session initializes with the real Zalo identity', async () => {
+test('Zalo QR before a session initializes with a slot code and real identity', async () => {
   const state = {
     ...BASE_STATE,
     teamA: [['1', { name: 'Minh Tran' }]],
@@ -721,7 +727,13 @@ test('Zalo QR before a session initializes with the real Zalo identity', async (
   });
 
   assert.equal(result.ok, true);
-  assert.match(result.transferNote, /^CHIATEAM ZABC123 /);
+  assert.match(result.transferNote, /^CHIATEAM P[A-Z0-9]{3}\d{2} /);
+  assert.equal(
+    matchPaymentToPlayer(state.paymentSession, {
+      memo: result.transferNote,
+    }).player.zaloUserId,
+    'zalo-abc123'
+  );
   assert.equal(state.paymentSession.players[0].zaloUserId, 'zalo-abc123');
 });
 
@@ -1026,4 +1038,79 @@ test('QR upload warning never logs an unknown code or raw error message', async 
   const serialized = JSON.stringify(warnings);
   assert.doesNotMatch(serialized, /secret-token/);
   assert.doesNotMatch(serialized, /storage\.example/);
+});
+
+test('registered, Zalo-only, and guest rows use their slot codes in memos', async () => {
+  const state = {
+    ...BASE_STATE,
+    teamA: [],
+    teamB: [],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      paymentCodePrefix: '7K4',
+      players: [
+        {
+          key: 'p1',
+          paymentCode: 'P7K401',
+          name: 'Registered',
+          dbName: 'Minh Tran',
+          playerId: 42,
+          team: 'HOME',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+        {
+          key: 'p2',
+          paymentCode: 'P7K402',
+          name: 'Guest Player',
+          team: 'AWAY',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+        {
+          key: 'p3',
+          paymentCode: 'P7K403',
+          name: 'Zalo Player',
+          zaloUserId: 'zalo-abc123',
+          zaloDisplayName: 'Zalo Player',
+          team: 'HOME',
+          expectedAmount: 150000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createService({
+    state,
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+  });
+  const roster = buildQrRosterFromState(state);
+
+  for (const [key, code] of [
+    ['p1', 'P7K401'],
+    ['p2', 'P7K402'],
+  ]) {
+    const result = await service.resolveQrTarget({
+      rosterFingerprint: roster.fingerprint,
+      playerKey: key,
+      sessionId: 'abc123',
+    });
+    assert.equal(result.ok, true);
+    assert.match(result.transferNote, new RegExp(`^CHIATEAM ${code} `));
+  }
+
+  const zalo = await service.resolveZaloQr({
+    zaloUserId: 'zalo-abc123',
+    zaloDisplayName: 'Zalo Player',
+  });
+  assert.equal(zalo.ok, true);
+  assert.match(zalo.transferNote, /^CHIATEAM P7K403 /);
 });

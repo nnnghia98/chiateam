@@ -1,13 +1,16 @@
 const crypto = require('node:crypto');
 const {
   addReview,
+  assignPaymentCodes,
   assignReview,
   buildFeeRowsFromState,
   buildRosterFingerprint,
   createPaymentSession,
   createShortId,
   dismissReview,
+  ensurePaymentCodes,
   enrichPlayerRows,
+  getExistingPaymentCodePrefix,
   hasChiateamKeyword,
   hasThreeTeamEntries,
   isCompletedPaymentRoster,
@@ -74,6 +77,18 @@ function createReviewSession(now) {
     review: [],
     processed: [],
   };
+}
+
+function previousPaymentPrefix(storage) {
+  return (
+    getExistingPaymentCodePrefix(
+      storage?.paymentSession?.players,
+      storage?.paymentSession?.paymentCodePrefix
+    ) ||
+    storage?.completedPaymentMarker?.paymentCodePrefix ||
+    storage?.lastPaymentCodePrefix ||
+    null
+  );
 }
 
 function buildCompletedSessionArchive(
@@ -250,9 +265,18 @@ function createPaymentSessionService({
 
         return {
           session: null,
+          lastPaymentCodePrefix:
+            current.paymentCodePrefix ||
+            getExistingPaymentCodePrefix(current.players) ||
+            storage.lastPaymentCodePrefix ||
+            null,
           completedPaymentMarker: storageMatchesSession
             ? {
                 sessionId: current.sessionId,
+                paymentCodePrefix:
+                  current.paymentCodePrefix ||
+                  getExistingPaymentCodePrefix(current.players) ||
+                  null,
                 rosterFingerprint: buildRosterFingerprint(storage),
                 completedAt,
               }
@@ -341,6 +365,7 @@ function createPaymentSessionService({
       tiensan: storage.tiensan,
       tiennuoc: storage.tiennuoc,
       teamThua: storage.teamThua,
+      excludedPaymentPrefix: previousPaymentPrefix(storage),
       now,
     });
     const saved = await updatePaymentSession(latest => {
@@ -395,6 +420,12 @@ function createPaymentSessionService({
         };
       });
 
+      const coded = assignPaymentCodes(
+        players,
+        latest.players,
+        fresh.paymentCodePrefix,
+        latest.nextPaymentSlot
+      );
       return {
         session: {
           ...fresh,
@@ -402,7 +433,9 @@ function createPaymentSessionService({
           chatId: chatId ?? latest.chatId ?? null,
           threadId: threadId ?? latest.threadId ?? null,
           checklist: latest.checklist || null,
-          players,
+          paymentCodePrefix: coded.paymentCodePrefix,
+          nextPaymentSlot: coded.nextPaymentSlot,
+          players: coded.players,
           review: latest.review || [],
           processed: latest.processed || [],
         },
@@ -444,7 +477,15 @@ function createPaymentSessionService({
         Array.isArray(current.players) &&
         current.players.length > 0
       ) {
-        return { session: current, result: { ok: true, created: false } };
+        const ensured = ensurePaymentCodes(current);
+        return {
+          session: ensured,
+          result: {
+            ok: true,
+            created: false,
+            updated: ensured !== current,
+          },
+        };
       }
 
       const feeRows = buildFeeRowsFromState(storage);
@@ -469,6 +510,7 @@ function createPaymentSessionService({
         tiensan: storage.tiensan,
         tiennuoc: storage.tiennuoc,
         teamThua: storage.teamThua,
+        excludedPaymentPrefix: previousPaymentPrefix(storage),
         now,
       });
 
