@@ -38,7 +38,7 @@ configured bot admin identity.
 | `/taopoll`        | `/taovote`   | admin  | Create an attendance poll                                                     |
 | `/vote`           | -            | player | Choose or change the sender's vote                                            |
 | `/dempoll`        | `/demvote`   | player | Show poll results                                                             |
-| `/sync`           | -            | admin  | Copy attending voters to the bench                                            |
+| `/sync`           | -            | admin  | Copy attending voters to the bench (prompts to keep or replace if non-empty)  |
 | `/clearpoll`      | `/clearvote` | admin  | Close and remove the current poll                                             |
 | `/editpoll`       | -            | admin  | Manage the poll and participants                                              |
 | `/register`       | -            | player | Register a shirt number; `add NAME NUMBER` and `delete NUMBER` are admin-only |

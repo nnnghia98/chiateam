@@ -193,3 +193,76 @@ test('independent /sync enforces permission and reports repository errors', asyn
   assert.equal(loadResult.result.messages[0].text, SYNC_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, SYNC_MESSAGES.saveError);
 });
+
+test('independent /sync prompts to keep or replace when bench is not empty', async () => {
+  const existingBench = [
+    ['guest:1', { name: 'Khach 1', memberId: 'guest:1' }],
+    [1, { name: 'Alice', userId: 1 }],
+  ];
+  const { router, saves } = createSyncRouter({
+    state: {
+      activeVote: createVote(),
+      bench: structuredClone(existingBench),
+    },
+  });
+
+  const prompt = await router.run(createContext());
+  const promptMessage = prompt.result.messages[0];
+
+  assert.equal(saves.length, 0);
+  assert.equal(promptMessage.channel, 'source');
+  assert.match(promptMessage.text, /Bench hiện đang có 2 người/);
+  assert.match(promptMessage.text, /1\. Khach 1/);
+  assert.match(promptMessage.text, /2\. Alice/);
+  assert.deepEqual(
+    promptMessage.actions.map(action => action.command),
+    ['/sync keep', '/sync replace', '/sync cancel']
+  );
+
+  const cancelled = await router.run(createContext(['cancel']));
+  assert.equal(cancelled.result.messages[0].text, SYNC_MESSAGES.cancelled);
+  assert.equal(cancelled.result.messages[0].channel, 'source');
+  assert.equal(saves.length, 0);
+
+  const kept = await router.run(createContext(['keep']));
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].bench[0][0], 'guest:1');
+  assert.equal(saves[0].bench[1][0], 1);
+  assert.match(kept.result.messages[0].text, /Đã thêm vào bench \(4\)/);
+  assert.match(kept.result.messages[0].text, /Đã có trong bench \(1\)/);
+});
+
+test('independent /sync replace overwrites existing bench entries', async () => {
+  const { router, saves } = createSyncRouter({
+    state: {
+      activeVote: createVote(),
+      bench: [['guest:1', { name: 'Khach 1', memberId: 'guest:1' }]],
+    },
+  });
+
+  const replaced = await router.run(createContext(['replace']));
+
+  assert.equal(saves.length, 1);
+  assert.equal(
+    saves[0].bench.some(([key]) => key === 'guest:1'),
+    false
+  );
+  assert.equal(saves[0].bench.length, 5);
+  assert.match(replaced.result.messages[0].text, /Đã thay thế 1 người cũ/);
+  assert.equal(replaced.result.messages[0].channel, 'announcement');
+
+  const clearWithNoAttendees = createSyncRouter({
+    state: {
+      activeVote: {
+        ...createVote(),
+        votes: { 1: { id: 1, name: 'Alice', choice: '0' } },
+      },
+      bench: [['guest:1', { name: 'Khach 1', memberId: 'guest:1' }]],
+    },
+  });
+  const cleared = await clearWithNoAttendees.router.run(
+    createContext(['replace'])
+  );
+  assert.deepEqual(clearWithNoAttendees.saves, [{ bench: [] }]);
+  assert.match(cleared.result.messages[0].text, /Đã thay thế 1 người cũ/);
+});

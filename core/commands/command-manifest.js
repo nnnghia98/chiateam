@@ -190,7 +190,7 @@ const COMMAND_MANIFEST = Object.freeze(
     {
       name: 'sync',
       category: 'Vote',
-      usage: '/sync',
+      usage: '/sync [keep|replace|cancel]',
       description: 'Đồng bộ người tham gia vào bench',
       permission: 'admin',
     },

@@ -9,12 +9,16 @@ const { getMemberIdentity } = require('../teams/team-assignment');
 const { normalizeAttendanceVote } = require('./attendance-vote');
 
 const SYNC_MESSAGES = Object.freeze({
-  usage: '⚠️ Dùng /sync không kèm tham số.',
+  usage: '⚠️ Dùng /sync [keep|replace|cancel].',
   permissionDenied: '⛔ Chỉ admin mới có quyền đồng bộ vote.',
   noVote: '📭 Không có vote nào đang hoạt động để đồng bộ.',
+  cancelled: '❌ Đã hủy đồng bộ bench.',
   loadError: '❌ Không thể tải vote và bench hiện tại từ API.',
   saveError: '❌ Không thể lưu bench đã đồng bộ. Vui lòng thử lại.',
 });
+
+const SYNC_MODES = new Set(['keep', 'replace', 'cancel']);
+const MAX_PREVIEW_NAMES = 12;
 
 function getVotePlatform(activeVote) {
   return (
@@ -45,7 +49,7 @@ function createVoteGuestEntry(voter, platform, index) {
   return [memberId, { name: `${voter.name} ${index}`, memberId }];
 }
 
-function syncVoteToBench(activeVote, bench) {
+function syncVoteToBench(activeVote, bench, { mode = 'keep' } = {}) {
   const vote = normalizeAttendanceVote(activeVote);
 
   if (!vote || !Array.isArray(bench)) {
@@ -61,7 +65,10 @@ function syncVoteToBench(activeVote, bench) {
   }
 
   const platform = getVotePlatform(activeVote);
-  const nextBench = bench.map(([key, member]) => [key, member]);
+  const replaceBench = mode === 'replace';
+  const nextBench = replaceBench
+    ? []
+    : bench.map(([key, member]) => [key, member]);
   const usedKeys = new Set(nextBench.map(([key]) => String(key)));
   const usedIdentities = new Set(
     nextBench.map(([, member]) => getMemberIdentity(member))
@@ -101,6 +108,8 @@ function syncVoteToBench(activeVote, bench) {
   });
 
   return Object.freeze({
+    mode: replaceBench ? 'replace' : 'keep',
+    replacedCount: replaceBench ? bench.length : 0,
     question: vote.question,
     totalVoters: comingVoters.length,
     bench: nextBench,
@@ -109,12 +118,59 @@ function syncVoteToBench(activeVote, bench) {
   });
 }
 
+function buildConfirmPrompt(bench) {
+  const names = bench.map(([, member], index) => {
+    const label = String(member?.name ?? '').trim() || `Member ${index + 1}`;
+    return `${index + 1}. ${label}`;
+  });
+  const preview = names.slice(0, MAX_PREVIEW_NAMES);
+
+  if (names.length > MAX_PREVIEW_NAMES) {
+    preview.push(`... và ${names.length - MAX_PREVIEW_NAMES} người nữa`);
+  }
+
+  return (
+    `⚠️ Bench hiện đang có ${bench.length} người:\n` +
+    `${preview.join('\n')}\n\n` +
+    'Bạn muốn giữ những người đang có trên bench hay ghi đè bằng danh sách poll?'
+  );
+}
+
+function createConfirmActions() {
+  return [
+    {
+      id: 'sync_keep',
+      label: '✅ Giữ người trên bench',
+      command: '/sync keep',
+      row: 'a',
+    },
+    {
+      id: 'sync_replace',
+      label: '🔄 Ghi đè từ poll',
+      command: '/sync replace',
+      row: 'b',
+    },
+    {
+      id: 'sync_cancel',
+      label: '❌ Hủy',
+      command: '/sync cancel',
+      row: 'c',
+    },
+  ];
+}
+
 function buildSyncSegments(result) {
   const segments = [
     { text: '🔄 ĐÃ ĐỒNG BỘ TỪ VOTE', bold: true },
     { text: `\n\n📊 Vote: "${result.question}"` },
     { text: `\n👥 Tổng số người vote: ${result.totalVoters}\n` },
   ];
+
+  if (result.mode === 'replace' && result.replacedCount > 0) {
+    segments.push({
+      text: `🧹 Đã thay thế ${result.replacedCount} người cũ trên bench.\n`,
+    });
+  }
 
   if (result.addedNames.length > 0) {
     segments.push(
@@ -160,34 +216,73 @@ function createSyncCommand() {
     name: 'sync',
     aliases: [],
     instruction: {
-      usage: '/sync',
+      usage: '/sync [keep|replace|cancel]',
       description: 'Atomically sync attending voters to the bench',
       permission: 'admin',
     },
     stateKeys: ['activeVote', 'bench'],
     condition: async (context, state) => {
-      if (context.args.length > 0) {
+      if (context.args.length > 1) {
         return { ok: false, code: 'INVALID_ARGUMENTS' };
+      }
+
+      const mode =
+        context.args.length === 1
+          ? String(context.args[0]).trim().toLowerCase()
+          : null;
+
+      if (mode != null && !SYNC_MODES.has(mode)) {
+        return { ok: false, code: 'INVALID_ARGUMENTS' };
+      }
+
+      if (mode === 'cancel') {
+        return { ok: true, mode: 'cancel' };
       }
 
       if (state.activeVote == null) {
         return { ok: false, code: 'NO_ACTIVE_VOTE' };
       }
 
-      const result = syncVoteToBench(state.activeVote, state.bench);
+      const result = syncVoteToBench(state.activeVote, state.bench, {
+        mode: mode === 'replace' ? 'replace' : 'keep',
+      });
 
-      return result
-        ? { ok: true, result }
-        : { ok: false, code: 'INVALID_SYNC_STATE' };
+      if (!result) {
+        return { ok: false, code: 'INVALID_SYNC_STATE' };
+      }
+
+      if (mode == null && state.bench.length > 0) {
+        return { ok: true, mode: 'confirm', bench: state.bench };
+      }
+
+      return { ok: true, mode: result.mode, result };
     },
-    action: async (context, state, condition) => ({
-      changed: condition.result.addedNames.length > 0,
-      code: 'VOTE_SYNCED',
-      ...(condition.result.addedNames.length > 0
-        ? { changes: { bench: condition.result.bench } }
-        : {}),
-      result: condition.result,
-    }),
+    action: async (context, state, condition) => {
+      if (condition.mode === 'cancel') {
+        return { changed: false, code: 'SYNC_CANCELLED' };
+      }
+
+      if (condition.mode === 'confirm') {
+        return {
+          changed: false,
+          code: 'SYNC_CONFIRM_REQUIRED',
+          bench: condition.bench,
+        };
+      }
+
+      const shouldSave =
+        condition.result.mode === 'replace'
+          ? condition.result.replacedCount > 0 ||
+            condition.result.addedNames.length > 0
+          : condition.result.addedNames.length > 0;
+
+      return {
+        changed: shouldSave,
+        code: 'VOTE_SYNCED',
+        ...(shouldSave ? { changes: { bench: condition.result.bench } } : {}),
+        result: condition.result,
+      };
+    },
     reply: async outcome => {
       if (outcome.code === 'PERMISSION_DENIED') {
         return createDefaultResult(SYNC_MESSAGES.permissionDenied);
@@ -195,6 +290,17 @@ function createSyncCommand() {
 
       if (outcome.code === 'INVALID_ARGUMENTS') {
         return createDefaultResult(SYNC_MESSAGES.usage);
+      }
+
+      if (outcome.code === 'SYNC_CANCELLED') {
+        return createTextResult(SYNC_MESSAGES.cancelled);
+      }
+
+      if (outcome.code === 'SYNC_CONFIRM_REQUIRED') {
+        return createTextResult(
+          buildConfirmPrompt(outcome.bench),
+          createConfirmActions()
+        );
       }
 
       if (outcome.code === 'NO_ACTIVE_VOTE') {
