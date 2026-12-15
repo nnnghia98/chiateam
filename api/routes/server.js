@@ -833,6 +833,11 @@ function createUiApiServer({
           headers: req.headers,
           payload,
         });
+        if (result.statusCode === 400) {
+          console.warn(
+            `Incoming payment webhook rejected: ${result.body?.error || 'BAD_REQUEST'}`
+          );
+        }
         return sendJson(res, result.statusCode, result.body, {
           ...headers,
           'Cache-Control': 'no-store',

@@ -139,3 +139,16 @@ test('redacts accented Vietnamese balance lines with and without colon', () => {
     assert.equal(/SỐ DƯ|SỐ DƯ KHẢ DỤNG/i.test(parsed.rawText), false, label);
   }
 });
+
+test('parses single-line TPBank notifications while still redacting balances', () => {
+  const parsed = parseBankNotification({
+    text: '(TPBank): 15/12/26;14:06 TK: xxxx2118501 PS:+38.500VND SD: 1.314.823VND SD KHA DUNG: 1.314.823VND ND: CHIATEAM 5 TUNG SO GD: 215V403263490440',
+  });
+
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.amount, 38500);
+  assert.equal(parsed.memo, 'CHIATEAM 5 TUNG');
+  assert.equal(parsed.transactionId, '215V403263490440');
+  assert.equal(parsed.rawText.includes('1.314.823'), false);
+  assert.equal(/\bSD\b/i.test(parsed.rawText), false);
+});

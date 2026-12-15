@@ -52,42 +52,16 @@ function extractAmount(text, structuredAmount) {
   return null;
 }
 
+const TPBANK_BALANCE_SEGMENT =
+  /(?:^|\s)(?:SD(?:\s+KHA\s+DUNG)?|S[OỐ]\s*D[ƯU](?:\s*KH[ẢA]\s*D[ỤU]NG?)?)(?=\s*[:=]|\s|$)[\s\S]*?(?=(?:^|\s)(?:TK|PS|ND|GD|SO\s*GD)\s*[:=]|$)/gi;
+
 function stripTpbankBalances(text) {
-  const balanceLabel =
-    /\b(?:SD(?:\s+KHA\s+DUNG)?|S[OỐ]\s*D[ƯU](?:\s*KH[ẢA]\s*D[ỤU]NG?)?)(?=\s*[:=]|\s|$)/i;
-  const fieldLine =
-    /^\s*(?:TK|PS|ND|GD|SO\s*GD|SD|S[OỐ]\s*D[ƯU])(?=\s*[:=]|\s|$)/i;
-  const lines = String(text).split(/\r?\n/);
-  const kept = [];
-  let redacting = false;
-
-  for (const line of lines) {
-    const label = line.match(balanceLabel);
-
-    if (redacting) {
-      if (!label && fieldLine.test(line)) {
-        redacting = false;
-        kept.push(line);
-      }
-      continue;
-    }
-
-    if (label) {
-      const before = line
-        .slice(0, label.index)
-        .replace(/[ \t]+$/g, '')
-        .trim();
-      if (before && fieldLine.test(before)) kept.push(before);
-      redacting = true;
-      continue;
-    }
-
-    kept.push(line);
-  }
-
-  return kept
+  return String(text)
+    .replace(TPBANK_BALANCE_SEGMENT, '\n')
+    .split(/\r?\n/)
+    .map(line => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
     .join('\n')
-    .replace(/[ \t]+/g, ' ')
     .trim();
 }
 
