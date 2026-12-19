@@ -24,10 +24,10 @@ configured bot admin identity.
 | `/team`           | -            | player | Show the current team                                                         |
 | `/addtoteam`      | -            | admin  | Add a member to a team                                                        |
 | `/clearteam`      | -            | admin  | Remove selected members or clear a team                                       |
-| `/manifest`       | -            | player | Create a team-split condition                                                 |
-| `/manifests`      | `/mf`        | player | List team-split conditions                                                    |
-| `/removemanifest` | -            | player | Remove one condition                                                          |
-| `/clearmanifests` | -            | admin  | Remove all conditions                                                         |
+| `/manifest`       | -            | player | Create a team-split manifest                                                  |
+| `/manifests`      | `/mf`        | player | List team-split manifests                                                     |
+| `/removemanifest` | -            | player | Remove one manifest                                                           |
+| `/clearmanifests` | -            | admin  | Remove all manifests                                                          |
 | `/san`            | -            | player | View venue; admin can update                                                  |
 | `/clearsan`       | -            | admin  | Clear the venue                                                               |
 | `/tiensan`        | -            | player | View pitch fee; admin can update                                              |
@@ -66,15 +66,15 @@ error. QR memos use the session slot code, such as `CHIATEAM P7K401 MINH TRAN`.
 
 ## Telegram menu
 
-Telegram shows eight buttons in four rows of two. Each opens a hub or asks for
+Telegram shows seven buttons in four rows. Each opens a hub or asks for
 confirmation; the buttons do not bypass permissions or paused-command checks.
 
-| Row | Buttons                          |
-| --- | -------------------------------- |
-| 1   | 🗳️ Bình chọn, 📋 Bench           |
-| 2   | ⚽ Chia team, 🏟️ Sân & Chi phí   |
-| 3   | 🏆 Trận đấu, 👤 Cá nhân          |
-| 4   | 📣 Gửi Zalo (admin), ⚙️ Quản trị |
+| Row | Buttons                        |
+| --- | ------------------------------ |
+| 1   | 🗳️ Bình chọn, 📋 Bench         |
+| 2   | ⚽ Chia team, 🏟️ Sân & Chi phí |
+| 3   | 🏆 Trận đấu, 👤 Cá nhân        |
+| 4   | ⚙️ Quản trị                    |
 
 The Telegram slash menu advertises `/start` to open the keyboard. Typed commands
 and their aliases remain available. Group results use their configured

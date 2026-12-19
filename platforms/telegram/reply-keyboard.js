@@ -15,13 +15,11 @@ const REPLY_KEYBOARD_ROWS = Object.freeze([
     Object.freeze(['🏆 Trận đấu', 'match']),
     Object.freeze(['👤 Cá nhân', 'me']),
   ]),
-  Object.freeze([
-    Object.freeze(['📣 Gửi Zalo', 'zalosay']),
-    Object.freeze(['⚙️ Quản trị', 'hub', ['admin']]),
-  ]),
+  Object.freeze([Object.freeze(['⚙️ Quản trị', 'hub', ['admin']])]),
 ]);
 
 const LEGACY_REPLY_KEYBOARD_ACTIONS = Object.freeze({
+  '📣 Gửi Zalo': action('zalosay'),
   '🗳️ Vote ngay': action('vote'),
   '🗳️ Tạo vote': action('taopoll'),
   '🗳️ Tạo poll': action('taopoll'),

@@ -42,7 +42,6 @@ test('reply keyboard maps the four hub rows and keeps Telegram options', () => {
     ['🏟️ Sân & Chi phí', 'hub', ['venue']],
     ['🏆 Trận đấu', 'match', []],
     ['👤 Cá nhân', 'me', []],
-    ['📣 Gửi Zalo', 'zalosay', []],
     ['⚙️ Quản trị', 'hub', ['admin']],
   ];
   for (const [label, command, args] of expectedActions) {
@@ -57,7 +56,7 @@ test('reply keyboard maps the four hub rows and keeps Telegram options', () => {
       [{ text: '🗳️ Bình chọn' }, { text: '📋 Bench' }],
       [{ text: '⚽ Chia team' }, { text: '🏟️ Sân & Chi phí' }],
       [{ text: '🏆 Trận đấu' }, { text: '👤 Cá nhân' }],
-      [{ text: '📣 Gửi Zalo' }, { text: '⚙️ Quản trị' }],
+      [{ text: '⚙️ Quản trị' }],
     ],
     resize_keyboard: true,
     one_time_keyboard: false,
@@ -67,6 +66,7 @@ test('reply keyboard maps the four hub rows and keeps Telegram options', () => {
 
 test('legacy reply keyboard labels keep opening their old destinations', () => {
   const legacy = [
+    ['📣 Gửi Zalo', 'zalosay'],
     ['🗳️ Vote ngay', 'vote'],
     ['🗳️ Tạo vote', 'taopoll'],
     ['🗳️ Tạo poll', 'taopoll'],
@@ -107,13 +107,13 @@ test('legacy reply keyboard labels keep opening their old destinations', () => {
   }
 });
 
-test('hub keyboard stays four rows of two concise buttons', () => {
+test('hub keyboard stays four rows of concise buttons', () => {
   const keyboard = createReplyKeyboard().keyboard;
   const labels = keyboard.flat().map(button => button.text);
 
   assert.equal(keyboard.length, 4);
-  assert.ok(keyboard.every(row => row.length === 2));
-  assert.equal(new Set(labels).size, 8);
+  assert.ok(keyboard.every(row => row.length >= 1 && row.length <= 2));
+  assert.equal(new Set(labels).size, 7);
   assert.ok(labels.every(label => label.length <= 20));
 });
 

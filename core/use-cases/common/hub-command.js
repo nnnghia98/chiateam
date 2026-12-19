@@ -91,7 +91,7 @@ function teamSummary(state) {
     lines.push(`Team: HOME ${home} • AWAY ${away}`);
   }
 
-  lines.push(`Điều kiện chia team: ${manifestCount}`);
+  lines.push(`Manifest chia team: ${manifestCount}`);
   return lines.join('\n');
 }
 
@@ -132,22 +132,6 @@ function createHubActions(category, isAdmin) {
         command: '/dempoll',
         row: 'a',
       },
-      ...(isAdmin
-        ? [
-            {
-              id: 'hub_vote_manage',
-              label: '🗳️ Quản lý poll',
-              command: '/editpoll',
-              row: 'b',
-            },
-            {
-              id: 'hub_vote_sync',
-              label: '🔄 Đồng bộ bench',
-              command: '/sync',
-              row: 'b',
-            },
-          ]
-        : []),
     ];
   }
 
@@ -206,19 +190,19 @@ function createHubActions(category, isAdmin) {
       },
       {
         id: 'hub_team_manifest',
-        label: '🧩 Điều kiện',
+        label: '🧩 Manifest',
         command: '/manifest',
         row: 'a',
       },
       {
         id: 'hub_team_manifests',
-        label: '📑 DS điều kiện',
+        label: '📑 DS Manifest',
         command: '/manifests',
         row: 'b',
       },
       {
         id: 'hub_team_remove_manifest',
-        label: '❌ Xóa điều kiện',
+        label: '❌ Xóa Manifest',
         command: '/removemanifest',
         row: 'b',
       },
@@ -250,7 +234,7 @@ function createHubActions(category, isAdmin) {
             },
             {
               id: 'hub_team_clear_manifests',
-              label: '🧹 Xóa mọi ĐK',
+              label: '🧹 Xóa mọi Manifest',
               command: '/clearmanifests',
               row: 'e',
             },
@@ -324,16 +308,10 @@ function createHubActions(category, isAdmin) {
       row: 'a',
     },
     {
-      id: 'hub_admin_manifest',
-      label: '🧩 Điều kiện',
-      command: '/manifest',
-      row: 'a',
-    },
-    {
       id: 'hub_admin_zalo',
       label: '📣 Gửi Zalo',
       command: '/zalosay',
-      row: 'b',
+      row: 'a',
     },
     {
       id: 'hub_admin_reset',
@@ -361,7 +339,7 @@ function createHubReply(category, state, isAdmin) {
     bench: () => benchSummary(state.bench),
     team: () => teamSummary(state),
     venue: () => venueSummary(state),
-    admin: () => 'Quản trị poll, điều kiện, Zalo và reset trận.',
+    admin: () => 'Quản trị poll, Zalo và reset trận.',
   };
   const text = [
     headings[category],

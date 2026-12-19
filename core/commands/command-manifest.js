@@ -90,7 +90,7 @@ const COMMAND_MANIFEST = Object.freeze(
       name: 'manifest',
       category: 'Team',
       usage: '/manifest [FIRST SAME|DIFFERENT SECOND]',
-      description: 'Tạo điều kiện chia team',
+      description: 'Tạo manifest chia team',
       permission: 'player',
     },
     {
@@ -98,21 +98,21 @@ const COMMAND_MANIFEST = Object.freeze(
       aliases: ['mf'],
       category: 'Team',
       usage: '/manifests',
-      description: 'Xem các điều kiện chia team',
+      description: 'Xem các manifest chia team',
       permission: 'player',
     },
     {
       name: 'removemanifest',
       category: 'Team',
       usage: '/removemanifest [NUMBER]',
-      description: 'Xóa một điều kiện chia team',
+      description: 'Xóa một manifest chia team',
       permission: 'player',
     },
     {
       name: 'clearmanifests',
       category: 'Team',
       usage: '/clearmanifests [confirm|cancel]',
-      description: 'Xóa tất cả điều kiện chia team',
+      description: 'Xóa tất cả manifest chia team',
       permission: 'admin',
     },
     {

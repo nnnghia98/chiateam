@@ -82,7 +82,7 @@ test('vote hub shows live summary and admin controls', async () => {
   assert.match(adminResult.result.messages[0].text, /Người tham gia: 2/);
   assert.deepEqual(
     adminActions.map(action => action.command),
-    ['/vote', '/dempoll', '/editpoll', '/sync']
+    ['/vote', '/dempoll']
   );
   assert.equal(adminActions[0].row, adminActions[1].row);
   assert.deepEqual(
@@ -101,7 +101,7 @@ test('bench, team, and venue hubs summarize their live state', async () => {
 
   assert.match(bench.result.messages[0].text, /Số người trong bench: 2/);
   assert.match(team.result.messages[0].text, /HOME 1 • AWAY 1/);
-  assert.match(team.result.messages[0].text, /Điều kiện chia team: 1/);
+  assert.match(team.result.messages[0].text, /Manifest chia team: 1/);
   assert.match(venue.result.messages[0].text, /Sân: Sân A/);
   assert.match(venue.result.messages[0].text, /Team thắng: HOME/);
   assertCallbackLengths(bench.result.messages[0].actions);
@@ -119,7 +119,7 @@ test('admin hub is admin-only and keeps reset behind its confirmation', async ()
     action => action.command
   );
 
-  assert.deepEqual(commands, ['/editpoll', '/manifest', '/zalosay', '/reset']);
+  assert.deepEqual(commands, ['/editpoll', '/zalosay', '/reset']);
   assert.equal(denied.result.messages[0].text, HUB_MESSAGES.adminDenied);
   assert.deepEqual(player.loads, []);
 });
