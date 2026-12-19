@@ -11,17 +11,17 @@ the setup guide, not pending work for the current installation.
 
 ## Deploy
 
-Image support: create a **public** Supabase Storage bucket named
-`zalo-announcements`. On the API, set `SUPABASE_URL` and
-`SUPABASE_SERVICE_ROLE_KEY` as for avatar uploads. The optional
-`SUPABASE_ZALO_STORAGE_BUCKET` changes this bucket name. The API verifies that
-the bucket is public; it does not create a bucket or change access settings.
+For images, create a **public** storage bucket named
+`zalo-announcements`. Use the same [storage URL and service key](../.env.example)
+as avatar uploads. The API environment can override the announcement bucket
+name. The API verifies public access without creating the bucket or changing
+permissions.
 Anyone with an image link can view that image.
 
 Deploy the API before the Telegram bot for image support. The API automatically
 adds `photo_url` and updates the announcement content constraint, preserving
-existing drafts. No manual `init-db` is needed. Keep the Supabase key on the API;
-the Telegram bot uploads through the existing authenticated internal API.
+existing drafts. No manual `init-db` is needed. Keep the storage key on the API.
+The Telegram bot uploads through the authenticated internal API.
 
 Subscriber name update: deploy the API first, then the Zalo webhook and Telegram
 bot. The API adds a nullable `display_name` column to existing subscription
@@ -31,16 +31,15 @@ tables automatically. Existing IDs and subscription choices are preserved.
    create the three tables below on their first request. The existing database
    initialization script also ensures them. Do not run the reference schema
    file against an existing database; it is not a migration script.
-2. Deploy the Vercel Zalo webhook so it accepts `/subscribe` and `/unsubscribe`.
+2. Deploy the Zalo webhook so it accepts `/subscribe` and `/unsubscribe`.
 3. Deploy the Telegram bot, which executes confirmed broadcasts using its
    existing `ZALO_BOT_TOKEN`. It no longer needs `ZALO_BOT_OWNER_ID` as a
    destination. Keep existing owner/admin settings: Zalo still uses them for
    admin permissions. Text broadcasts need no new storage settings.
 
-The API and webhook use the existing `BOT_API_BASE_URL` and
-`INTERNAL_API_AUTH_TOKEN`. The API runs on Vultr and the webhook on Vercel. No
-new Zalo polling process or Vercel background job is needed. Broadcast delivery
-runs in the long-running Telegram bot process.
+The webhook calls the API using `BOT_API_BASE_URL` and
+`INTERNAL_API_AUTH_TOKEN`. The Telegram bot sends the broadcasts, so delivery
+requires no additional worker.
 
 ## Use
 
@@ -74,7 +73,7 @@ within ten minutes. **Hủy** cancels this input step. Another command clears it
 Restarting the Telegram bot clears unfinished input steps; send `/zalosay`
 again. Prepared drafts remain in the database across restarts.
 
-The bot uploads the photo to Supabase and shows the photo and caption for
+The bot uploads the photo through the API and shows it with the caption for
 review. The upload happens before confirmation; subscribers receive nothing
 until you tap **Gửi thông báo**. Telegram download links contain the bot token,
 so these links are never saved in drafts or sent to Zalo. Uploaded images stay
@@ -189,4 +188,4 @@ Official contracts: [sendMessage](https://docs.zaloplatforms.com/docs/BOT/apis/s
 requires one `chat_id` per send; [webhooks](https://docs.zaloplatforms.com/docs/BOT/webhook)
 provide the private conversation ID.
 Image broadcasts use [sendPhoto](https://docs.zaloplatforms.com/docs/BOT/apis/sendPhoto)
-with the Supabase image URL and optional caption, so Zalo displays the photo.
+with the public image URL and optional caption, so Zalo displays the photo.

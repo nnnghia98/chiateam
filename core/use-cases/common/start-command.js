@@ -55,11 +55,11 @@ function buildStartHelpSegments(
   manifest = COMMAND_MANIFEST,
   {
     includeQuickStart = true,
-    greeting = '👋 CHIATEAM BOT',
+    greeting = '👋 chiateam bot',
     entryRules = new Map(),
   } = {}
 ) {
-  const safeGreeting = String(greeting ?? '').trim() || '👋 CHIATEAM BOT';
+  const safeGreeting = String(greeting ?? '').trim() || '👋 chiateam bot';
   const segments = [{ text: safeGreeting, bold: true }, { text: '\n\n' }];
   const entries = manifest.filter(entry => entry.name !== 'start');
 
@@ -118,8 +118,8 @@ function buildStartHelpSegments(
   return segments;
 }
 
-function buildTelegramMenuHelpSegments(greeting = '👋 CHIATEAM BOT') {
-  const safeGreeting = String(greeting ?? '').trim() || '👋 CHIATEAM BOT';
+function buildTelegramMenuHelpSegments(greeting = '👋 chiateam bot') {
+  const safeGreeting = String(greeting ?? '').trim() || '👋 chiateam bot';
 
   return [
     { text: safeGreeting, bold: true },

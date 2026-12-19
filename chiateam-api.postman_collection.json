@@ -1,8 +1,8 @@
 {
   "info": {
-    "name": "ChiaTeam API",
+    "name": "chiateam API",
     "_postman_id": "6b2f79b0-95c0-46c4-bac5-f9791ab79180",
-    "description": "Collection for the ChiaTeam HTTP API used by the bot and admin UI.",
+    "description": "Collection for the chiateam HTTP API used by the bot and admin UI.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

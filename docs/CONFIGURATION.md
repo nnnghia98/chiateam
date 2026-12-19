@@ -15,8 +15,8 @@ cp .env.example .env
 
 | Owner                     | Settings                                                                         |
 | ------------------------- | -------------------------------------------------------------------------------- |
-| Vultr API and bot `.env`  | Database, internal auth, Telegram/Zalo fallbacks, Supabase, payments             |
-| Vercel project            | Zalo webhook token/secret, API base URL, internal API token                      |
+| API and bot environment   | Database, internal auth, Telegram/Zalo fallbacks, image storage, payments        |
+| Zalo webhook environment  | Zalo webhook token/secret, API base URL, internal API token                      |
 | Admin panel backend       | Management database, encryption key, management tokens                           |
 | Admin panel web app       | Its own login/session settings in the separate repository                        |
 | Admin panel managed store | Telegram/Zalo settings, routing, greetings, maintenance, selected runtime values |
@@ -35,12 +35,20 @@ startup fallbacks after the admin panel backend connects.
 ### API section
 
 Contains the API listener, shared internal authentication, maintenance mode,
-required database, Supabase storage, allowed web origins, payment settings, and
-admin panel backend settings. `DATABASE_URL` is mandatory.
+required database, optional image storage, allowed web origins, payment
+settings and admin panel backend settings. `DATABASE_URL` is mandatory.
 
 `BOT_API_BASE_URL` is the main bot-to-API address. `API_INTERNAL_URL`,
 `API_BASE_URL`, and `API_URL` remain supported fallbacks for existing
 deployments. `WEB_UI_URL` and `ADMIN_UI_URL` both add allowed browser origins.
+
+### Image storage
+
+For uploads, configure the [storage settings](../.env.example) in the API
+environment. The [image service](../api/services/zalo-image-storage-service.js)
+expects an HTTPS base URL with compatible `/storage/v1` bucket and object
+endpoints. Keep the service key on the API. Use separate buckets for public
+announcements and private payment QR images.
 
 ## Database TLS
 
@@ -60,14 +68,12 @@ PAYMENT_ACCOUNT_NUMBER
 PAYMENT_ACCOUNT_NAME
 PAYMENT_TELEGRAM_TIMEOUT_MS
 PAYMENT_ZALO_TIMEOUT_MS
-SUPABASE_QR_STORAGE_BUCKET
 ```
 
 The active `payment_accounts` database row takes precedence over the three bank
-fallback variables. `SUPABASE_QR_STORAGE_BUCKET` defaults to a private
-`vietqr-payments` bucket; if the service role cannot create or sign it, Zalo QR
-falls back to text details. See
-[PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
+fallback variables. The [private QR bucket](../.env.example) defaults to
+`vietqr-payments`. If the API cannot create the bucket or sign a link, Zalo
+falls back to text details. See [payment setup](PAYMENT_QR_AND_WEBHOOK.md).
 
 ## Integration keys
 

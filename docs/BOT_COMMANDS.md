@@ -84,13 +84,13 @@ destination and topic; private replies stay in the sender's chat.
 
 | Platform  | Commands                                                                                                            | Delivery                 |
 | --------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Telegram  | All manifest commands and aliases                                                                                   | Polling on the Vultr bot |
-| Zalo      | `/start`, `/zalosay` (`/say`), `/subscribe`, `/unsubscribe`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`, `/qr` | Vercel webhook           |
+| Telegram  | All manifest commands and aliases                                                                                   | Polling                  |
+| Zalo      | `/start`, `/zalosay` (`/say`), `/subscribe`, `/unsubscribe`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`, `/qr` | Webhook or local polling |
 | Messenger | `/start`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`                                                           | Local webhook MVP only   |
 
-Zalo intentionally does not register roster or team mutation commands. Its
-`/qr` command returns only the requesting user's own payment QR. Messenger has
-no production deployment yet.
+Zalo omits commands that change the roster or teams. In private chat, `/qr`
+looks up a linked player. Players can also select a roster entry with
+`/qr <number>` or `/qr <name>`. See [Payments](PAYMENT_QR_AND_WEBHOOK.md).
 
 ## Reply templates and formatting
 

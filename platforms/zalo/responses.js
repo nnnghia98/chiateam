@@ -17,7 +17,7 @@ function greeting(actor, env) {
       .replace(/[\p{Cc}\s]+/gu, ' ')
       .trim()
       .slice(0, 100) || 'bạn';
-  return `Chào ${name}, đây là bot ChiaTeam.`;
+  return `Chào ${name}, đây là bot chiateam.`;
 }
 
 function createZaloGreetingResult(actor, env = process.env) {
@@ -135,7 +135,7 @@ function withZaloResponses(definition, { env, commandRules }) {
           })
           .filter(Boolean);
         return respond(
-          `${String(env.ZALO_GREETING_TEXT || '').trim() ? `${greeting(context.actor, env)}\n\n` : ''}Hướng dẫn ChiaTeam\n\nGửi lệnh tương ứng với việc bạn muốn làm.\n\n${sections.join('\n\n') || 'Hiện chưa có lệnh nào khả dụng.'}\n\nGửi /start để xem lại hướng dẫn.`
+          `${String(env.ZALO_GREETING_TEXT || '').trim() ? `${greeting(context.actor, env)}\n\n` : ''}Hướng dẫn chiateam\n\nGửi lệnh tương ứng với việc bạn muốn làm.\n\n${sections.join('\n\n') || 'Hiện chưa có lệnh nào khả dụng.'}\n\nGửi /start để xem lại hướng dẫn.`
         );
       }
       if (name === 'subscribe' || name === 'unsubscribe') {

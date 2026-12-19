@@ -65,8 +65,8 @@ The Zalo adapter currently exposes:
 Zalo `/poll` shows the shared Telegram-created vote and points users to
 `/vote`. Bare `/vote` shows two text choices. `/vote 1` means “⚽️ Đá” and
 `/vote 0` means “🫷 Thôi”. `/bench` and `/team` are read-only. Roster commands
-such as `/addme` and `/chiateam` are not registered on Zalo. `/qr` resolves only
-the requesting user's own payment QR. See
+such as `/addme` and `/chiateam` are not registered on Zalo. In private chat,
+`/qr` supports both account lookup and explicit selection by number or name. See
 [`ZALO_ADAPTER.md`](ZALO_ADAPTER.md) for setup and live checks, and
 [`PAYMENT_QR_AND_WEBHOOK.md`](PAYMENT_QR_AND_WEBHOOK.md) for the payment flow.
 

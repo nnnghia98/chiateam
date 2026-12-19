@@ -128,7 +128,7 @@ test('Telegram /start show the menu in the source chat', async t => {
   assert.equal(fixture.sent[1].chatId, '-456');
   assert.equal(fixture.sent[1].options.message_thread_id, '10');
   for (const message of fixture.sent) {
-    assert.match(message.text, /CHIATEAM BOT/);
+    assert.match(message.text, /chiateam bot/);
     assert.deepEqual(message.options.reply_markup, createReplyKeyboard());
     assert.ok(
       message.options.reply_markup.keyboard

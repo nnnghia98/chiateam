@@ -89,5 +89,5 @@ test('custom greeting uses a clean name and keeps a fallback', () => {
     ),
     'Hello A B'
   );
-  assert.match(buildZaloGreeting({}, {}), /ChiaTeam/);
+  assert.match(buildZaloGreeting({}, {}), /chiateam/);
 });

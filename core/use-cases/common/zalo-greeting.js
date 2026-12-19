@@ -13,7 +13,7 @@ function buildZaloGreeting(actor, env = process.env) {
       : '';
   return configured
     ? configured.replaceAll('{name}', name || 'bạn')
-    : `👋 Chào ${name || 'bạn'}! Đây là bot ChiaTeam.`;
+    : `👋 Chào ${name || 'bạn'}! Đây là bot chiateam.`;
 }
 
 function createZaloGreetingResult(actor, env = process.env) {

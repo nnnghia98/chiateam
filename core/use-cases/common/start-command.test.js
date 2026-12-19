@@ -232,7 +232,7 @@ test('empty visible manifest keeps a useful default greeting and empty-state mes
     commandRules: () => ({}),
   });
   const message = (await router.run(context())).result.messages[0];
-  assert.match(message.text, /^👋 CHIATEAM BOT/);
+  assert.match(message.text, /^👋 chiateam bot/);
   assert.match(message.text, /Hiện chưa có lệnh nào khả dụng\./);
 });
 
@@ -263,7 +263,7 @@ test('compact help never invents quick-start commands from a tiny manifest', asy
     }),
   });
   const message = (await router.run(context())).result.messages[0];
-  assert.match(message.text, /^👋 CHIATEAM BOT/);
+  assert.match(message.text, /^👋 chiateam bot/);
   assert.match(message.text, /\/poll/);
   assert.doesNotMatch(
     message.text,

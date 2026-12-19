@@ -1784,7 +1784,7 @@ test('Telegram runtime routes the complete shared command catalog', async () => 
   }
 
   assert.equal(bot.sentMessages.length, commands.length);
-  assert.match(bot.sentMessages[0].text, /CHIATEAM BOT/);
+  assert.match(bot.sentMessages[0].text, /chiateam bot/);
   assert.match(bot.sentMessages[1].text, /Đăng ký thành công/);
   assert.match(bot.sentMessages[2].text, /Số áo: 10/);
   assert.match(bot.sentMessages[3].text, /HOME thắng đẹp/);

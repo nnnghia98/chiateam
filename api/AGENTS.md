@@ -1,6 +1,6 @@
 # API Agent Guide
 
-This folder is the HTTP API and domain layer for the ChiaTeam bot and the
+This folder is the HTTP API and domain layer for the chiateam bot and the
 separate admin panel web app.
 
 Use **admin panel** for the bot settings and control features, as defined in the
@@ -18,7 +18,7 @@ listening. Default port resolution: `API_PORT` → `UI_API_PORT` → `PORT` → 
 - [index.js](./index.js) starts the API.
 - [management-index.js](./management-index.js) starts the admin panel backend.
 - [zalo-webhook-server.js](./zalo-webhook-server.js) runs the local Zalo webhook
-  wrapper; production uses the Vercel function `api/zalo-webhook.mjs`.
+  wrapper around the handler in [zalo-webhook.mjs](./zalo-webhook.mjs).
 
 ### Database
 

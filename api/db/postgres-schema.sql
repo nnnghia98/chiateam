@@ -1,6 +1,6 @@
 -- Executable PostgreSQL schema for a fresh Supabase project.
 --
--- This schema matches the ChiaTeam API and the required production constraints.
+-- This schema matches the chiateam API and the required production constraints.
 -- Run it once in Supabase Dashboard -> SQL Editor on an empty project.
 -- The API connects with DATABASE_URL as the postgres role, so direct Data API
 -- access for anon/authenticated roles is disabled at the end of this file.

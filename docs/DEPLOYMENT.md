@@ -1,124 +1,68 @@
 # Deployment
 
-Production runs on two hosts:
-
-| Host          | Component               | Runtime                         |
-| ------------- | ----------------------- | ------------------------------- |
-| Vultr VPS     | `chiateam-api`          | systemd, Node.js 22, `yarn api` |
-| Vultr VPS     | `chiateam-bot`          | systemd, Node.js 22, `yarn bot` |
-| Vercel        | `chiateam-zalo-webhook` | `api/zalo-webhook.mjs`          |
-| Separate host | `chiateam-admin`        | Separate admin panel repository |
-
-PostgreSQL may be Supabase or another managed PostgreSQL service. Railway is no
-longer part of the deployment.
+Run the [HTTP API](../api/index.js) and [Telegram bot](../bot/index.js) as
+separate Node.js processes. The bot needs a reachable API and the API needs
+PostgreSQL. Enable the chat webhooks and admin panel only if you use them.
 
 ## Environment ownership
 
-| Setting group                                                          | Owner                                       |
-| ---------------------------------------------------------------------- | ------------------------------------------- |
-| Telegram, Zalo, bot ownership, chat/topic IDs                          | Vultr `.env`, optional admin panel override |
-| `DATABASE_URL`, Supabase keys, payment bank fallback, payment timeouts | Vultr `.env`                                |
-| `INTERNAL_API_AUTH_TOKEN`, `PAYMENT_WEBHOOK_SECRET`                    | Shared secret on Vultr and Vercel           |
-| Zalo webhook secret and `BOT_API_BASE_URL`                             | Vercel project environment                  |
-| `MANAGEMENT_*` database, encryption key, and service tokens            | Deployment host and admin panel backend     |
-| `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, admin app origins            | Separate `chiateam-admin` repository        |
+| Component           | Settings                                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| HTTP API            | `DATABASE_URL`, internal API token, image storage, payment settings and credentials for chat notifications |
+| Telegram bot        | Bot token, admin and topic IDs, API address and internal API token, optional Zalo broadcast credentials    |
+| Zalo webhook        | Zalo credentials, webhook secret, API address and internal API token                                       |
+| Admin panel backend | Settings database, encryption key and management tokens                                                    |
+| Admin panel web app | Login, session and backend connection settings in the separate web app                                     |
 
-Admin-managed and deployment-owned settings are listed in
-[ADMIN_PANEL.md](ADMIN_PANEL.md). Never put real values in documentation.
+Use a single root `.env` for processes sharing one checkout. When running
+processes separately, supply each with the settings it needs. The API and its
+trusted clients share `INTERNAL_API_AUTH_TOKEN`. Only the payment sender and
+the API need `PAYMENT_WEBHOOK_SECRET` for incoming transfers.
 
-## Deploy order
+See [Configuration](CONFIGURATION.md) for environment settings and
+[Admin panel](ADMIN_PANEL.md) for managed startup and service tokens.
 
-1. Back up PostgreSQL.
-2. Apply database changes with `yarn init-db` if the release requires them.
-3. Deploy and restart the API.
-4. Deploy and restart the Telegram bot.
-5. Deploy the Zalo webhook on Vercel.
-6. Run the smoke checks below.
+## Release order
 
-Deploying the API first keeps bot storage and payment routes compatible while
-the bot restarts.
+1. Record the current release and back up PostgreSQL. Verify the backup.
+2. Install dependencies with `yarn install --frozen-lockfile` using Node.js 22
+   and Yarn 1. Follow [Database setup](DATABASE_SETUP.md) for schema changes.
+3. Start or restart the API with `yarn api`. Check `GET /healthz` before
+   updating any clients.
+4. Start or restart the bot with `yarn bot`. Run one polling process per
+   Telegram token.
+5. Update any webhook handlers, then run the smoke checks below.
 
-## Vultr VPS
+The API goes first because new commands may depend on new routes. The scripts
+write to `logs/api.log` and `logs/bot.log`. To check the default local API,
+run `curl -fsS http://127.0.0.1:8787/healthz`.
 
-Use one project checkout and one root `.env` for both services. Node.js 22 and
-Yarn 1 are required.
+## Zalo webhook
 
-### Update and restart
+Route HTTPS requests for `/webhook/zalo` to
+[the webhook handler](../api/zalo-webhook.mjs). Alternatively, run the
+[standalone server](../api/zalo-webhook-server.js) with `yarn zalo-webhook`.
 
-```bash
-cd <project-directory>
-git pull --ff-only
-yarn install --frozen-lockfile
-yarn init-db
-sudo systemctl restart chiateam-api
-sudo systemctl restart chiateam-bot
-```
+- Set `ZALO_BOT_TOKEN` and `ZALO_WEBHOOK_SECRET`. The secret must match the
+  one registered with Zalo.
+- Set `BOT_API_BASE_URL` to the HTTPS address of the HTTP API and
+  `INTERNAL_API_AUTH_TOKEN` to its internal token. Keep this token distinct
+  from the webhook secret.
+- Check `GET /webhook/zalo` for the handler or `GET /health` for the standalone
+  server. Both return JSON with `ok: true`.
+- Stop local Zalo polling before registering the stable callback URL.
+  Follow the [Zalo setup guide](ZALO_ADAPTER.md) to register and verify it.
 
-Restart the API before the bot. Do not run two Telegram polling processes.
+## Rollback
 
-### Service checks
-
-```bash
-sudo systemctl status chiateam-api chiateam-bot
-sudo journalctl -u chiateam-api -n 100 --no-pager
-sudo journalctl -u chiateam-bot -n 100 --no-pager
-curl -fsS http://127.0.0.1:8787/healthz
-```
-
-`yarn api` and `yarn bot` write `logs/api.log` and `logs/bot.log` when started
-through the project scripts.
-
-### Rollback
-
-1. Confirm the previous release commit and whether it needs a database rollback.
-2. Restore the database backup if the release changed data.
-3. Check out the previous known-good commit.
-4. Run `yarn install --frozen-lockfile`.
-5. Restart the API, then the bot.
-6. Confirm `/healthz` and one read-only command such as `/start`.
-
-Do not roll back the database unless the previous release requires it. Keep the
-backup until the new release is verified.
-
-## Vercel Zalo webhook
-
-The Vercel project builds the repository root and exposes
-`api/zalo-webhook.mjs`. `vercel.json` rewrites `/webhook/zalo` to that function.
-It is a separate function from the Vultr API.
-
-### Environment
-
-Set these in the Vercel project for Production:
-
-- `ZALO_BOT_TOKEN`
-- `ZALO_WEBHOOK_SECRET`
-- `BOT_API_BASE_URL` (`https://<api-host>`)
-- `INTERNAL_API_AUTH_TOKEN`
-- Optional: `TYPESAFE_API_KEY`, `TYPESAFE_MODEL`, `ZALO_JEV_ENABLED`
-
-The webhook secret must match the secret registered with Zalo. The internal API
-token must match the Vultr API. Do not reuse one secret for both.
-
-### Deploy
-
-Deploy through the Vercel dashboard or the project’s normal Git integration.
-After deployment:
-
-```bash
-curl -fsS https://<webhook-host>/webhook/zalo
-```
-
-The expected response is JSON with `ok: true` and `service: "zalo-webhook"`.
-Register the stable production URL with `yarn zalo:webhook:set`; never register a
-preview URL. Polling and webhook delivery cannot run at the same time.
-
-### Rollback
-
-Promote the previous Vercel deployment, then confirm:
-
-- the production URL still responds;
-- one Zalo private message receives a reply;
-- `/subscribe` and `/unsubscribe` behave correctly.
+1. Confirm that the previous release can read the current schema. Restore the
+   backup only if required, accounting for writes since the backup.
+2. Restore the previous release and run `yarn install --frozen-lockfile`.
+3. Restart the API, check `/healthz`, then restart the bot.
+4. Restore affected webhook handlers at their existing URLs. Verify the health
+   responses and a private `/start` reply. If subscription handling changed,
+   test `/subscribe` and `/unsubscribe` with a test account.
+5. Repeat the smoke checks. Keep the backup until the release is verified.
 
 ## Database backup
 
@@ -136,14 +80,13 @@ See [DATABASE_SETUP.md](DATABASE_SETUP.md).
 2. Telegram `/start` returns the current help and menu.
 3. Read-only `/bench`, `/team`, and `/thanhtoan` return current data.
 4. A Zalo private `/start` receives a reply.
-5. If payments changed, request one test QR and send one synthetic webhook with
-   a placeholder memo.
+5. If payments changed, test a QR and a synthetic transfer in an isolated
+   environment with test accounts.
 6. Check the API and bot logs for startup errors, authentication failures, or
    repeated reconnect loops.
 
 ## Notes
 
-- Keep the Vultr API behind HTTPS before configuring the Vercel webhook.
-- Keep the admin panel web app on its own repository and environment.
-- Messenger webhook code is a local MVP and is not part of this deployment.
+- Keep the admin panel web app in its own repository and environment.
+- The Messenger webhook is a local prototype.
 - Do not add hostnames, tokens, account numbers, or personal data to this file.

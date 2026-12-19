@@ -5,9 +5,8 @@
 - Check the root `.env` and `DATABASE_URL`; run `yarn init-db` if needed.
 - Confirm `INTERNAL_API_AUTH_TOKEN` is private in production. The API refuses to
   start with a missing or public example value.
-- On the VPS check `systemctl status chiateam-api chiateam-bot` and read
-  `journalctl -u chiateam-api` or `journalctl -u chiateam-bot`.
-- Do not start a second Telegram polling process while the systemd service runs.
+- Check the API and bot process logs. Run only one Telegram polling process
+  per bot token.
 - `yarn api` and `yarn bot` append to `logs/api.log` and `logs/bot.log`.
 
 ## State or votes look wrong
@@ -21,29 +20,27 @@
 
 ## Zalo messages are not delivered
 
-- Production uses the Vercel `chiateam-zalo-webhook` function; the Vultr bot
-  process does not receive Zalo events directly.
+- Check the Zalo webhook or poller. The Telegram bot handles outbound
+  broadcasts separately.
 - Webhook and long polling cannot run at the same time. For local polling,
   remove the webhook with `yarn zalo:webhook:delete`, then run `yarn zalo`.
 - Check `yarn zalo:webhook:info`, the HTTPS URL, and `ZALO_WEBHOOK_SECRET`.
-- Confirm the Vercel webhook can reach `BOT_API_BASE_URL` and that
-  `INTERNAL_API_AUTH_TOKEN` matches the Vultr API.
+- Confirm the webhook can reach `BOT_API_BASE_URL` and that
+  `INTERNAL_API_AUTH_TOKEN` matches the API.
 - A 401 from the broadcast preflight means Zalo rejected `ZALO_BOT_TOKEN` on the
-  Telegram bot service. Use the working token; the Vercel token alone does not
-  configure Telegram-side broadcasts.
+  Telegram bot service. Configure that service as well as the Zalo webhook.
 - Each recipient must send `/subscribe` in a private Zalo chat. Check
   `/zalosay status DRAFT_ID` after partial failures; do not resend the whole
   announcement blindly.
 
 ## Zalo `/qr` sends no photo
 
-- `/qr` returns only the requesting user's own QR. If the user is not linked,
-  expect a clean not-found message.
-- `SUPABASE_QR_STORAGE_BUCKET` must be private. If the bucket is public,
-  unavailable, or the service role cannot sign, the API returns no photo and
-  Zalo falls back to text payment details.
-- Verify `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` on the Vultr API. The
-  bucket can be created automatically only when the service role permits it.
+- If `/qr` shows the unpaid roster, select a player with `/qr <number>` or
+  `/qr <name>` in the private chat.
+- Keep the QR bucket private. If the bucket is public, unavailable or the
+  API cannot sign a link, Zalo falls back to text payment details.
+- Check the [storage URL and service key](../.env.example) on the API. The
+  key needs permission to create the bucket if it does not already exist.
 - Confirm the QR is still within its 5-minute signed-URL lifetime. Generate a
   fresh `/qr` after expiry.
 - Check that the session is current, the player is unpaid, and the bank account

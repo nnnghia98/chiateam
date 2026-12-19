@@ -1,11 +1,11 @@
 # Telegram match QR and incoming payment webhook
 
-This guide documents the live match-fee QR flow and incoming bank webhook used
-by the Telegram bot, Zalo webhook, and TPBank iOS Shortcut.
+The HTTP API generates match-fee QR codes for Telegram and Zalo. An incoming
+webhook delivers transfer notifications for payment matching.
 
 All examples use placeholders. Never put real bot tokens, webhook secrets,
-bank account numbers, account-holder names, Tailscale hosts, local IPs or Vultr
-addresses in this file, source code, screenshots or shared shortcuts.
+bank details or private server addresses in this file, source code, screenshots
+or shared shortcuts.
 
 ## Overview
 
@@ -23,7 +23,7 @@ The flow connects four pieces:
    direct confirmation.
 
 The QR image is generated on the API host with the `qrcode` package. Telegram
-receives a PNG buffer directly. Zalo photos use a private Supabase bucket and a
+receives a PNG buffer directly. Zalo photos use a private storage bucket and a
 short-lived signed URL (default 5 minutes), never a persistent public QR URL.
 Objects under the same player prefix are pruned only after a replacement is
 signed and only once they are past their signed-URL lifetime plus an upload and
@@ -206,20 +206,23 @@ This prevents a memo that only says `chuyen tien` from crediting a player named
 Keep secrets and host configuration in the root `.env` on the host. The
 `.env.example` file contains empty placeholders only.
 
-| Variable                      | Required                     | Purpose                                                                                                              |
-| ----------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `PAYMENT_WEBHOOK_SECRET`      | Yes for the incoming webhook | Shared secret accepted as `X-Webhook-Secret` or `Authorization: Bearer`. Empty means `503 WEBHOOK_NOT_CONFIGURED`.   |
-| `PAYMENT_BANK_BIN`            | Fallback only                | Six-digit bank BIN, for example `970423` for TPBank. Used only when `payment_accounts` has no active row.            |
-| `PAYMENT_ACCOUNT_NUMBER`      | Fallback only                | 1 to 19 letters or digits. Used only when no active database account exists.                                         |
-| `PAYMENT_ACCOUNT_NAME`        | Fallback only                | Account-holder name for the QR and card. Use a placeholder in shared docs.                                           |
-| `TELEGRAM_BOT_TOKEN`          | API host                     | Allows the API process to send payment notices and checklist edits directly.                                         |
-| `CHAT_ID`                     | Telegram setup               | Legacy destination chat for payment announcements when a session has no chat ID.                                     |
-| `ANNOUNCEMENT_THREAD_ID`      | Telegram setup               | Legacy announcement topic. Leave empty for a non-forum group or the General topic.                                   |
-| `PAYMENT_TELEGRAM_TIMEOUT_MS` | Optional                     | Telegram request timeout in milliseconds. Default `5000`; `15000` is a practical value for higher-latency networks.  |
-| `TELEGRAM_CHANNEL_ROUTING`    | Optional                     | Explicit JSON routing. When present, automatic non-thread retry is disabled.                                         |
-| `ZALO_BOT_TOKEN`              | Optional for payment DMs     | Enables Zalo payment confirmation DMs. Empty disables Zalo DMs only; Telegram still works.                           |
-| `PAYMENT_ZALO_TIMEOUT_MS`     | Optional                     | Zalo direct-message timeout in milliseconds. Default `5000`.                                                         |
-| `SUPABASE_QR_STORAGE_BUCKET`  | Optional for Zalo QR photos  | Private bucket for signed QR objects. Default `vietqr-payments`; created on demand when the service-role key allows. |
+| Variable                      | Required                     | Purpose                                                                                                             |
+| ----------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `PAYMENT_WEBHOOK_SECRET`      | Yes for the incoming webhook | Shared secret accepted as `X-Webhook-Secret` or `Authorization: Bearer`. Empty means `503 WEBHOOK_NOT_CONFIGURED`.  |
+| `PAYMENT_BANK_BIN`            | Fallback only                | Six-digit bank BIN, for example `970423` for TPBank. Used only when `payment_accounts` has no active row.           |
+| `PAYMENT_ACCOUNT_NUMBER`      | Fallback only                | 1 to 19 letters or digits. Used only when no active database account exists.                                        |
+| `PAYMENT_ACCOUNT_NAME`        | Fallback only                | Account-holder name for the QR and card. Use a placeholder in shared docs.                                          |
+| `TELEGRAM_BOT_TOKEN`          | API host                     | Allows the API process to send payment notices and checklist edits directly.                                        |
+| `CHAT_ID`                     | Telegram setup               | Legacy destination chat for payment announcements when a session has no chat ID.                                    |
+| `ANNOUNCEMENT_THREAD_ID`      | Telegram setup               | Legacy announcement topic. Leave empty for a non-forum group or the General topic.                                  |
+| `PAYMENT_TELEGRAM_TIMEOUT_MS` | Optional                     | Telegram request timeout in milliseconds. Default `5000`; `15000` is a practical value for higher-latency networks. |
+| `TELEGRAM_CHANNEL_ROUTING`    | Optional                     | Explicit JSON routing. When present, automatic non-thread retry is disabled.                                        |
+| `ZALO_BOT_TOKEN`              | Optional for payment DMs     | Enables Zalo payment confirmation DMs. Empty disables Zalo DMs only; Telegram still works.                          |
+| `PAYMENT_ZALO_TIMEOUT_MS`     | Optional                     | Zalo direct-message timeout in milliseconds. Default `5000`.                                                        |
+
+For Zalo QR photos, set the [private storage bucket](../.env.example) on the
+API. It defaults to `vietqr-payments`. The API creates the bucket on demand
+when the service key permits it.
 
 The active row in the `payment_accounts` PostgreSQL table is always preferred
 over the three bank fallback variables. There is no public payment-account API:
@@ -382,27 +385,27 @@ Shortcuts that repeat a notification with a new local identifier. Keep
 
 ### Zalo `/qr`
 
-A Zalo user can send `/qr` in a private chat with the bot. The command passes
-the real Zalo `user_id` and display name to the API. The API will only resolve
-a QR for that same Zalo identity: it never accepts a player key or another
-user's name from the request. The result is one of:
+In a private chat, `/qr` uses the sender's Zalo ID to find a player in the
+current payment session. An ID match can also link a registered player for
+future sessions. The API never guesses the sender's identity from a display
+name.
 
-- the user's QR photo with caption and transfer note;
-- text payment details when Supabase image hosting is unavailable or the
-  upload fails;
-- a clean already-paid notice;
-- a no-roster or ambiguous-name notice that does not reveal other players;
-- a clear fees, three-team, stale-session or bank-configuration notice.
+If the account has no match, the bot lists unpaid players with their roster
+numbers. Use `/qr <number>` or `/qr <name>` to select a player. If several
+names match, the bot lists their numbers. Explicit selection leaves account
+links unchanged.
 
-When photo hosting is configured, the existing Zalo image storage bucket
-uploads the same local 512x512 PNG. The API returns `photoUrl` alongside
+The bot tells the player if they have already paid or the session needs an
+update. For an outstanding balance, the API generates a 512×512 PNG and
+signs a temporary link to the image in the private QR bucket.
+
+The API returns `photoUrl` alongside
 `caption`, `note`, `amount`, `bank` and `player`. If the upload fails, it
 returns the same metadata with `photoUrl: null`, and the Zalo adapter sends
 the caption as text. The adapter only sends an HTTPS photo URL; invalid or
 failed photo delivery falls back to the text caption.
 
-`/qr` is private-chat only. It appears in the Zalo `/start` help and is
-available to players without admin rights.
+Players can find `/qr` in the Zalo `/start` help.
 
 ### Zalo payment confirmation DM
 
@@ -562,9 +565,6 @@ the manual test shortcut after verification.
 
 ## Deployment checklist
 
-Use this order when deploying to Vultr or another host. The example host is a
-placeholder.
-
 ### Before deploy
 
 1. Back up the PostgreSQL database.
@@ -580,7 +580,7 @@ placeholder.
 
 ### Deploy and restart
 
-See [DEPLOYMENT.md](DEPLOYMENT.md) for the Vultr and Vercel rollout order.
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the service rollout order.
 
 1. Deploy the API before the bot. The API needs the new webhook route, QR
    service and payment tables.

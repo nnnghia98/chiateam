@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "ChiaTeam Match Media API",
+    "name": "chiateam Match Media API",
     "description": "Postman collection only for match YouTube sources and timeline highlights.\n\nSetup:\n1. Set `baseUrl` to the deployed API URL.\n2. Set `matchId` to the numeric match ID.\n\nAuthentication:\n- All endpoints in this collection are public and do not require admin headers or an API token.\n- Do not send `createdBy` in the JSON body. The server ignores it.\n\nVideo synchronization: `video time = match timeline time + offsetSeconds`.\n\nError body: `{ \"error\": \"MACHINE_READABLE_CODE\", \"message\": \"Optional message\" }`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },

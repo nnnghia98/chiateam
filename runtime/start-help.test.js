@@ -86,7 +86,7 @@ test('Telegram /start renders source thread help once, with keyboard and managed
       .flat()
       .some(button => button.text === '🗳️ Bình chọn')
   );
-  assert.match(sent[0].text, /\*👋 CHIATEAM BOT\*/);
+  assert.match(sent[0].text, /\*👋 chiateam bot\*/);
   assert.match(sent[0].text, /BẮT ĐẦU NHANH/);
   assert.doesNotMatch(sent[0].text, /\/bench/);
   assert.doesNotMatch(sent[0].text, /\/manifests/);

@@ -78,7 +78,7 @@ test('Zalo webhook application routes without polling listeners', async () => {
     { statusCode: 200, body: { ok: true } }
   );
   assert.equal(client.messages.length, 1);
-  assert.match(client.messages[0].text, /Hướng dẫn ChiaTeam/);
+  assert.match(client.messages[0].text, /Hướng dẫn chiateam/);
   assert.deepEqual(profiles, [
     {
       userId: 'user-1',

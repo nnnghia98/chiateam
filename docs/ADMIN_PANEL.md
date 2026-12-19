@@ -12,14 +12,14 @@ web app.
 
 ## Services
 
-| Service             | Command                       | Required startup settings                                                                                 |
-| ------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Admin panel backend | `yarn admin`                  | `MANAGEMENT_DATABASE_URL`, `MANAGEMENT_ENCRYPTION_KEY`, `MANAGEMENT_ADMIN_TOKEN`, all five service tokens |
-| Data API            | `yarn api`                    | `MANAGEMENT_BOOTSTRAP=true`, the same `MANAGEMENT_DATABASE_URL` and encryption key                        |
-| Telegram bot        | `yarn bot`                    | `MANAGEMENT_BOOTSTRAP=true`, `MANAGEMENT_API_URL`, `MANAGEMENT_TELEGRAM_TOKEN`                            |
-| Zalo polling        | `yarn zalo`                   | `MANAGEMENT_BOOTSTRAP=true`, `MANAGEMENT_API_URL`, `MANAGEMENT_ZALO_POLLING_TOKEN`                        |
-| Zalo webhook        | `yarn zalo-webhook` or Vercel | `MANAGEMENT_BOOTSTRAP=true`, `MANAGEMENT_API_URL`, `MANAGEMENT_ZALO_WEBHOOK_TOKEN`                        |
-| Admin panel web app | Its own repository            | `MANAGEMENT_API_URL`, `MANAGEMENT_ADMIN_TOKEN`, `MANAGEMENT_ADMIN_SERVICE_TOKEN`, allowed origins         |
+| Service             | Command                                       | Required startup settings                                                                                 |
+| ------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Admin panel backend | `yarn admin`                                  | `MANAGEMENT_DATABASE_URL`, `MANAGEMENT_ENCRYPTION_KEY`, `MANAGEMENT_ADMIN_TOKEN`, all five service tokens |
+| Data API            | `yarn api`                                    | `MANAGEMENT_BOOTSTRAP=true`, the same `MANAGEMENT_DATABASE_URL` and encryption key                        |
+| Telegram bot        | `yarn bot`                                    | `MANAGEMENT_BOOTSTRAP=true`, `MANAGEMENT_API_URL`, `MANAGEMENT_TELEGRAM_TOKEN`                            |
+| Zalo polling        | `yarn zalo`                                   | `MANAGEMENT_BOOTSTRAP=true`, `MANAGEMENT_API_URL`, `MANAGEMENT_ZALO_POLLING_TOKEN`                        |
+| Zalo webhook        | `yarn zalo-webhook` or `api/zalo-webhook.mjs` | `MANAGEMENT_BOOTSTRAP=true`, `MANAGEMENT_API_URL`, `MANAGEMENT_ZALO_WEBHOOK_TOKEN`                        |
+| Admin panel web app | Its own repository                            | `MANAGEMENT_API_URL`, `MANAGEMENT_ADMIN_TOKEN`, `MANAGEMENT_ADMIN_SERVICE_TOKEN`, allowed origins         |
 
 Use a separate random value for every management token. Reused tokens are
 rejected. Never expose these tokens through browser environment variables.
@@ -45,13 +45,13 @@ The full service-token set is `MANAGEMENT_API_TOKEN`,
 The admin panel manages these groups. The exact catalog is in
 `api/management/catalog.js`; the web app is the source of the current values.
 
-| Group          | Settings                                                                                                                                                                                                                                                                                 |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Telegram       | `TELEGRAM_BOT_TOKEN`, `BOT_OWNER_ID`, `BOT_ADMIN_IDS`, `CHAT_ID`, `DEFAULT_THREAD_ID`, `MAIN_THREAD_ID`, `ANNOUNCEMENT_THREAD_ID`, `VIP_THREAD_ID`, `STATISTICS_THREAD_ID`, `TELEGRAM_CHANNEL_ROUTING`, `TELEGRAM_COMMAND_RULES`, `BOT_COMMAND_PREFIX`, `TELEGRAM_API_URL`               |
-| Zalo           | `ZALO_BOT_TOKEN`, `ZALO_BOT_OWNER_ID`, `ZALO_BOT_ADMIN_IDS`, `ZALO_MODE`, `ZALO_WEBHOOK_URL`, `ZALO_WEBHOOK_SECRET`, `ZALO_GREETING_ENABLED`, `ZALO_GREETING_TEXT`, `ZALO_COMMAND_RULES`, `ZALO_API_URL`                                                                                 |
-| Shared runtime | `INTERNAL_API_AUTH_TOKEN`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `SUPABASE_ZALO_STORAGE_BUCKET`, `GEMINI_API_KEY`, `MAINTENANCE_MODE`, `MAINTENANCE_UNTIL`, `DEBUG_LOGGING`, `NODE_ENV`, `ADMIN_UI_URL`, `WEB_UI_URL`, `ADMIN_API_URL` |
-| Management     | `MANAGEMENT_DATABASE_URL`, `MANAGEMENT_ENCRYPTION_KEY`, the six management tokens, `MANAGEMENT_API_URL`, `MANAGEMENT_PORT`, `MANAGEMENT_ALLOWED_ORIGINS`, `MANAGEMENT_ALLOWED_DATABASE_HOSTS`, `MANAGEMENT_BOOTSTRAP`, `BOT_CONTROLS_LEGACY_API`                                         |
-| Service ports  | `API_PORT`, `UI_API_PORT`, `PORT`, `ZALO_WEBHOOK_PORT`                                                                                                                                                                                                                                   |
+| Group          | Settings                                                                                                                                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Telegram       | `TELEGRAM_BOT_TOKEN`, `BOT_OWNER_ID`, `BOT_ADMIN_IDS`, `CHAT_ID`, `DEFAULT_THREAD_ID`, `MAIN_THREAD_ID`, `ANNOUNCEMENT_THREAD_ID`, `VIP_THREAD_ID`, `STATISTICS_THREAD_ID`, `TELEGRAM_CHANNEL_ROUTING`, `TELEGRAM_COMMAND_RULES`, `BOT_COMMAND_PREFIX`, `TELEGRAM_API_URL` |
+| Zalo           | `ZALO_BOT_TOKEN`, `ZALO_BOT_OWNER_ID`, `ZALO_BOT_ADMIN_IDS`, `ZALO_MODE`, `ZALO_WEBHOOK_URL`, `ZALO_WEBHOOK_SECRET`, `ZALO_GREETING_ENABLED`, `ZALO_GREETING_TEXT`, `ZALO_COMMAND_RULES`, `ZALO_API_URL`                                                                   |
+| Shared runtime | `INTERNAL_API_AUTH_TOKEN`, `DATABASE_URL`, [Image storage](../.env.example) URL, service key, avatar and announcement buckets, `GEMINI_API_KEY`, `MAINTENANCE_MODE`, `MAINTENANCE_UNTIL`, `DEBUG_LOGGING`, `NODE_ENV`, `ADMIN_UI_URL`, `WEB_UI_URL`, `ADMIN_API_URL`       |
+| Management     | `MANAGEMENT_DATABASE_URL`, `MANAGEMENT_ENCRYPTION_KEY`, the six management tokens, `MANAGEMENT_API_URL`, `MANAGEMENT_PORT`, `MANAGEMENT_ALLOWED_ORIGINS`, `MANAGEMENT_ALLOWED_DATABASE_HOSTS`, `MANAGEMENT_BOOTSTRAP`, `BOT_CONTROLS_LEGACY_API`                           |
+| Service ports  | `API_PORT`, `UI_API_PORT`, `PORT`, `ZALO_WEBHOOK_PORT`                                                                                                                                                                                                                     |
 
 Some management values are bootstrap values. Changing them from the panel can
 lock the backend out of its own store. Keep the encryption key outside the
@@ -65,14 +65,14 @@ the admin panel:
 | Area                         | Settings                                                                                                                                                   |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Payment fallback and webhook | `PAYMENT_WEBHOOK_SECRET`, `PAYMENT_BANK_BIN`, `PAYMENT_ACCOUNT_NUMBER`, `PAYMENT_ACCOUNT_NAME`, `PAYMENT_TELEGRAM_TIMEOUT_MS`, `PAYMENT_ZALO_TIMEOUT_MS`   |
-| Private QR storage           | `SUPABASE_QR_STORAGE_BUCKET`                                                                                                                               |
+| Private QR storage           | [Private QR bucket name](../.env.example)                                                                                                                  |
 | Natural-language actions     | `TYPESAFE_API_KEY`, `TYPESAFE_MODEL`, `TELEGRAM_JEV_ENABLED`, `TELEGRAM_JEV_SANDBOX`, `ZALO_JEV_ENABLED`                                                   |
 | Bot-controls client          | `BOT_CONTROLS_TIMEOUT_MS`                                                                                                                                  |
 | Messenger MVP                | `MESSENGER_PAGE_ID`, `MESSENGER_PAGE_ACCESS_TOKEN`, `MESSENGER_APP_SECRET`, `MESSENGER_VERIFY_TOKEN`, `MESSENGER_GRAPH_API_VERSION`, `MESSENGER_ADMIN_IDS` |
 
 Payment values are deployment-owned because they are bank and webhook
-credentials. `SUPABASE_QR_STORAGE_BUCKET` is deployment-owned because the bucket
-must stay private. TypeSafe and Jev values are deployment-owned so an admin
+credentials. The API environment controls the private QR bucket so its
+access stays separate from public images. TypeSafe and Jev values are deployment-owned so an admin
 panel outage cannot disable natural-language handling unexpectedly.
 
 ## Save, test, apply

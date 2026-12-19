@@ -11,7 +11,7 @@ router lives in `api/routes/server.js`.
 | Internal viewer     | `x-internal-api-auth: <token>`, `x-admin-role: viewer`           | Read settings, full bot state, full player rows |
 | Internal admin      | `x-internal-api-auth: <token>`, `x-admin-role: admin`            | Mutations and payment/admin operations          |
 | Trusted bot service | `x-internal-api-auth: <token>` with no role                      | Bot-controls runtime check, full player reads   |
-| Payment webhook     | `X-Webhook-Secret: <secret>` or `Authorization: Bearer <secret>` | TPBank transfer webhook                         |
+| Payment webhook     | `X-Webhook-Secret: <secret>` or `Authorization: Bearer <secret>` | Incoming bank transfers                         |
 | Management admin    | `x-management-admin-auth: <token>`                               | Admin panel backend snapshot and operations     |
 | Management service  | `x-management-auth: <service-token>`                             | Runtime lease/report calls                      |
 

@@ -1,5 +1,4 @@
-# Keep only the webhook entries from the API directory. Shared source stays
-# available so Vercel file tracing can follow new local dependencies.
+# Include webhook entries and their shared dependencies.
 !/api
 /api/*
 !/api/zalo-webhook.mjs

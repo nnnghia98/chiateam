@@ -257,7 +257,7 @@ bot-token.txt node_modules/
 
 .DS_Store
 
-# Web UI — deployed separately to Vercel
+# The web app runs separately.
 web/
 
 # Docs — not needed in container

@@ -22,15 +22,16 @@
 - `docs/` holds the baseline guides. Start with `docs/ARCHITECTURE.md`,
   `docs/DEPLOYMENT.md`, `docs/API.md`, and `docs/BOT_COMMANDS.md`.
 
-## Current Deployment
+## System design
 
-- Vultr VPS runs systemd services `chiateam-bot` (Telegram polling) and
-  `chiateam-api` (HTTP API and payment webhook).
-- Vercel runs `chiateam-zalo-webhook` from `api/zalo-webhook.mjs`.
-- PostgreSQL or Supabase stores all persistent state. There is no JSON storage.
-- The admin panel web app is a separate `chiateam-admin` repository. The admin
-  panel backend is `api/management-index.js` (`yarn admin`).
-- Messenger is an undeployed local MVP. Railway is retired.
+- Keep the README focused on system design. Describe services by role throughout
+  the docs and examples. Keep hosting providers and private infrastructure out.
+- The Telegram bot polls for updates. The HTTP API handles match data and
+  incoming payments. The Zalo webhook runs from `api/zalo-webhook.mjs`.
+- PostgreSQL stores bot state. There is no file fallback.
+- The admin panel web app lives in a separate repository. The admin panel
+  backend is `api/management-index.js` (`yarn admin`).
+- Messenger is a local prototype.
 
 ## Baseline Docs
 
@@ -43,8 +44,8 @@
   `docs/MESSENGER_ADAPTER.md`, `docs/TELEGRAM_JEV.md`,
   `docs/ADAPTER_DEVELOPMENT.md`.
 - Folder guides: `api/AGENTS.md` and `bot/AGENTS.md`.
-- Keep this map and the README documentation index current when adding or
-  removing a doc.
+- Keep this map and the [guide index](docs/ARCHITECTURE.md#guides) current
+  when adding or removing a doc.
 
 ## Verification
 
@@ -78,6 +79,7 @@ matching baseline doc in the same change.
 
 ## Product Name
 
+- Write the product name as **chiateam** in all product text and documentation.
 - Use **admin panel** as the name for the bot settings and control features in this project.
 - Use this name in replies, UI text, documentation, and new agent instructions.
 - Call the service that handles these settings the **admin panel backend** (the server that handles admin panel requests). Call the Next.js app the **admin panel web app** when the two need to be distinguished.

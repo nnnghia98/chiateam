@@ -18,12 +18,11 @@ logs still run.
 Without Jev, this listener also replies during maintenance mode. With Jev
 enabled, it only logs mentions; the Telegram adapter owns greetings and actions.
 
-## ChiaTeam text actions with Jev
+## chiateam text actions with Jev
 
 Set `TYPESAFE_API_KEY` in the root `.env` to enable TypeSafe Jev for Telegram.
 `TYPESAFE_MODEL` defaults to `jev-latest`. Set `TELEGRAM_JEV_ENABLED=false` to
-disable it. These settings stay in the host environment on Vercel/Vultr and are
-never committed to source.
+disable it. Keep these settings in the bot environment and out of source control.
 The same key can enable natural Zalo poll replies when `ZALO_JEV_ENABLED` is not
 `false`; see [the Zalo adapter guide](ZALO_ADAPTER.md).
 Keep the key private.
@@ -40,7 +39,7 @@ The exact word `vote` records the sender as coming alone through a fixed code
 rule, after removing the bot mention. This does not need an AI call. Longer
 requests use Jev and require a clear match.
 
-Other requests, such as currency rates, get a fixed ChiaTeam-only reply.
+Other requests, such as currency rates, get a fixed chiateam-only reply.
 Unclear requests, requests for another person, guest counts, and low-confidence
 answers show the menu. Jev cannot run admin changes or `zalosay` broadcasts.
 Existing menu buttons, slash commands, and pending input flows keep working.
@@ -66,7 +65,7 @@ Restart the bot after updating the code.
 
 ## Jev action logs
 
-Set `TELEGRAM_JEV_SANDBOX=true` locally or on the Vercel/Vultr bot service to log
+Set `TELEGRAM_JEV_SANDBOX=true` in the bot environment to log
 Jev's chosen action, mapped command, and probability in readable language.
 Tagged group messages and private text messages go through Jev before running
 one of the six actions: `/vote 1`, `/vote 0`, `/vote`, `/dempoll` (`/demvote` alias), `/bench`, `/team`.
@@ -76,6 +75,5 @@ cooldown, permission checks, and current-vote checks apply before execution.
 Typed slash commands and menu buttons still work normally.
 The bot uses one Jev request per accepted message, including when logs are enabled.
 Logs include message text, but never the API key. `TYPESAFE_API_KEY` is required;
-`TYPESAFE_MODEL` defaults to `jev-latest`. Restart the local bot or deploy
-Vercel/Vultr changes to load this behavior. Set `TELEGRAM_JEV_SANDBOX=false` to
-disable logs while keeping Jev action routing enabled.
+`TYPESAFE_MODEL` defaults to `jev-latest`. Restart the bot to load changes. Set
+`TELEGRAM_JEV_SANDBOX=false` to disable logs while keeping Jev actions enabled.

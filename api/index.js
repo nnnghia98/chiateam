@@ -49,7 +49,7 @@ function installProcessCrashLogging() {
 installProcessCrashLogging();
 
 // Log environment information
-console.log('🚀 Starting ChiaTeam API Server...');
+console.log('🚀 Starting chiateam API Server...');
 console.log('');
 
 const uiApi = createUiApiServer({

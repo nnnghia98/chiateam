@@ -60,7 +60,7 @@ INTERNAL_API_AUTH_TOKEN=...
 
 Put Messenger credentials under `BOT` in the root `.env`. Put the shared API
 address and token under `API`. Set the public callback URL, such as
-`https://your-vercel-project.vercel.app/webhook/messenger`, directly in Meta
+`https://hooks.example.com/webhook/messenger`, directly in Meta
 settings. The runtime does not read a `MESSENGER_WEBHOOK_URL` variable.
 
 The example uses Graph API `v26.0`, the current Meta release on 2026-09-02.
@@ -70,7 +70,7 @@ admin commands; the MVP does not expose any.
 
 ## Webhook Behavior
 
-The Vercel function exposes one URL:
+The [webhook handler](../api/messenger-webhook.mjs) handles both methods on one path.
 
 ```text
 GET  /webhook/messenger
@@ -94,11 +94,11 @@ that ID as the voter name.
 ## Deploy and Connect
 
 1. Keep the existing API deployed and healthy.
-2. Add all required Messenger, API URL, and internal API token variables to the
-   Vercel project in Preview and Production.
-3. Deploy a Preview and verify the callback URL with its matching verify token.
+2. Configure the Messenger credentials, API URL and internal API token in
+   each webhook environment.
+3. Verify the test callback URL with its matching token.
 4. In the Meta app, subscribe the Page to the `messages` webhook field.
-5. Deploy Production and set its stable URL as the callback.
+5. Set the stable HTTPS URL as the callback when the webhook is ready.
 6. Send the live checks below from a Page conversation.
 
 Do not start a local polling process. Messenger delivery is webhook-only.

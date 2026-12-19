@@ -126,7 +126,7 @@ test(
         assert.equal(calls.length, 0);
         await receive(app, first);
         assert.equal(calls.length, 1);
-        assert.match(calls[0].text, /^👋 Chào Nghĩa! Đây là bot ChiaTeam/);
+        assert.match(calls[0].text, /^👋 Chào Nghĩa! Đây là bot chiateam/);
         assert.match(
           calls[0].text,
           /\/subscribe.*\n\/poll.*\n\/team.*\n\/start/

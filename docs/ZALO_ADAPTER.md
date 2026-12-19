@@ -1,8 +1,7 @@
 # Zalo Adapter
 
-Status: production uses the Vercel `chiateam-zalo-webhook` function, which
-calls the Vultr API. Local polling is a development option only. The command
-list below is the current supported Zalo surface.
+The Zalo adapter accepts webhook events and calls the shared HTTP API.
+For local development it can poll for messages instead.
 
 The Zalo adapter currently reuses the shared football core for:
 
@@ -20,8 +19,9 @@ The Zalo adapter currently reuses the shared football core for:
 ```
 
 Only `/vote` changes football state. `/subscribe` and `/unsubscribe` store
-announcement preferences separately. `/qr` returns only the requesting user's
-own payment QR; see [the payment guide](PAYMENT_QR_AND_WEBHOOK.md). Zalo
+announcement preferences separately. In private chat, `/qr` looks up the
+sender's account. A player can also choose a roster entry by number or name.
+See [the payment guide](PAYMENT_QR_AND_WEBHOOK.md). Zalo
 `/zalosay` sends its text to the current conversation. Telegram `/zalosay`
 previews and confirms a broadcast to opted-in Zalo subscribers, not the single
 owner chat. See [broadcast setup and recovery](ZALO_BROADCAST.md). Other
@@ -160,9 +160,9 @@ for development.
 - [getUpdates](https://docs.zaloplatforms.com/docs/BOT/apis/getUpdates)
 - [sendMessage](https://docs.zaloplatforms.com/docs/BOT/apis/sendMessage)
 
-## Production Webhook on Vercel
+## Webhook delivery
 
-The Vercel project contains one Node.js function:
+Route these requests to [the webhook handler](../api/zalo-webhook.mjs).
 
 ```text
 POST /webhook/zalo
@@ -173,20 +173,18 @@ GET  /webhook/zalo
 existing API, runs the shared command, and then completes the claim. `GET` is a
 small health response.
 
-The existing API remains the only PostgreSQL writer. Its authenticated
+The API records incoming events in PostgreSQL. Its authenticated
 `/api/webhook-events/*` routes store short processing leases and completed
-message IDs in `webhook_events`. This prevents two Vercel instances from
+message IDs in `webhook_events`. This prevents two webhook instances from
 processing the same vote. A failed command releases its claim so Zalo can retry.
 
-The root `.vercelignore` keeps only the webhook entries from the API directory
-and leaves shared source trees available. Vercel's file tracing selects the
-files that each function uses, so new helpers in those trees do not need a new
-per-file ignore rule. It excludes the existing long-running API server and
-local env files.
+Keep the shared runtime and its dependencies available to the handler. Exclude
+local environment files. The standalone server (`yarn zalo-webhook`) accepts
+the same POST path and serves its health check at `GET /health`.
 
-### Vercel Environment
+### Webhook environment
 
-Set these values in both Preview and Production:
+Configure the following values for the webhook.
 
 ```dotenv
 ZALO_BOT_TOKEN=...
@@ -203,25 +201,21 @@ Add `TYPESAFE_API_KEY` (and optionally `TYPESAFE_MODEL` or
 `ZALO_JEV_ENABLED=false`) to enable or tune natural-language poll replies.
 Leave the key empty to disable them.
 
-Use the Node.js runtime. In the Vercel project settings, choose a function
-region close to the existing API and PostgreSQL region.
+### Registration
 
-### Safe Deployment Order
-
-1. Deploy the API changes first. The API creates `webhook_events` when it is
-   first needed; `yarn init-db` also creates it.
-2. Import this repository as a separate Vercel project. Use the repository root
-   and the **Other** framework preset.
-3. Add the required Vercel environment variables, plus the optional Jev values
-   when natural-language poll replies should be enabled.
-4. Deploy a Preview and open `/webhook/zalo`. It must return
-   `{"ok":true,"service":"zalo-webhook"}`.
-5. Test the Preview, then deploy Production. Do not register a changing Preview
-   URL with Zalo.
-6. Put the stable production URL in the local environment's `.env`:
+1. Deploy the API first. It creates `webhook_events` when first needed.
+   `yarn init-db` also creates this table.
+2. Configure the webhook environment, including the optional text classifier
+   if you want natural-language replies.
+3. Expose `POST /webhook/zalo` over HTTPS at a stable URL.
+4. Verify the health response. The handler returns
+   `{"ok":true,"service":"zalo-webhook"}` and the standalone server returns
+   `{"ok":true}`.
+5. Stop any local `yarn zalo` polling process for the same bot.
+6. Set the callback URL in the root `.env` used by the registration script.
 
    ```dotenv
-   ZALO_WEBHOOK_URL=https://your-vercel-project.vercel.app/webhook/zalo
+   ZALO_WEBHOOK_URL=https://hooks.example.com/webhook/zalo
    ```
 
 7. Register and verify it from this repository:
@@ -232,8 +226,7 @@ region close to the existing API and PostgreSQL region.
    yarn zalo:webhook:test
    ```
 
-8. After registration succeeds, stop the local `yarn zalo` polling shell.
-9. Repeat the live checklist from the Local Test section.
+8. Repeat the live checklist from the Local Test section using test accounts.
 
 Zalo tests the HTTPS URL and secret during `setWebhook`. Polling and webhook
 delivery cannot run together.
@@ -251,6 +244,5 @@ Then start the polling shell yourself and repeat `/start` and `/poll` checks.
 - [Build with a webhook](https://docs.zaloplatforms.com/docs/BOT/best-practices/build-your-bot-with-webhook)
 - [Webhook events](https://docs.zaloplatforms.com/docs/BOT/webhook)
 - [setWebhook](https://docs.zaloplatforms.com/docs/BOT/apis/setWebhook)
-- [Vercel Functions](https://vercel.com/docs/functions)
 
 Do not run `yarn zalo` after the production webhook is active.

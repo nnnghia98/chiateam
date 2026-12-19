@@ -5,7 +5,7 @@ no JSON-file fallback for bot state, reads, writes, resets, or imports.
 
 ## Fresh database
 
-For a new, empty Supabase or PostgreSQL project, run
+For a new, empty PostgreSQL database, run
 [`api/db/postgres-schema.sql`](../api/db/postgres-schema.sql) once in the SQL
 editor. It creates the full schema in one transaction. Do not run it against a
 database that already has these tables; it is a fresh-schema script, not a
@@ -33,8 +33,7 @@ The API and bot-controls pools share `api/db/managed-connection.js`:
   `sslmode=no-verify` only for an explicitly trusted host that cannot provide a
   valid certificate.
 
-Supabase’s public certificate chain works with the verified default. Do not
-disable certificate verification globally to work around one host.
+Keep certificate verification enabled globally.
 
 ## What PostgreSQL stores
 

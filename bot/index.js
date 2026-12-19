@@ -98,7 +98,7 @@ function installProcessCrashLogging() {
 
 installProcessCrashLogging();
 
-logEvent('bot', 'starting ChiaTeam bot');
+logEvent('bot', 'starting chiateam bot');
 
 const botIdentityReady = bot.getMe().then(identity => {
   registerMentionLogger(bot, identity, {

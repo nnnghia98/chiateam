@@ -18,5 +18,5 @@ the source file alone is not enough.
 
 ## Scope
 
-This policy covers the ChiaTeam Bot source code and its documented runtime and
+This policy covers the chiateam source code and its documented runtime and
 deployment configuration.

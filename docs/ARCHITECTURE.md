@@ -1,39 +1,39 @@
 # Architecture
 
-ChiaTeam is one football community served by a Telegram bot, an HTTP API, a
-Zalo webhook, and a separate admin panel. PostgreSQL is the single source of
-truth for match state.
+One chiateam installation serves one football community. Each chat adapter
+runs its own set of commands against shared match data. The HTTP API owns
+writes to that data in PostgreSQL.
 
 ## Processes
 
-| Process             | Entrypoint                              | Where it runs                  | Responsibility                                                    |
-| ------------------- | --------------------------------------- | ------------------------------ | ----------------------------------------------------------------- |
-| Telegram bot        | `bot/index.js`, `yarn bot`              | Vultr systemd `chiateam-bot`   | Telegram polling, commands, polls, notifications, Zalo broadcasts |
-| HTTP API            | `api/index.js`, `yarn api`              | Vultr systemd `chiateam-api`   | Routes, auth, PostgreSQL reads/writes, payments, webhook handling |
-| Zalo webhook        | `api/zalo-webhook.mjs`                  | Vercel `chiateam-zalo-webhook` | Receives Zalo events and calls the API                            |
-| Admin panel backend | `api/management-index.js`, `yarn admin` | Chosen host or local           | Versioned settings, Apply/Rollback, provider tests                |
-| Admin panel web app | Separate `chiateam-admin` repository    | Separate deployment            | Browser UI for settings and operations                            |
-| Messenger webhook   | `api/messenger-webhook.mjs`             | Local MVP only                 | Meta webhook, vote/read commands                                  |
+| Component           | Entry point                                               | Responsibility                                                                       |
+| ------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Telegram bot        | [bot/index.js](../bot/index.js)                           | Poll for messages, handle commands and polls, and deliver confirmed Zalo broadcasts. |
+| HTTP API            | [api/index.js](../api/index.js)                           | Handle access checks, match data, payments and notifications.                        |
+| Zalo webhook        | [api/zalo-webhook.mjs](../api/zalo-webhook.mjs)           | Verify incoming events, run commands and reply in chat.                              |
+| Messenger webhook   | [api/messenger-webhook.mjs](../api/messenger-webhook.mjs) | Support voting and read commands in a local prototype.                               |
+| Admin panel backend | [api/management-index.js](../api/management-index.js)     | Store settings, test connections and manage version changes.                         |
+| Admin panel web app | Separate repository                                       | Let admins inspect and change settings.                                              |
 
-Zalo polling (`yarn zalo`) and the Zalo webhook cannot run at the same time.
-Production uses the Vercel webhook. Messenger is not part of the production
-topology yet.
+For development, [bot/zalo-index.js](../bot/zalo-index.js) can poll for Zalo
+messages. Use either polling or webhook delivery for a given bot.
 
 ## Data flow
 
 ```mermaid
-flowchart LR
-  TG[Telegram users] --> BOT[Telegram bot on Vultr]
-  BOT --> API[HTTP API on Vultr]
-  ZU[Zalo users] --> ZW[Zalo webhook on Vercel]
-  ZW --> API
-  ADM[Admin panel web app] --> MGT[Admin panel backend]
-  MGT --> API
-  SHORT[iOS Shortcut / TPBank] --> API
-  API --> DB[(PostgreSQL / Supabase)]
-  API --> TGA[Telegram Bot API]
-  API --> ZA[Zalo Bot API]
-  API --> ST[(Supabase Storage)]
+flowchart TD
+  TG[Telegram bot] --> API[HTTP API]
+  ZW[Zalo webhook] --> API
+  MW[Messenger prototype] --> API
+  PAY[Payment notifications] --> API
+  API --> DB[(PostgreSQL)]
+  API --> ST[(Image storage)]
+  API --> Alerts[Payment updates in chat]
+  UI[Admin panel web app] --> Admin[Admin panel backend]
+  Admin --> Settings[(Settings snapshots)]
+  Admin -. Managed settings .-> TG
+  Admin -. Managed settings .-> ZW
+  Settings -. Managed settings .-> API
 ```
 
 ### Telegram commands
@@ -43,44 +43,46 @@ flowchart LR
 3. The shared runtime loads state through the internal API.
 4. The API reads or writes PostgreSQL table `storage`, players, matches, or
    payment data.
-5. The adapter renders the result and sends it back to the source chat/topic.
+5. The adapter formats the reply and routes it to the appropriate chat or topic.
 
 ### Zalo webhook
 
-1. Zalo posts an event to the Vercel function.
-2. The function verifies `X-Bot-Api-Secret-Token`, claims the message through the
-   API's `webhook_events` route, and runs the shared command.
-3. The API is the only PostgreSQL writer.
-4. Replies use the incoming Zalo chat; payment photos use a private bucket and
+1. Zalo posts an event to the webhook.
+2. The handler verifies `X-Bot-Api-Secret-Token`, claims the message through
+   the API and runs the shared command.
+3. The handler completes the claim through the API or releases it on failure.
+4. Replies use the incoming Zalo chat. Payment photos use a private bucket and
    short-lived signed URLs.
 
 ### Match payments
 
 1. A player requests `/thanhtoan qr` on Telegram or `/qr` on Zalo.
 2. The API resolves the current roster, bank account, and transfer note.
-3. Telegram receives a PNG buffer; Zalo receives a signed image URL or a text
+3. Telegram receives a PNG buffer. Zalo receives a signed image URL or a text
    fallback.
-4. TPBank notifications are forwarded by an iOS Shortcut to
-   `POST /webhooks/payments/incoming`.
-5. The API authenticates the webhook before reading the body, matches the
-   transfer, updates the payment session, and notifies Telegram and Zalo.
+4. A notification relay forwards transfers to `POST /webhooks/payments/incoming`.
+5. The API authenticates the request before reading the body. A successful
+   match updates the payment session and triggers chat notifications.
+6. Resetting a match preserves its active payment session. Once everyone has
+   paid, an admin can close the session to archive it in `payment_sessions`.
 
 ### Admin panel
 
 The admin panel web app never writes match tables directly. It calls the admin
-panel backend, which stores versioned settings in its own PostgreSQL database.
-Managed services apply a version, then read state through the API.
+panel backend, which stores versioned settings in `management_snapshots`.
+Managed bot processes fetch settings from the backend. The API can load them
+directly from the settings store. Match data stays behind the HTTP API.
 
 ## Storage
 
-| Store                     | Contents                                                            |
-| ------------------------- | ------------------------------------------------------------------- |
-| PostgreSQL `storage`      | Current bench, teams, venue, fees, active vote                      |
-| PostgreSQL match tables   | `players`, `matches`, `match_players`, `match_player_stats`         |
-| PostgreSQL payment tables | `payment_accounts`, payment session state in `storage`              |
-| PostgreSQL Zalo tables    | Subscriptions, announcements, deliveries, greetings, webhook claims |
-| Supabase Storage          | Avatars, announcement images, private QR images                     |
-| Admin settings database   | Versioned, encrypted admin snapshots                                |
+| Store                     | Contents                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------ |
+| PostgreSQL `storage`      | Current bench, teams, venue, fees, active vote                                 |
+| PostgreSQL match tables   | `players`, `matches`, `match_players`, `match_player_stats`                    |
+| PostgreSQL payment tables | `payment_accounts`, open sessions in `storage`, archives in `payment_sessions` |
+| PostgreSQL Zalo tables    | Subscriptions, announcements, deliveries, greetings, webhook claims            |
+| Image storage             | Avatars, announcement images, private QR images                                |
+| Admin settings store      | Versioned, encrypted admin snapshots                                           |
 
 Bot state is PostgreSQL-only. There is no file-based fallback. See
 [DATABASE_SETUP.md](DATABASE_SETUP.md) and [ADMIN_PANEL.md](ADMIN_PANEL.md).
@@ -96,5 +98,10 @@ Bot state is PostgreSQL-only. There is no file-based fallback. See
   reused.
 - World Cup prediction HTTP routes are frozen and return HTTP 410.
 
-For route-level detail see [API.md](API.md). For hosts and rollout commands see
-[DEPLOYMENT.md](DEPLOYMENT.md).
+## Guides
+
+- **Development** · [Local setup](../CONTRIBUTING.md) · [Adding an adapter](ADAPTER_DEVELOPMENT.md)
+- **Interfaces** · [Bot commands](BOT_COMMANDS.md) · [HTTP API](API.md) · [Payments](PAYMENT_QR_AND_WEBHOOK.md)
+- **Integrations** · [Telegram text actions](TELEGRAM_JEV.md) · [Zalo](ZALO_ADAPTER.md) · [Zalo broadcasts](ZALO_BROADCAST.md) · [Messenger](MESSENGER_ADAPTER.md)
+- **Settings** · [Configuration](CONFIGURATION.md) · [Admin panel](ADMIN_PANEL.md) · [Database](DATABASE_SETUP.md)
+- **Operations** · [Deployment](DEPLOYMENT.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Release checklist](RELEASE.md)
