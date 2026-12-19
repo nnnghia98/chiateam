@@ -271,7 +271,9 @@ function createZaloBroadcastCommand({ service } = {}) {
       }
       if (operation === 'cancel')
         return createTextResult(
-          result ? MESSAGES.cancelled : MESSAGES.UNAVAILABLE
+          result ? MESSAGES.cancelled : MESSAGES.UNAVAILABLE,
+          [],
+          { dismissSource: true }
         );
       if (operation === 'status')
         return createTextResult(
@@ -280,15 +282,29 @@ function createZaloBroadcastCommand({ service } = {}) {
       if (result.code === 'FINISHED' && result.summary) {
         return createTextResult(
           formatSummary(result.summary) +
-            (result.stopReason ? `\n\n${MESSAGES[result.stopReason]}` : '')
+            (result.stopReason ? `\n\n${MESSAGES[result.stopReason]}` : ''),
+          [],
+          { dismissSource: true }
         );
       }
       if (result.code === 'PROGRESS_UNAVAILABLE') {
         return createTextResult(
-          `${MESSAGES.storage}\n/zalosay status ${result.id}`
+          `${MESSAGES.storage}\n/zalosay status ${result.id}`,
+          [],
+          { dismissSource: true }
         );
       }
-      return createTextResult(MESSAGES[result.code] || MESSAGES.storage);
+      const dismissTerminalConfirm = [
+        'ALREADY_FINISHED',
+        'ALREADY_CANCELLED',
+        'EXPIRED',
+        'NOT_FOUND',
+      ].includes(result.code);
+      return createTextResult(
+        MESSAGES[result.code] || MESSAGES.storage,
+        [],
+        dismissTerminalConfirm ? { dismissSource: true } : {}
+      );
     },
   });
 }

@@ -128,7 +128,9 @@ function createClearmanifestsCommand() {
       }
 
       if (outcome.code === 'CLEAR_CANCELLED') {
-        return createTextResult(CLEARMANIFESTS_MESSAGES.cancelled);
+        return createTextResult(CLEARMANIFESTS_MESSAGES.cancelled, [], {
+          dismissSource: true,
+        });
       }
 
       if (outcome.code === 'CONFIRMATION_REQUIRED') {
@@ -138,7 +140,9 @@ function createClearmanifestsCommand() {
         );
       }
 
-      return createTextResult(CLEARMANIFESTS_MESSAGES.success);
+      return createTextResult(CLEARMANIFESTS_MESSAGES.success, [], {
+        dismissSource: true,
+      });
     },
   });
 }

@@ -255,7 +255,12 @@ function createSyncCommand() {
         return { ok: true, mode: 'confirm', bench: state.bench };
       }
 
-      return { ok: true, mode: result.mode, result };
+      return {
+        ok: true,
+        mode: result.mode,
+        fromConfirmation: mode === 'keep' || mode === 'replace',
+        result,
+      };
     },
     action: async (context, state, condition) => {
       if (condition.mode === 'cancel') {
@@ -279,6 +284,7 @@ function createSyncCommand() {
       return {
         changed: shouldSave,
         code: 'VOTE_SYNCED',
+        fromConfirmation: condition.fromConfirmation === true,
         ...(shouldSave ? { changes: { bench: condition.result.bench } } : {}),
         result: condition.result,
       };
@@ -293,7 +299,9 @@ function createSyncCommand() {
       }
 
       if (outcome.code === 'SYNC_CANCELLED') {
-        return createTextResult(SYNC_MESSAGES.cancelled);
+        return createTextResult(SYNC_MESSAGES.cancelled, [], {
+          dismissSource: true,
+        });
       }
 
       if (outcome.code === 'SYNC_CONFIRM_REQUIRED') {
@@ -320,6 +328,7 @@ function createSyncCommand() {
 
       return createRichTextResult(buildSyncSegments(outcome.result), [], {
         channel: 'announcement',
+        dismissSource: outcome.fromConfirmation === true,
       });
     },
   });

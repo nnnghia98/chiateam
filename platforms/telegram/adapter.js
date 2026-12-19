@@ -1601,22 +1601,30 @@ function createTelegramAdapter({
 
     if (!edited) {
       await sendResult(context, routed.result, version, isSuperseded);
+      const shouldDismissSource = routed.result.messages.some(
+        message => message.dismissSource === true
+      );
       if (
-        usesComposeDelivery(context) &&
         query?.message?.chat?.id != null &&
         query?.message?.message_id != null
       ) {
-        const tappedNewPrompt = routed.result.messages.some(
-          message => message.input != null
-        );
-        const tappedOwnComposePrompt =
-          activeComposePrompt != null &&
-          String(activeComposePrompt.chatId) ===
-            String(query.message.chat.id) &&
-          Number(activeComposePrompt.messageId) ===
-            Number(query.message.message_id);
+        let shouldDeleteTapped = shouldDismissSource;
 
-        if (tappedNewPrompt || tappedOwnComposePrompt) {
+        if (!shouldDeleteTapped && usesComposeDelivery(context)) {
+          const tappedNewPrompt = routed.result.messages.some(
+            message => message.input != null
+          );
+          const tappedOwnComposePrompt =
+            activeComposePrompt != null &&
+            String(activeComposePrompt.chatId) ===
+              String(query.message.chat.id) &&
+            Number(activeComposePrompt.messageId) ===
+              Number(query.message.message_id);
+
+          shouldDeleteTapped = tappedNewPrompt || tappedOwnComposePrompt;
+        }
+
+        if (shouldDeleteTapped) {
           await deleteMessageBestEffort(
             query.message.chat.id,
             query.message.message_id

@@ -40,11 +40,11 @@ const RESET_CHANGES = Object.freeze({
 
 const RESET_MESSAGES = Object.freeze({
   usage: '⚠️ Dùng /reset, /reset confirm hoặc /reset cancel.',
-  confirmation: '⚠️ Xác nhận reset toàn bộ dữ liệu trận kế tiếp?',
+  confirmation: '⚠️ Xác nhận reset toàn bộ dữ liệu trận vừa rồi?',
   cancelled: '✅ Đã hủy reset.',
   permissionDenied: '⛔ Chỉ admin mới có quyền reset dữ liệu.',
   success:
-    '🔄 ĐÃ RESET DỮ LIỆU TRẬN KẾ TIẾP\n\n' +
+    '🔄 ĐÃ RESET DỮ LIỆU TRẬN VỪA RỒI\n\n' +
     'Đã xóa bench, team, manifest, sân, phí, kết quả và vote.\n' +
     'Danh sách thanh toán đang hoạt động được giữ nguyên; hoàn tất bằng /thanhtoan.',
   successCloseFailed:
@@ -180,7 +180,7 @@ function createResetCommand({ voteController } = {}) {
           ? RESET_MESSAGES.successCloseFailed
           : RESET_MESSAGES.success,
         [],
-        { channel: 'announcement' }
+        { channel: 'announcement', dismissSource: true }
       );
     },
   });

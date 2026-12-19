@@ -241,7 +241,7 @@ const COMMAND_MANIFEST = Object.freeze(
       name: 'reset',
       category: 'Admin',
       usage: '/reset',
-      description: 'Reset toàn bộ dữ liệu trận kế tiếp',
+      description: 'Reset toàn bộ dữ liệu trận vừa rồi',
       permission: 'admin',
     },
   ].map(entry =>

@@ -388,7 +388,9 @@ function createClearteamCommand() {
       }
 
       if (outcome.code === 'STACK_CLEAR_CANCELLED') {
-        return createTextResult(CLEARTEAM_MESSAGES.cancelled);
+        return createTextResult(CLEARTEAM_MESSAGES.cancelled, [], {
+          dismissSource: true,
+        });
       }
 
       if (outcome.code === 'STACK_CONFIRMATION_REQUIRED') {
@@ -404,7 +406,9 @@ function createClearteamCommand() {
         return createTextResult(
           outcome.mode === 3
             ? CLEARTEAM_MESSAGES.stack3Success
-            : CLEARTEAM_MESSAGES.stack2Success
+            : CLEARTEAM_MESSAGES.stack2Success,
+          [],
+          { dismissSource: true }
         );
       }
 

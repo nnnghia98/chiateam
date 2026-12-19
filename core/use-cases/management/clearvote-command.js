@@ -152,7 +152,9 @@ function createClearvoteCommand({ voteController } = {}) {
       }
 
       if (outcome.code === 'CLEAR_CANCELLED') {
-        return createTextResult(CLEARVOTE_MESSAGES.cancelled);
+        return createTextResult(CLEARVOTE_MESSAGES.cancelled, [], {
+          dismissSource: true,
+        });
       }
 
       if (outcome.code === 'CONFIRMATION_REQUIRED') {
@@ -163,14 +165,20 @@ function createClearvoteCommand({ voteController } = {}) {
       }
 
       if (outcome.code === 'VOTE_CLEARED_CLOSE_FAILED') {
-        return createTextResult(CLEARVOTE_MESSAGES.closeFailed);
+        return createTextResult(CLEARVOTE_MESSAGES.closeFailed, [], {
+          dismissSource: true,
+        });
       }
 
       if (outcome.code === 'VOTE_CLEARED') {
-        return createTextResult(CLEARVOTE_MESSAGES.clearedOnly);
+        return createTextResult(CLEARVOTE_MESSAGES.clearedOnly, [], {
+          dismissSource: true,
+        });
       }
 
-      return createTextResult(CLEARVOTE_MESSAGES.success);
+      return createTextResult(CLEARVOTE_MESSAGES.success, [], {
+        dismissSource: true,
+      });
     },
   });
 }

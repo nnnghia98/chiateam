@@ -3861,3 +3861,65 @@ test('Telegram sends a local PNG QR buffer with caption and buttons', async () =
     [{ text: 'Chọn người khác', callback_data: 'core:cmd:thanhtoan qr' }],
   ]);
 });
+
+test('Telegram deletes tapped confirmation cards when dismissSource is set', async () => {
+  const bot = new MockTelegramBot();
+  const router = {
+    run: async context => {
+      if (context.command === 'reset' && context.args[0] === 'confirm') {
+        return {
+          handled: true,
+          result: createTextResult('🔄 ĐÃ RESET', [], {
+            channel: 'announcement',
+            dismissSource: true,
+          }),
+        };
+      }
+      if (context.command === 'sync' && context.args[0] === 'cancel') {
+        return {
+          handled: true,
+          result: createTextResult('❌ Đã hủy đồng bộ bench.', [], {
+            dismissSource: true,
+          }),
+        };
+      }
+      return {
+        handled: true,
+        result: createTextResult('⛔ Chỉ admin mới có quyền.'),
+      };
+    },
+  };
+  const adapter = createTelegramAdapter({
+    bot,
+    router,
+    channelConfig: {
+      chatId: '-100999',
+      threads: { default: '1', announcement: '88' },
+    },
+  });
+  const groupChat = { id: -100999, type: 'supergroup' };
+
+  await adapter.handleAction({
+    id: 'cb-1',
+    data: 'core:cmd:reset confirm',
+    from: createEvent().from,
+    message: { chat: groupChat, message_id: 101, message_thread_id: 1 },
+  });
+  await adapter.handleAction({
+    id: 'cb-2',
+    data: 'core:cmd:sync cancel',
+    from: createEvent().from,
+    message: { chat: groupChat, message_id: 102, message_thread_id: 1 },
+  });
+  await adapter.handleAction({
+    id: 'cb-3',
+    data: 'core:cmd:reset denied',
+    from: createEvent().from,
+    message: { chat: groupChat, message_id: 103, message_thread_id: 1 },
+  });
+
+  assert.deepEqual(bot.deletedMessages, [
+    { chatId: -100999, messageId: 101 },
+    { chatId: -100999, messageId: 102 },
+  ]);
+});
