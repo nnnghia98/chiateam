@@ -4,6 +4,7 @@ const { resolveInternalApiToken } = require('../../config/internal-auth');
 const {
   getAllPlayers,
   getPlayerByNumber,
+  linkPlayerZaloUserId,
   updatePlayerByNumber,
 } = require('./players');
 const {
@@ -116,6 +117,7 @@ const defaultPaymentQrService = createPaymentQrService({
   paymentSessions: defaultPaymentSessionService,
   getAllPlayers,
   getZaloUsers,
+  linkPlayerZaloUserId,
   zaloImageStorageService: defaultZaloImageStorageService,
   findActiveAccount: () => defaultPaymentRepository.findActiveAccount(),
 });
@@ -2221,6 +2223,7 @@ function createUiApiServer({
           const qr = await paymentQrService.resolveZaloQr({
             zaloUserId: payload.zaloUserId,
             zaloDisplayName: payload.zaloDisplayName,
+            ...(payload.target != null ? { target: payload.target } : {}),
             uploadPhoto: payload.uploadPhoto !== false,
           });
 
@@ -2238,7 +2241,11 @@ function createUiApiServer({
               ['ZALO_NOT_LINKED', 'PLAYER_NOT_FOUND'].includes(qr.code)
                 ? 404
                 : 409,
-              { ok: false, error: qr.code },
+              {
+                ok: false,
+                error: qr.code,
+                ...(qr.data ? { data: qr.data } : {}),
+              },
               headers
             );
           }

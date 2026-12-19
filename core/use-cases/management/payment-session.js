@@ -128,17 +128,18 @@ function enrichPlayerRows(
     const rowName = normalizeText(parseRosterIdentity(row.name).name);
     const existingZaloId =
       row.zaloUserId == null ? null : String(row.zaloUserId);
-    const linkedZalo = existingZaloId
-      ? zaloById.get(existingZaloId) || null
-      : null;
-    const voterMatches = existingZaloId
-      ? []
-      : zaloVoterByName.get(rowName) || [];
+    const dbZaloUserId =
+      dbPlayer?.zalo_user_id == null
+        ? null
+        : String(dbPlayer.zalo_user_id).trim() || null;
+    const directZaloId = existingZaloId || dbZaloUserId;
+    const linkedZalo = directZaloId ? zaloById.get(directZaloId) || null : null;
+    const voterMatches = directZaloId ? [] : zaloVoterByName.get(rowName) || [];
     const voter = voterMatches.length === 1 ? voterMatches[0] : null;
     const voterUser = voter ? zaloById.get(voter.userId) || null : null;
     const zaloUser = linkedZalo || voterUser || voter;
     const zaloUserId =
-      existingZaloId || (voterMatches.length === 1 ? voter.userId : null);
+      directZaloId || (voterMatches.length === 1 ? voter.userId : null);
 
     return {
       ...row,

@@ -30,6 +30,15 @@ async function ensurePlayersAvatarColumn() {
   );
 }
 
+async function ensurePlayersZaloUserIdColumn() {
+  await db.query(
+    'ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS zalo_user_id TEXT'
+  );
+  await db.query(
+    'CREATE UNIQUE INDEX IF NOT EXISTS players_zalo_user_id_key ON players (zalo_user_id) WHERE zalo_user_id IS NOT NULL'
+  );
+}
+
 /**
  * Verify Supabase connection.
  * Schema is managed directly in Supabase Dashboard (SQL Editor).
@@ -38,6 +47,7 @@ async function initDatabase() {
   try {
     const result = await db.query('SELECT NOW() AS now');
     await ensurePlayersAvatarColumn();
+    await ensurePlayersZaloUserIdColumn();
     await ensureMatchResultColumns();
     await ensureMatchPlayerUserIdColumn();
     await ensureStorageTable();
@@ -56,6 +66,7 @@ async function initDatabase() {
       result.rows[0].now
     );
     console.log('✅ Ensured players.avatar column exists');
+    console.log('✅ Ensured players.zalo_user_id column exists');
     console.log('✅ Ensured match result columns exist');
     console.log('✅ Ensured match player user_id column exists');
     console.log('✅ Ensured storage table exists');
@@ -84,4 +95,8 @@ if (require.main === module) {
     .catch(() => process.exit(1));
 }
 
-module.exports = { initDatabase, ensurePlayersAvatarColumn };
+module.exports = {
+  initDatabase,
+  ensurePlayersAvatarColumn,
+  ensurePlayersZaloUserIdColumn,
+};

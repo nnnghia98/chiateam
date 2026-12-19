@@ -53,6 +53,7 @@ function createPaymentQrService({
   paymentSessions = null,
   getAllPlayers = async () => [],
   getZaloUsers = async () => [],
+  linkPlayerZaloUserId = null,
   zaloImageStorageService = null,
   findActiveAccount = () => defaultPaymentRepository.findActiveAccount(),
   env = process.env,
@@ -404,7 +405,39 @@ function createPaymentQrService({
     ].join('\n');
   }
 
-  async function resolveZaloQr({ zaloUserId, uploadPhoto = false } = {}) {
+  function playerNameCandidates(entry) {
+    const rawNames = [entry.name, entry.dbName, entry.zaloDisplayName];
+    const normalized = new Set();
+    for (const raw of rawNames) {
+      if (!raw) continue;
+      const value = normalizeText(parseRosterIdentity(raw).name);
+      if (value) normalized.add(value);
+    }
+    return [...normalized];
+  }
+
+  function toRosterSummary(roster, entry) {
+    return {
+      slot: roster.players.indexOf(entry) + 1,
+      key: entry.key,
+      name: parseRosterIdentity(entry.dbName || entry.name).name,
+      team: entry.team,
+      remaining: entry.remaining,
+    };
+  }
+
+  function buildUnpaidSummaries(roster) {
+    return roster.players
+      .map(entry => toRosterSummary(roster, entry))
+      .filter(entry => entry.remaining > 0);
+  }
+
+  async function resolveZaloQr({
+    zaloUserId,
+    zaloDisplayName = null,
+    target = null,
+    uploadPhoto = false,
+  } = {}) {
     const userId = String(zaloUserId ?? '').trim();
 
     if (!userId) {
@@ -460,18 +493,106 @@ function createPaymentQrService({
     }
 
     let roster = buildQrRosterFromState(effectiveStorage);
-    const matches = roster.players.filter(
-      player => String(player.zaloUserId || '') === userId
-    );
+    const trimmedTarget = String(target ?? '').trim();
+    let player = null;
+    let matchedBy = null;
 
-    if (matches.length > 1) {
-      return { ok: false, code: 'ZALO_AMBIGUOUS' };
-    }
-    if (matches.length === 0) {
-      return { ok: false, code: 'PLAYER_NOT_FOUND' };
+    if (trimmedTarget) {
+      if (/^\d+$/.test(trimmedTarget)) {
+        const slotIndex = Number(trimmedTarget) - 1;
+        if (slotIndex >= 0 && slotIndex < roster.players.length) {
+          player = roster.players[slotIndex];
+          matchedBy = 'target-slot';
+        } else {
+          return {
+            ok: false,
+            code: 'PLAYER_NOT_FOUND',
+            data: { unpaid: buildUnpaidSummaries(roster) },
+          };
+        }
+      } else {
+        const query = normalizeText(trimmedTarget);
+        const exact = query
+          ? roster.players.filter(entry =>
+              playerNameCandidates(entry).includes(query)
+            )
+          : [];
+        const matches =
+          exact.length > 0
+            ? exact
+            : query
+              ? roster.players.filter(entry =>
+                  playerNameCandidates(entry).some(name => name.includes(query))
+                )
+              : [];
+
+        if (matches.length > 1) {
+          return {
+            ok: false,
+            code: 'ZALO_AMBIGUOUS',
+            data: {
+              matches: matches.map(entry => toRosterSummary(roster, entry)),
+            },
+          };
+        }
+        if (matches.length === 0) {
+          return {
+            ok: false,
+            code: 'PLAYER_NOT_FOUND',
+            data: { unpaid: buildUnpaidSummaries(roster) },
+          };
+        }
+        player = matches[0];
+        matchedBy = 'target-name';
+      }
+    } else {
+      const idMatches = roster.players.filter(
+        entry => String(entry.zaloUserId || '') === userId
+      );
+
+      if (idMatches.length > 1) {
+        return {
+          ok: false,
+          code: 'ZALO_AMBIGUOUS',
+          data: {
+            matches: idMatches.map(entry => toRosterSummary(roster, entry)),
+          },
+        };
+      }
+      if (idMatches.length === 1) {
+        player = idMatches[0];
+        matchedBy = 'zalo-id';
+      }
+
+      if (!player) {
+        return {
+          ok: false,
+          code: 'PLAYER_NOT_FOUND',
+          data: { unpaid: buildUnpaidSummaries(roster) },
+        };
+      }
     }
 
-    let player = matches[0];
+    if (
+      matchedBy === 'zalo-id' &&
+      player.playerId != null &&
+      typeof linkPlayerZaloUserId === 'function'
+    ) {
+      const dbPlayer = dbPlayers.find(
+        entry => Number(entry?.id) === Number(player.playerId)
+      );
+      if (dbPlayer && !dbPlayer.zalo_user_id) {
+        try {
+          await linkPlayerZaloUserId(player.playerId, userId);
+        } catch (error) {
+          logger.warn(
+            '[payments] Could not link Zalo user ID to player:',
+            error.message
+          );
+        }
+      }
+    }
+
     if (player.remaining <= 0) {
       return { ok: false, code: 'ALREADY_PAID', player };
     }
@@ -516,7 +637,7 @@ function createPaymentQrService({
       paymentSession: { ...freshSession, players: freshPlayers },
     });
     const freshPlayer = freshRoster.players.find(
-      entry => String(entry.zaloUserId || '') === userId
+      entry => entry.key === player.key
     );
 
     if (!freshPlayer) {

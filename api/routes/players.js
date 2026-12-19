@@ -67,6 +67,10 @@ async function updatePlayerByNumber(number, updates) {
     setClauses.push(`avatar = $${idx++}`);
     values.push(updates.avatar);
   }
+  if (Object.prototype.hasOwnProperty.call(updates, 'zaloUserId')) {
+    setClauses.push(`zalo_user_id = $${idx++}`);
+    values.push(updates.zaloUserId);
+  }
 
   if (setClauses.length === 0) throw new Error('No valid fields to update');
 
@@ -146,7 +150,13 @@ async function getAllPlayers() {
  * Update player information by user_id.
  */
 async function updatePlayer(userId, updates) {
-  const allowedFields = ['name', 'number', 'username', 'avatar'];
+  const allowedFields = [
+    'name',
+    'number',
+    'username',
+    'avatar',
+    'zalo_user_id',
+  ];
   const updateFields = [];
   const values = [];
   let idx = 1;
@@ -202,6 +212,20 @@ async function searchPlayers(searchTerm) {
   return rows;
 }
 
+/**
+ * Link a Zalo user_id to an existing player if not already linked.
+ */
+async function linkPlayerZaloUserId(playerId, zaloUserId) {
+  const id = Number(playerId);
+  const zaloId = String(zaloUserId ?? '').trim();
+  if (!Number.isSafeInteger(id) || id <= 0 || !zaloId) return false;
+  const result = await db.query(
+    'UPDATE players SET zalo_user_id = $2, updated_at = NOW() WHERE id = $1 AND zalo_user_id IS NULL',
+    [id, zaloId]
+  );
+  return result.rowCount > 0;
+}
+
 module.exports = {
   createPlayer,
   createPlayerWithPlaceholder,
@@ -214,4 +238,5 @@ module.exports = {
   deletePlayerByNumber,
   getPlayersByNumber,
   searchPlayers,
+  linkPlayerZaloUserId,
 };

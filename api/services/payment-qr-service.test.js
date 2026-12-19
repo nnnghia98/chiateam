@@ -1114,3 +1114,117 @@ test('registered, Zalo-only, and guest rows use their slot codes in memos', asyn
   assert.equal(zalo.ok, true);
   assert.match(zalo.transferNote, /^CHIATEAM P7K403 /);
 });
+
+test('Zalo QR resolves cross-bot players via players.zalo_user_id and supports /qr <slot|name> fallback', async () => {
+  const linkedCalls = [];
+  const state = {
+    ...BASE_STATE,
+    tiensan: 90000,
+    tiennuoc: 40000,
+    teamThua: 'HOME',
+    teamA: [
+      ['1', { name: 'Trung Nguyen' }],
+      ['2', { name: 'Viet Tien' }],
+    ],
+    teamB: [['3', { name: 'Tien' }]],
+    paymentSession: {
+      sessionId: 'abc123',
+      active: true,
+      players: [
+        {
+          key: 'p1',
+          paymentCode: 'PTEQ01',
+          playerId: 9,
+          name: 'Trung Nguyen',
+          team: 'HOME',
+          expectedAmount: 50000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+        {
+          key: 'p2',
+          paymentCode: 'PTEQ02',
+          name: 'Viet Tien',
+          team: 'HOME',
+          expectedAmount: 50000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+        {
+          key: 'p3',
+          paymentCode: 'PTEQ03',
+          name: 'Tien',
+          team: 'AWAY',
+          expectedAmount: 30000,
+          paidAmount: 0,
+          status: 'unpaid',
+        },
+      ],
+    },
+  };
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    findActiveAccount: async () => null,
+    getAllPlayers: async () => [
+      {
+        id: 9,
+        user_id: '1523495377',
+        name: 'Trung Nguyen',
+        zalo_user_id: 'zalo-trung',
+      },
+    ],
+    linkPlayerZaloUserId: async (playerId, zaloUserId) => {
+      linkedCalls.push({ playerId, zaloUserId });
+      return true;
+    },
+    env: {
+      PAYMENT_BANK_BIN: '970406',
+      PAYMENT_ACCOUNT_NUMBER: '0123456789',
+      PAYMENT_ACCOUNT_NAME: 'CHIATEAM',
+    },
+  });
+
+  // 1. Linked via players.zalo_user_id works on plain /qr even without session zaloUserId
+  const linked = await service.resolveZaloQr({
+    zaloUserId: 'zalo-trung',
+    zaloDisplayName: 'Nguyễn Tây Trung',
+  });
+  assert.equal(linked.ok, true);
+  assert.match(linked.transferNote, /^CHIATEAM PTEQ01 /);
+
+  // 2. Unlinked plain /qr returns unpaid slots without exposing or spoofing another player
+  const unmatched = await service.resolveZaloQr({
+    zaloUserId: 'zalo-viet-tien',
+    zaloDisplayName: 'Nguyễn Việt Tiến',
+  });
+  assert.equal(unmatched.ok, false);
+  assert.equal(unmatched.code, 'PLAYER_NOT_FOUND');
+  assert.equal(unmatched.data.unpaid.length, 3);
+  assert.equal(unmatched.data.unpaid[1].slot, 2);
+  assert.equal(unmatched.data.unpaid[1].name, 'Viet Tien');
+
+  // 3. Explicit /qr <slot> resolves that slot and does NOT mutate players.zalo_user_id
+  const bySlot = await service.resolveZaloQr({
+    zaloUserId: 'zalo-viet-tien',
+    target: '2',
+  });
+  assert.equal(bySlot.ok, true);
+  assert.match(bySlot.transferNote, /^CHIATEAM PTEQ02 /);
+
+  // 4. Explicit /qr <name> resolves unique name and flags ambiguous partial matches
+  const byExactName = await service.resolveZaloQr({
+    zaloUserId: 'zalo-viet-tien',
+    target: 'Viet Tien',
+  });
+  assert.equal(byExactName.ok, true);
+  assert.match(byExactName.transferNote, /^CHIATEAM PTEQ02 /);
+
+  const ambiguous = await service.resolveZaloQr({
+    zaloUserId: 'zalo-someone',
+    target: 'ien',
+  });
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.code, 'ZALO_AMBIGUOUS');
+  assert.equal(ambiguous.data.matches.length, 2);
+  assert.deepEqual(linkedCalls, []);
+});

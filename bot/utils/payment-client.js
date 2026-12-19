@@ -41,11 +41,17 @@ function createPaymentClient({ request = requestJson } = {}) {
         sessionId,
       });
     },
-    async zaloQr({ zaloUserId, zaloDisplayName, uploadPhoto = true }) {
+    async zaloQr({
+      zaloUserId,
+      zaloDisplayName,
+      target = null,
+      uploadPhoto = true,
+    }) {
       return call({
         action: 'zalo-qr',
         zaloUserId,
         zaloDisplayName,
+        ...(target ? { target } : {}),
         uploadPhoto,
       });
     },

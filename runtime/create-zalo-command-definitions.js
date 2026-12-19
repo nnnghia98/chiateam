@@ -102,7 +102,7 @@ const ZALO_COMMAND_MANIFEST = Object.freeze(
       name: 'qr',
       aliases: [],
       category: 'Thanh toán',
-      usage: '/qr',
+      usage: '/qr [số hoặc tên]',
       description: 'Lấy mã QR đóng tiền của bạn',
       permission: 'player',
     },

@@ -93,3 +93,58 @@ test('Zalo /qr falls back to text and maps safe errors', async () => {
   assert.match(paid.messages[0].text, /Bạn đã đóng đủ 50\.000đ/);
   assert.equal(privateChat.messages[0].text, ZALO_QR_MESSAGES.privateOnly);
 });
+
+test('Zalo /qr lists unpaid slots when unmatched and passes /qr <slot|name> target', async () => {
+  const calls = [];
+  const unmatched = await run({
+    async zaloQr(payload) {
+      calls.push(payload);
+      return {
+        ok: false,
+        error: 'PLAYER_NOT_FOUND',
+        data: {
+          unpaid: [
+            { slot: 2, name: 'Viet Tien', team: 'HOME', remaining: 46500 },
+            { slot: 6, name: 'Kai', team: 'AWAY', remaining: 31500 },
+          ],
+        },
+      };
+    },
+  });
+  const byTarget = await run(
+    {
+      async zaloQr(payload) {
+        calls.push(payload);
+        return {
+          ok: true,
+          qr: { caption: 'Viet Tien • HOME\nSố tiền: 46.500 VND' },
+        };
+      },
+    },
+    createContext(['Viet', 'Tien'])
+  );
+  const ambiguous = await run(
+    {
+      async zaloQr() {
+        return {
+          ok: false,
+          error: 'ZALO_AMBIGUOUS',
+          data: {
+            matches: [
+              { slot: 2, name: 'Viet Tien', team: 'HOME', remaining: 46500 },
+              { slot: 3, name: 'Tien', team: 'AWAY', remaining: 46500 },
+            ],
+          },
+        };
+      },
+    },
+    createContext(['ien'])
+  );
+
+  assert.match(unmatched.messages[0].text, /Gửi \/qr <số> hoặc \/qr <tên>/);
+  assert.match(unmatched.messages[0].text, /2\. Viet Tien \(HOME\) — 46\.500đ/);
+  assert.equal(calls[1].target, 'Viet Tien');
+  assert.match(byTarget.messages[0].text, /Viet Tien • HOME/);
+  assert.match(ambiguous.messages[0].text, /Có nhiều người trùng tên/);
+  assert.match(ambiguous.messages[0].text, /3\. Tien \(AWAY\)/);
+});
