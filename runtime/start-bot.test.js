@@ -1387,8 +1387,8 @@ test('bot runtime migrates /winner and redirects transition /loser', async () =>
   );
   assert.deepEqual(saves, [{ teamThua: 'AWAY' }]);
   assert.equal(state.teamThua, 'AWAY');
-  assert.match(bot.sentMessages[2].text, /HOME/);
-  assert.match(bot.sentMessages[2].text, /AWAY/);
+  assert.match(bot.sentMessages[2].text, /Đã chọn team thắng: \*HOME\*/);
+  assert.doesNotMatch(bot.sentMessages[2].text, /Tiền sân|AWAY/);
 
   assert.equal(
     await runtime.adapter.handleEvent(createEvent('/winner', { id: 999 })),
@@ -1410,7 +1410,7 @@ test('bot runtime migrates /winner and redirects transition /loser', async () =>
   );
   assert.equal(bot.sentMessages.length, 5);
   assert.equal(bot.sentMessages[0].options.message_thread_id, '7');
-  assert.equal(bot.sentMessages[2].options.message_thread_id, '88');
+  assert.equal(bot.sentMessages[2].options.message_thread_id, '7');
   assert.equal(bot.sentMessages[4].options.message_thread_id, '7');
 
   runtime.stop();

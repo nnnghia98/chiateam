@@ -135,7 +135,7 @@ test('independent /winner saves the inverse loser atomically', async () => {
   assert.equal(routed.result.messages[0].channel, 'default');
 });
 
-test('independent /winner saves and announces the two-team fee split', async () => {
+test('independent /winner only confirms the winner even when fee and two-team data exist', async () => {
   const { router, saves, state } = createWinnerRouter({
     state: {
       ...EMPTY_RESULT_STATE,
@@ -154,10 +154,9 @@ test('independent /winner saves and announces the two-team fee split', async () 
 
   assert.deepEqual(saves, [{ teamThua: 'AWAY' }]);
   assert.equal(state.teamThua, 'AWAY');
-  assert.equal(message.channel, 'announcement');
-  assert.match(message.text, /HOME \(thắng\):\nAlice/);
-  assert.match(message.text, /AWAY \(thua\):\nBob\nCarol/);
-  assert.match(message.text, /100\.000 \+ 30\.000 = 130\.000 VND/);
+  assert.equal(message.channel, 'default');
+  assert.equal(message.text, '✅ Đã chọn team thắng: HOME');
+  assert.equal(message.segments[1].bold, true);
 });
 
 test('independent /winner rejects a three-team-only result without saving', async () => {

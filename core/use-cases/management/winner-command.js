@@ -5,8 +5,7 @@ const {
   createRichTextResult,
   createTextResult,
 } = require('../../contracts/command-result');
-const { buildDetailedSplitSegments, normalizeFeeState } = require('./fee-view');
-const { calculateTwoTeamFee } = require('./two-team-fee');
+const { normalizeFeeState } = require('./fee-view');
 
 const WINNER_STATE_KEYS = Object.freeze([
   'tiensan',
@@ -80,8 +79,6 @@ const createDefaultResult = text =>
   createTextResult(text, [], { channel: 'default' });
 const createRichDefaultResult = segments =>
   createRichTextResult(segments, [], { channel: 'default' });
-const createRichAnnouncementResult = segments =>
-  createRichTextResult(segments, [], { channel: 'announcement' });
 
 function createTeamResultSegments(prefix, team) {
   return [{ text: prefix }, { text: team, bold: true }];
@@ -143,26 +140,11 @@ function createWinnerCommand() {
         return { changed: false, code: 'THREE_TEAM_UNSUPPORTED' };
       }
 
-      let breakdown = null;
-
-      if (feeState.tiensan > 0 && hasTwoTeamMembers) {
-        breakdown = calculateTwoTeamFee({
-          tiensan: feeState.tiensan,
-          tiennuoc: feeState.tiennuoc,
-          teamThua: request.loser,
-          teamA: feeState.teamA,
-          teamB: feeState.teamB,
-        });
-      }
-
       return {
         changed: true,
-        code: breakdown ? 'WINNER_SAVED_WITH_SPLIT' : 'WINNER_SAVED',
+        code: 'WINNER_SAVED',
         changes: { teamThua: request.loser },
         winner: request.winner,
-        tiensan: feeState.tiensan,
-        tiennuoc: feeState.tiennuoc,
-        breakdown,
       };
     },
     reply: async (outcome, context, state, authorization = {}) => {
@@ -224,12 +206,6 @@ function createWinnerCommand() {
         return createTextResult(
           `${WINNER_MESSAGES.current}${outcome.winner}\n\n${WINNER_MESSAGES.chooseWinner}`,
           pickActions
-        );
-      }
-
-      if (outcome.code === 'WINNER_SAVED_WITH_SPLIT') {
-        return createRichAnnouncementResult(
-          buildDetailedSplitSegments(outcome)
         );
       }
 
