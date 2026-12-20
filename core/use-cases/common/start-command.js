@@ -128,7 +128,6 @@ function buildTelegramMenuHelpSegments(greeting = '👋 chiateam bot') {
         '\n\nQuản lý bình chọn, bench, chia team, sân & chi phí, trận đấu và cá nhân ngay trên Telegram.' +
         '\n\nChọn một nút trong menu bên dưới để mở hub tương ứng.' +
         '\nThao tác admin nằm trong từng hub hoặc mục Quản trị.' +
-        '\nBạn vẫn có thể nhập các lệnh được hỗ trợ trực tiếp.' +
         '\n\nDùng /start để hiện lại menu.',
     },
   ];

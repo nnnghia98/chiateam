@@ -300,3 +300,97 @@ test('help uses a fallback icon for an unknown category', async () => {
   const message = (await router.run(context())).result.messages[0];
   assert.match(message.text, /📋 NEW CATEGORY/);
 });
+
+test('telegram menuOnly /start guides users to hubs without advertising typed commands', async () => {
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      createStartCommand({
+        menuOnly: true,
+        getGreeting: actorValue => `Xin chào ${actorValue.displayName}`,
+        commandRules: () => ({}),
+      }),
+    ]),
+    stateRepository: createStateRepository({
+      async load() {
+        throw new Error('must not load');
+      },
+      async save() {
+        throw new Error('must not save');
+      },
+    }),
+    commandRules: () => ({}),
+  });
+
+  const message = (await router.run(context())).result.messages[0];
+  assert.equal(message.channel, 'source');
+  assert.match(message.text, /^Xin chào Nghia/);
+  assert.match(
+    message.text,
+    /Chọn một nút trong menu bên dưới để mở hub tương ứng\./
+  );
+  assert.match(
+    message.text,
+    /Thao tác admin nằm trong từng hub hoặc mục Quản trị\./
+  );
+  assert.match(message.text, /Dùng \/start để hiện lại menu\./);
+  assert.doesNotMatch(
+    message.text,
+    /Bạn vẫn có thể nhập các lệnh được hỗ trợ trực tiếp\./
+  );
+});
+
+test('zalo /start still lists Zalo slash commands', async () => {
+  const zaloManifest = [
+    'start',
+    'qr',
+    'vote',
+    'bench',
+    'team',
+    'poll',
+    'dempoll',
+    'subscribe',
+    'unsubscribe',
+    'zalosay',
+  ].map(name => ({
+    name,
+    category: 'Zalo',
+    usage: `/${name}`,
+    description: `${name} command`,
+    permission: name === 'zalosay' ? 'admin' : 'player',
+  }));
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      createStartCommand({
+        manifest: zaloManifest,
+        includeQuickStart: false,
+        commandRules: () => ({}),
+      }),
+    ]),
+    stateRepository: createStateRepository({
+      async load() {
+        throw new Error('must not load');
+      },
+      async save() {
+        throw new Error('must not save');
+      },
+    }),
+    commandRules: () => ({}),
+  });
+
+  const message = (
+    await router.run({
+      command: 'start',
+      args: [],
+      actor: { platform: 'zalo', externalId: 'z1', displayName: 'Lan' },
+      conversation: { externalId: 'z-chat' },
+    })
+  ).result.messages[0];
+
+  assert.equal(message.channel, 'source');
+  zaloManifest
+    .filter(entry => entry.name !== 'start')
+    .forEach(entry => {
+      assert.match(message.text, new RegExp(`\\/${entry.name}\\b`));
+    });
+  assert.match(message.text, /\/start/);
+});

@@ -228,8 +228,8 @@ async function bootstrapBot() {
   });
 
   // Keep only Telegram poll-answer ingestion as a temporary platform event.
-  // The command menu advertises /start. All supported slash commands and
-  // aliases remain usable alongside reply-keyboard and inline actions.
+  // Only /start is accepted as typed input with a slash. Buttons and Jev
+  // route actions independently of the slash-command filter.
   taoVoteCommand({
     members,
     getActiveVote,

@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { startBotRuntime } = require('./start-bot');
+const { createHubCommand } = require('../core/use-cases/common/hub-command');
 const {
   createStartCommand,
 } = require('../core/use-cases/common/start-command');
@@ -51,6 +52,7 @@ function createFixture(t) {
     bot,
     definitions: [
       createStartCommand({ menuOnly: true }),
+      createHubCommand(),
       createVoteCommand(),
       createResetCommand({
         voteController: { close: async () => ({ closed: true }) },
@@ -169,10 +171,9 @@ test('Telegram vote menu opens choices and records the selected answer', async t
   assert.equal(fixture.sent[1].chatId, '-456');
   assert.equal(fixture.sent[1].options.message_thread_id, '10');
 
-  assert.equal(await adapter.handleEvent(event('/vote 1')), true);
+  assert.equal(await adapter.handleEvent(event('/vote 1')), false);
   assert.equal(fixture.saves, 1);
   assert.deepEqual(fixture.permissions, [
-    { command: 'vote', permission: 'player' },
     { command: 'vote', permission: 'player' },
     { command: 'vote', permission: 'player' },
   ]);
@@ -182,7 +183,7 @@ test('Telegram vote menu opens choices and records the selected answer', async t
     event('🗳️ Vote ngay', { id: 789, first_name: 'Minh' })
   );
   assert.equal(fixture.saves, 1);
-  assert.equal(fixture.permissions.length, 4);
+  assert.equal(fixture.permissions.length, 3);
   assert.match(fixture.sent.at(-1).text, /không có quyền/);
 
   fixture.pause();
@@ -190,31 +191,46 @@ test('Telegram vote menu opens choices and records the selected answer', async t
     event('🗳️ Vote ngay', { id: 789, first_name: 'Minh' })
   );
   assert.equal(fixture.saves, 1);
-  assert.equal(fixture.permissions.length, 4);
+  assert.equal(fixture.permissions.length, 3);
   assert.match(fixture.sent.at(-1).text, /paused/i);
   assert.equal(fixture.sent.at(-1).chatId, '-456');
   assert.equal(fixture.sent.at(-1).options.message_thread_id, '10');
 });
 
-test('Telegram /reset is usable by an admin and cannot reset data for a player', async t => {
+test('Telegram ignores typed resets and requires admin hub confirmation', async t => {
   const fixture = createFixture(t);
+  const { adapter } = fixture.runtime;
   fixture.state.bench = [{ name: 'Existing player' }];
-  await fixture.runtime.adapter.handleEvent(event('/reset', { id: 789 }));
+  for (const text of ['/reset', '/reset@ChiaTeamBot', '/reset confirm']) {
+    assert.equal(await adapter.handleEvent(event(text)), false);
+  }
+  assert.equal(fixture.sent.length, 0);
+  await adapter.handleEvent(event('♻️ Reset', { id: 789 }));
   assert.equal(fixture.saves, 0);
   assert.equal(fixture.state.bench.length, 1);
   assert.match(fixture.sent.at(-1).text, /Chỉ admin/);
-  await fixture.runtime.adapter.handleEvent(event('/reset@ChiaTeamBot'));
+  await adapter.handleEvent(event('⚙️ Quản trị'));
+  const tap = label => {
+    const buttons = fixture.sent.at(-1).options.reply_markup.inline_keyboard;
+    return adapter.handleAction({
+      id: label,
+      data: buttons.flat().find(button => button.text === label).callback_data,
+      from: event('').from,
+      message: { ...event(''), message_id: fixture.sent.length },
+    });
+  };
+  await tap('♻️ Reset trận');
   assert.equal(fixture.saves, 0);
   assert.equal(fixture.state.bench.length, 1);
   assert.match(fixture.sent.at(-1).text, /Xác nhận reset/);
-  await fixture.runtime.adapter.handleEvent(event('/reset confirm'));
+  await tap('✅ Xác nhận Reset');
   assert.equal(fixture.saves, 1);
   assert.deepEqual(fixture.state.bench, []);
   assert.equal(fixture.state.activeVote, null);
   assert.match(fixture.sent.at(-1).text, /ĐÃ RESET/);
 });
 
-test('new keyboard commands keep the same permission check as typed commands', async t => {
+test('the edit bench keyboard action still requires admin permission', async t => {
   const fixture = createFixture(t);
   await fixture.runtime.adapter.handleEvent(event('✏️ Sửa bench', { id: 789 }));
   assert.equal(fixture.saves, 0);

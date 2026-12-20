@@ -202,7 +202,7 @@ test('Jev keeps permissions, disabled controls, no-vote checks, and API failures
   assert.match(empty.sent.at(-1).text, /Chưa có vote/);
 });
 
-test('Jev ignores group chat without own mention and preserves slash/button routes', async t => {
+test('Jev ignores unmentioned group chat, blocked slash commands and buttons', async t => {
   const f = fixture(t);
   const adapter = f.runtime.adapter;
   assert.equal(
@@ -210,7 +210,8 @@ test('Jev ignores group chat without own mention and preserves slash/button rout
     false
   );
   assert.equal(await adapter.handleEvent(event('@OtherBot vote')), false);
-  assert.equal(await adapter.handleEvent(event('/vote 1')), true);
+  assert.equal(await adapter.handleEvent(event('/vote 1')), false);
+  assert.equal(f.sent.length, 0);
   assert.equal(
     await adapter.handleEvent({ ...event(), from: { id: 99, is_bot: true } }),
     false

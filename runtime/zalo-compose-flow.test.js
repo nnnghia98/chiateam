@@ -245,8 +245,18 @@ function createHarness({
   };
 }
 
-test('compose menu, direct text, and multiline text preview require confirmation', async () => {
-  const h = createHarness();
+function tapLatest(h, row = 0) {
+  const messages = h.telegram.sentMessages;
+  const button = messages.at(-1).options.reply_markup.inline_keyboard[row][0];
+  return h.adapter.handleAction({
+    id: `tap-${messages.length}`,
+    data: button.callback_data,
+    from: telegramText('').from,
+    message: telegramText('', { messageId: messages.length }),
+  });
+}
+
+async function openCompose(h, mode) {
   assert.equal(await h.adapter.handleEvent(telegramText('📣 Gửi Zalo')), true);
   const menu = h.telegram.sentMessages.at(-1);
   assert.deepEqual(
@@ -254,12 +264,17 @@ test('compose menu, direct text, and multiline text preview require confirmation
     ['Text', 'Image']
   );
 
-  await h.adapter.handleAction({
-    id: 'menu-text',
-    data: menu.options.reply_markup.inline_keyboard[0][0].callback_data,
-    from: telegramText('').from,
-    message: { chat: { id: -42 }, message_thread_id: 9, message_id: 1 },
-  });
+  await tapLatest(h, mode === 'Image' ? 1 : 0);
+}
+
+test('Telegram ignores typed broadcast commands and previews text from the menu', async () => {
+  const h = createHarness();
+  for (const text of ['/zalosay@ChiaTeamBot direct text', '/say --text']) {
+    assert.equal(await h.adapter.handleEvent(telegramText(text)), false);
+  }
+  assert.equal(h.prepareCalls, 0);
+  assert.equal(h.telegram.sentMessages.length, 0);
+  await openCompose(h, 'Text');
   assert.match(h.telegram.sentMessages.at(-1).text, /Gửi nội dung thông báo/);
   assert.deepEqual(h.telegram.deletedMessages, [
     { chatId: '-42', messageId: 1 },
@@ -270,21 +285,20 @@ test('compose menu, direct text, and multiline text preview require confirmation
     { chatId: '-42', messageId: 2 },
   ]);
 
-  await h.adapter.handleEvent(telegramText('/zalosay@ChiaTeamBot direct text'));
-  assert.equal(h.prepareCalls, 2);
-  assert.match(h.telegram.sentMessages.at(-1).text, /direct text/);
+  assert.equal(h.prepareCalls, 1);
+  assert.match(h.telegram.sentMessages.at(-1).text, /menu text/);
   assert.equal(h.zaloCalls.length, 0);
 
-  await h.adapter.handleEvent(telegramText('/say --text'));
+  await openCompose(h, 'Text');
   await h.adapter.handleEvent(telegramText('line one\nline two'));
-  assert.equal(h.prepareCalls, 3);
+  assert.equal(h.prepareCalls, 2);
   assert.match(h.telegram.sentMessages.at(-1).text, /line one\nline two/);
   assert.equal(h.zaloCalls.length, 0);
 });
 
 test('image photo only and caption upload once, preview, then sendPhoto once', async () => {
   const h = createHarness({ recipients: ['zalo-a'] });
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   await h.adapter.handleEvent(
     telegramPhoto({ fileId: 'photo-1', caption: 'first line\nsecond line' })
   );
@@ -328,7 +342,7 @@ test('image photo only and caption upload once, preview, then sendPhoto once', a
 
 test('wrong actor, chat, thread, albums, and oversized photos do not upload or prepare', async () => {
   const h = createHarness();
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   await h.adapter.handleEvent(
     telegramPhoto({ userId: 8, fileId: 'wrong-user' })
   );
@@ -355,7 +369,7 @@ test('wrong actor, chat, thread, albums, and oversized photos do not upload or p
 
 test('wrong attachment and long caption re-prompt, then a valid photo succeeds', async () => {
   const h = createHarness({ recipients: ['zalo-a'] });
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   await h.adapter.handleEvent({
     ...telegramText(''),
     document: { file_id: 'doc-1', file_size: 4 },
@@ -376,7 +390,7 @@ test('wrong attachment and long caption re-prompt, then a valid photo succeeds',
 
 test('duplicate concurrent photo update uploads and prepares only once', async () => {
   const h = createHarness({ recipients: ['zalo-a'] });
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   const photo = telegramPhoto({
     caption: 'once',
     fileId: 'same',
@@ -393,7 +407,7 @@ test('duplicate concurrent photo update uploads and prepares only once', async (
 test('pending image mode expires after ten minutes', async () => {
   let clock = 1000;
   const h = createHarness({ now: () => clock });
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   clock += 10 * 60 * 1000 + 1;
   await h.adapter.handleEvent(telegramPhoto({ fileId: 'expired' }));
   assert.equal(h.uploadCalls, 0);
@@ -411,7 +425,7 @@ test('failed photo preview reports in the source topic, restores image input, an
     }
     return originalSendPhoto(...args);
   };
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   await h.adapter.handleEvent(telegramPhoto({ fileId: 'first' }));
   assert.equal(h.zaloCalls.length, 0);
   assert.equal(h.telegram.sentMessages.at(-1).chatId, '-42');
@@ -436,7 +450,7 @@ test('failed text preview reports once and restores pending text input', async (
     }
     return originalSendMessage(chatId, text, options);
   };
-  await h.adapter.handleEvent(telegramText('/zalosay --text'));
+  await openCompose(h, 'Text');
   await h.adapter.handleEvent(telegramText('retry text'));
   assert.equal(h.zaloCalls.length, 0);
   assert.equal(h.telegram.sentMessages.at(-1).chatId, '-42');
@@ -456,9 +470,9 @@ test('late image upload failure cannot revive image mode after stop or text swit
       code: 'IMAGE_UPLOAD_FAILED',
     }),
   });
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   const pendingPhoto = h.adapter.handleEvent(telegramPhoto({ fileId: 'late' }));
-  await h.adapter.handleEvent(telegramText('/zalosay --stop'));
+  await tapLatest(h);
   rejectUpload();
   await pendingPhoto;
   assert.equal(
@@ -477,11 +491,11 @@ test('late image upload failure cannot revive image mode after stop or text swit
       code: 'IMAGE_UPLOAD_FAILED',
     }),
   });
-  await switched.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(switched, 'Image');
   const delayedPhoto = switched.adapter.handleEvent(
     telegramPhoto({ fileId: 'late-switch' })
   );
-  await switched.adapter.handleEvent(telegramText('/zalosay --text'));
+  await openCompose(switched, 'Text');
   await switched.adapter.handleEvent(telegramText('text survives'));
   release();
   await delayedPhoto;
@@ -491,8 +505,8 @@ test('late image upload failure cannot revive image mode after stop or text swit
 
 test('stop cancels a pending draft and permission denial never uploads or sends', async () => {
   const stopBeforeUpload = createHarness();
-  await stopBeforeUpload.adapter.handleEvent(telegramText('/zalosay --image'));
-  await stopBeforeUpload.adapter.handleEvent(telegramText('/zalosay --stop'));
+  await openCompose(stopBeforeUpload, 'Image');
+  await tapLatest(stopBeforeUpload);
   await stopBeforeUpload.adapter.handleEvent(
     telegramPhoto({ fileId: 'stopped-before-upload' })
   );
@@ -500,7 +514,7 @@ test('stop cancels a pending draft and permission denial never uploads or sends'
   assert.equal(stopBeforeUpload.prepareCalls, 0);
 
   const h = createHarness({ recipients: ['zalo-a'] });
-  await h.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(h, 'Image');
   await h.adapter.handleEvent(
     telegramPhoto({ fileId: 'photo-stop', caption: 'caption' })
   );
@@ -521,7 +535,7 @@ test('stop cancels a pending draft and permission denial never uploads or sends'
 
   let allowed = true;
   const denied = createHarness({ permission: () => allowed });
-  await denied.adapter.handleEvent(telegramText('/zalosay --image'));
+  await openCompose(denied, 'Image');
   allowed = false;
   await denied.adapter.handleEvent(telegramPhoto({ fileId: 'denied' }));
   assert.equal(denied.uploadCalls, 0);
@@ -531,21 +545,8 @@ test('stop cancels a pending draft and permission denial never uploads or sends'
 
 test('compose prompt cancel deletes prompt and denied tap keeps compose menu', async () => {
   const h = createHarness();
-  await h.adapter.handleEvent(telegramText('📣 Gửi Zalo'));
-  const menu = h.telegram.sentMessages.at(-1);
-  await h.adapter.handleAction({
-    id: 'pick-image',
-    data: menu.options.reply_markup.inline_keyboard[1][0].callback_data,
-    from: telegramText('').from,
-    message: { chat: { id: -42 }, message_thread_id: 9, message_id: 1 },
-  });
-  const prompt = h.telegram.sentMessages.at(-1);
-  await h.adapter.handleAction({
-    id: 'stop-prompt',
-    data: prompt.options.reply_markup.inline_keyboard[0][0].callback_data,
-    from: telegramText('').from,
-    message: { chat: { id: -42 }, message_thread_id: 9, message_id: 2 },
-  });
+  await openCompose(h, 'Image');
+  await tapLatest(h);
   assert.deepEqual(h.telegram.deletedMessages, [
     { chatId: '-42', messageId: 1 },
     { chatId: '-42', messageId: 2 },
