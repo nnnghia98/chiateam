@@ -62,13 +62,19 @@ function createNaturalLanguage(result) {
   };
 }
 
-function createAdapter({ naturalLanguage, run, commandGate } = {}) {
+function createAdapter({
+  naturalLanguage,
+  run,
+  commandGate,
+  allowedSlashCommands,
+} = {}) {
   const client = new MockZaloClient();
   const contexts = [];
   const adapter = createZaloAdapter({
     client,
     naturalLanguage,
     commandGate,
+    allowedSlashCommands,
     router: {
       async run(context) {
         contexts.push(context);
@@ -165,6 +171,40 @@ test('Zalo adapter gives a pending text prompt precedence over Jev', async () =>
   assert.deepEqual(contexts[1].args, ['Đá']);
 });
 
+test('QR slot and name replies take priority over numeric votes and Jev', async () => {
+  const naturalLanguage = createNaturalLanguage({
+    command: 'qr',
+    args: [],
+    rawArgs: '',
+  });
+  const { adapter, contexts } = createAdapter({
+    naturalLanguage,
+    allowedSlashCommands: [],
+    run: async (_context, call) => ({
+      handled: true,
+      result:
+        call < 3
+          ? createTextResult('Chọn người', [], {
+              input: { command: 'qr', args: [] },
+            })
+          : createTextResult('OK'),
+    }),
+  });
+  for (const text of ['Lấy mã QR', '/vote 1', '1', 'Nam', '0']) {
+    await adapter.handleUpdate(createUpdate(text, { messageId: text }));
+  }
+  assert.equal(naturalLanguage.calls.length, 1);
+  assert.deepEqual(
+    contexts.map(({ command, args }) => [command, args]),
+    [
+      ['qr', []],
+      ['qr', ['1']],
+      ['qr', ['Nam']],
+      ['vote', ['0']],
+    ]
+  );
+});
+
 test('Zalo adapter sends the Jev clarification hint without a slash command', async () => {
   const naturalLanguage = createNaturalLanguage({
     message: MESSAGES.clarify,
@@ -206,6 +246,60 @@ test('Zalo adapter does not call Jev while commands are paused', async () => {
   assert.equal(naturalLanguage.calls.length, 0);
   assert.equal(contexts.length, 0);
   assert.equal(client.sentMessages.length, 0);
+});
+
+test('private opt-out works with Jev disabled and commands paused', async () => {
+  const { adapter, contexts } = createAdapter({
+    naturalLanguage: null,
+    allowedSlashCommands: [],
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: false }),
+    },
+  });
+  assert.equal(
+    await adapter.handleUpdate(createUpdate('Ngừng nhận thông báo')),
+    true
+  );
+  assert.equal(contexts[0].command, 'unsubscribe');
+});
+
+test('bot messages leave a pending QR prompt intact and human opt-out clears it', async () => {
+  const naturalLanguage = createNaturalLanguage({
+    command: 'qr',
+    args: [],
+    rawArgs: '',
+  });
+  const { adapter, contexts } = createAdapter({
+    naturalLanguage,
+    allowedSlashCommands: [],
+    run: async context => ({
+      handled: true,
+      result:
+        context.command === 'qr'
+          ? createTextResult('Chọn người', [], {
+              input: { command: 'qr', args: [] },
+            })
+          : createTextResult('OK'),
+    }),
+  });
+  await adapter.handleEvent(createUpdate('Lấy mã QR'));
+  for (const text of ['1', 'Nam', 'unsubscribe']) {
+    const bot = createUpdate(text, { from: { is_bot: true } });
+    assert.equal(await adapter.handleEvent(bot), false);
+  }
+  await adapter.handleEvent(createUpdate('Nam'));
+  await adapter.handleEvent(createUpdate('Ngừng nhận thông báo'));
+  await adapter.handleEvent(createUpdate('1'));
+  assert.equal(naturalLanguage.calls.length, 1);
+  assert.deepEqual(
+    contexts.map(({ command, args }) => [command, args]),
+    [
+      ['qr', []],
+      ['qr', ['Nam']],
+      ['unsubscribe', []],
+      ['vote', ['1']],
+    ]
+  );
 });
 
 test('Zalo adapter keeps the pre-write gate check after Jev', async () => {

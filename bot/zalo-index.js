@@ -1,14 +1,5 @@
 require('../config/load-env').loadEnv();
-const {
-  shouldDelegate,
-  startManagedSupervisor,
-  sendReady,
-} = require('../runtime/managed-bootstrap');
-const { safeError } = require('../runtime/managed-process');
-if (shouldDelegate()) {
-  startManagedSupervisor({ service: 'zalo-polling', entrypoint: __filename });
-  return;
-}
+const { safeError } = require('../runtime/safe-error');
 
 const { createZaloBotClient } = require('../platforms/zalo/client');
 const {
@@ -93,8 +84,6 @@ async function runZaloBot() {
     { bot: application.botInfo?.name || application.botInfo?.display_name },
     'success'
   );
-  sendReady(process.env.MANAGEMENT_SERVICE || 'zalo-polling');
-
   const stop = async signal => {
     if (stopping) return;
     stopping = true;

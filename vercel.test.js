@@ -37,21 +37,15 @@ test('Vercel leaves shared source available for automatic file tracing', () => {
   }
 
   const apiIgnoreIndex = rules.indexOf('/api/*');
-  for (const entry of ['zalo-webhook.mjs', 'messenger-webhook.mjs']) {
-    const allowIndex = rules.indexOf(`!/api/${entry}`);
-    assert.ok(
-      allowIndex > apiIgnoreIndex,
-      `Webhook entry must follow /api/*: ${entry}`
-    );
+  assert.ok(apiIgnoreIndex >= 0);
+  const webhookEntries = Object.keys(require('./vercel.json').functions).map(
+    entry => `!/${entry}`
+  );
+  assert.deepEqual(
+    new Set(rules.filter(rule => rule.startsWith('!/api/'))),
+    new Set(webhookEntries)
+  );
+  for (const entry of webhookEntries) {
+    assert.ok(rules.indexOf(entry) > apiIgnoreIndex, entry);
   }
-
-  const managementIgnoreIndex = rules.indexOf('/api/management/*');
-  assert.ok(
-    rules.indexOf('!/api/management/catalog.js') > managementIgnoreIndex,
-    'Management catalog must follow its ignore rule'
-  );
-  assert.ok(
-    rules.includes('!/api/management/catalog.js'),
-    'Management catalog must stay available to the webhook'
-  );
 });

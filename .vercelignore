@@ -3,9 +3,6 @@
 /api/*
 !/api/zalo-webhook.mjs
 !/api/messenger-webhook.mjs
-!/api/management
-/api/management/*
-!/api/management/catalog.js
 
 # Never upload local or generated data.
 .env*

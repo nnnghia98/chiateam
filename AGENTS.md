@@ -15,8 +15,8 @@
 - `core/` contains platform-neutral commands, football rules, and payment
   matching. `platforms/` contains thin Telegram, Zalo, and Messenger adapters.
 - `runtime/` wires shared commands and repositories.
-- `api/` is the HTTP API, domain services, and admin panel backend. The API is
-  the only PostgreSQL writer.
+- `api/` contains the HTTP API and domain services. The API is the only
+  PostgreSQL writer.
 - `api/db/postgres-schema.sql` is the canonical fresh schema.
   `api/db/init-database.js` (`yarn init-db`) ensures existing runtime tables.
 - `docs/` holds the baseline guides. Start with `docs/ARCHITECTURE.md`,
@@ -29,14 +29,13 @@
 - The Telegram bot polls for updates. The HTTP API handles match data and
   incoming payments. The Zalo webhook runs from `api/zalo-webhook.mjs`.
 - PostgreSQL stores bot state. There is no file fallback.
-- The admin panel web app lives in a separate repository. The admin panel
-  backend is `api/management-index.js` (`yarn admin`).
+- The API and bot processes read their configuration from the environment at startup.
 - Messenger is a local prototype.
 
 ## Baseline Docs
 
 - Human entry: `README.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`.
-- Operations: `docs/ADMIN_PANEL.md`, `docs/DATABASE_SETUP.md`,
+- Operations: `docs/DATABASE_SETUP.md`,
   `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`.
 - Interfaces: `docs/BOT_COMMANDS.md`, `docs/API.md`, `docs/CONFIGURATION.md`,
   `docs/PAYMENT_QR_AND_WEBHOOK.md`.
@@ -64,7 +63,7 @@ matching baseline doc in the same change.
 
 ## Adapter Independence and Host Channel
 
-- Telegram users can use all supported slash commands and alternate names. Recommend menu buttons for convenience, but do not force users to use them. Keep the same permission checks for typed commands and buttons.
+- Telegram accepts only `/start` as a typed slash command. Use the reply keyboard, inline hub buttons, and Jev natural language for other actions. Keep the same permission checks across all entry points. Zalo also disables typed slash commands and uses Jev natural human language (plus `1`/`0` short votes and plain-text QR follow-up replies).
 
 - Each adapter (the code that connects one messaging platform to the bot) is standalone. A change to one adapter does not mean another adapter must change.
 - Search related adapters to understand the impact, but keep edits within the requested adapter. If another adapter needs a change, tell the user first. Explain which adapter needs to change and why before editing it.
@@ -80,9 +79,6 @@ matching baseline doc in the same change.
 ## Product Name
 
 - Write the product name as **chiateam** in all product text and documentation.
-- Use **admin panel** as the name for the bot settings and control features in this project.
-- Use this name in replies, UI text, documentation, and new agent instructions.
-- Call the service that handles these settings the **admin panel backend** (the server that handles admin panel requests). Call the Next.js app the **admin panel web app** when the two need to be distinguished.
 - Keep existing API paths, environment variable names, headers, commands, and code identifiers compatible with the bot services. A name change alone must not break these connections.
 
 ## Package Manager
@@ -145,8 +141,8 @@ docs(root): add git commit conventions
 ## Environment File Rules
 
 - Every environment owns one root `.env` file with its own values.
-- Keep `.env` and `.env.example` organized under two main sections: `BOT` and `API`. Put admin panel backend settings under `API`; explain shared settings in comments rather than duplicating them.
-- Keep only settings that a supported runtime, script, or deployment uses. Preserve optional feature settings and supported aliases when they still have consumers. Admin panel web app login settings belong in that app's own environment.
+- Keep `.env` and `.env.example` organized in two sections, `BOT` and `API`. Explain shared values in comments without duplicating them.
+- Keep only settings that a supported runtime, script, or deployment uses. Preserve optional feature settings and supported aliases when they still have consumers.
 - Runtime and Docker commands must load `.env`; do not select another file with `ENV_FILE`.
 - Do not add environment-suffixed runtime files such as `.env.production` or `.env.local`.
 - `NODE_ENV` may describe the runtime mode, but it must not select the env file.

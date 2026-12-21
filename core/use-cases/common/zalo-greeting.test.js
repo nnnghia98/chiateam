@@ -6,7 +6,7 @@ const {
   createZaloGreetingResult,
 } = require('./zalo-greeting');
 
-test('Zalo greeting keeps configured text and adds icon quick links', () => {
+test('Zalo greeting keeps configured text and adds natural-language quick links', () => {
   const result = createZaloGreetingResult(
     { displayName: 'Nghia' },
     { ZALO_GREETING_TEXT: 'Xin chào {name}!' }
@@ -14,10 +14,12 @@ test('Zalo greeting keeps configured text and adds icon quick links', () => {
   const text = result.messages[0].text;
 
   assert.match(text, /^Xin chào Nghia!/);
-  assert.match(text, /🔔 \/subscribe — Nhận thông báo của đội/);
-  assert.match(text, /🗳️ \/poll — Xem vote đang mở/);
-  assert.match(text, /⚽ \/team — Xem đội hình/);
-  assert.match(text, /📚 \/start — Xem tất cả lệnh$/);
+  assert.match(text, /Đăng ký nhận thông báo/);
+  assert.match(text, /Xem bình chọn/);
+  assert.match(text, /Xem đội hình/);
+  assert.match(text, /Lấy mã QR/);
+  assert.match(text, /Hướng dẫn/);
+  assert.doesNotMatch(text, /\/(start|poll|team|subscribe|unsubscribe|qr)\b/);
   assert.equal(
     buildZaloGreeting(
       { displayName: 'Nghia' },

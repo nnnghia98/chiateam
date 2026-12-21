@@ -27,6 +27,7 @@ function startZaloBotRuntime({
   botControlsClient,
   onError,
   naturalLanguage,
+  allowedSlashCommands = [],
 } = {}) {
   if (typeof listenForClientEvents !== 'boolean') {
     throw new TypeError('Zalo runtime listener flag must be a boolean.');
@@ -51,6 +52,7 @@ function startZaloBotRuntime({
   const adapter = createZaloAdapter({
     client,
     router,
+    allowedSlashCommands,
     naturalLanguage:
       naturalLanguage === undefined
         ? createZaloJevVoteRouter({ stateRepository, env })

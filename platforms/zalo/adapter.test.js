@@ -37,7 +37,7 @@ function createUpdate(text = '/bench', overrides = {}) {
   return {
     ok: true,
     result: {
-      event_name: 'message.text.received',
+      event_name: overrides.event_name ?? 'message.text.received',
       message: {
         from: {
           id: 'user-1',
@@ -66,6 +66,26 @@ test('Zalo command parser supports command arguments', () => {
   });
   assert.equal(parseZaloCommandText('hello'), null);
   assert.equal(parseZaloCommandText('/bad.command'), null);
+});
+
+test('Zalo slash allowlist normalizes names and rejects invalid configuration', () => {
+  const options = {
+    client: new MockZaloClient(),
+    router: { run: async () => ({ handled: false }) },
+  };
+  assert.throws(
+    () => createZaloAdapter({ ...options, allowedSlashCommands: 'team' }),
+    /must be an array/
+  );
+  const adapter = createZaloAdapter({
+    ...options,
+    allowedSlashCommands: ['/TEAM'],
+  });
+  assert.equal(
+    adapter.toCommandContext(createUpdate('/team 3')).command,
+    'team'
+  );
+  assert.equal(adapter.toCommandContext(createUpdate('/start')), null);
 });
 
 test('Zalo adapter creates a platform-neutral context', () => {
@@ -223,6 +243,68 @@ test('Zalo adapter registers and removes one message listener', () => {
 
   adapter.stop();
   assert.equal(client.listenerCount('message'), 0);
+});
+
+test('only exact private human opt-outs bypass a pending action or pause', async () => {
+  const contexts = [];
+  const adapter = createZaloAdapter({
+    client: new MockZaloClient(),
+    naturalLanguage: null,
+    allowedSlashCommands: [],
+    commandGate: {
+      check: async () => ({ available: false, commandsEnabled: false }),
+    },
+    router: {
+      async run(context) {
+        contexts.push(context);
+        return { handled: true, result: createTextResult('OK') };
+      },
+    },
+  });
+  for (const text of [
+    '  NGỪNG NHẬN THÔNG BÁO  ',
+    'Hủy nhận thông báo',
+    'Huỷ nhận thông báo',
+    'Tắt thông báo',
+    'Unsubscribe',
+  ]) {
+    assert.equal(await adapter.handleEvent(createUpdate(text)), true);
+    const { command, args, rawArgs } = contexts.at(-1);
+    assert.deepEqual(
+      { command, args, rawArgs },
+      {
+        command: 'unsubscribe',
+        args: [],
+        rawArgs: '',
+      }
+    );
+  }
+  for (const event of [
+    createUpdate('unsubscribe please'),
+    createUpdate('/unsubscribe'),
+    createUpdate('unsubscribe', { chat: { chat_type: 'GROUP' } }),
+    createUpdate('unsubscribe', { from: { is_bot: true } }),
+    createUpdate('unsubscribe', { event_name: 'message.image.received' }),
+  ]) {
+    assert.equal(await adapter.handleEvent(event), false);
+  }
+  assert.equal(contexts.length, 5);
+});
+
+test('first private chat greets once with Jev disabled', async () => {
+  const client = new MockZaloClient();
+  let claims = 0;
+  const adapter = createZaloAdapter({
+    client,
+    naturalLanguage: null,
+    greetingEnabled: true,
+    greetingRepository: { claim: async () => ++claims === 1 },
+    router: { run: async () => assert.fail('Unexpected command') },
+  });
+  assert.equal(await adapter.handleEvent(createUpdate('hi')), true);
+  assert.equal(await adapter.handleEvent(createUpdate('hello')), false);
+  assert.equal(client.sentMessages.length, 1);
+  assert.match(client.sentMessages[0].text, /Chào Nghia/);
 });
 
 test('Zalo unsubscribe stays available when controls API is down', async () => {

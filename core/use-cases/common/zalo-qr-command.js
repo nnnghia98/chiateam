@@ -7,26 +7,27 @@ const {
 } = require('../../contracts/command-result');
 
 const ZALO_QR_MESSAGES = Object.freeze({
-  privateOnly: 'Mở chat riêng với bot và gửi /qr để lấy mã QR đóng tiền.',
-  zaloOnly: 'Lệnh /qr chỉ dùng trong chat Zalo.',
-  usage: 'Gửi /qr hoặc /qr <số thứ tự hoặc tên> (tối đa 64 ký tự).',
+  privateOnly:
+    'Mở chat riêng với bot và nhắn "lấy mã QR" để lấy mã QR đóng tiền.',
+  zaloOnly: 'Tính năng lấy mã QR chỉ dùng trong chat Zalo.',
+  usage: 'Nhắn "lấy mã QR" hoặc kèm số thứ tự/tên (tối đa 64 ký tự).',
   unavailable: '❌ Chưa tạo được mã QR. Vui lòng thử lại sau ít phút.',
   notLinked:
     '⚠️ Không tìm thấy bạn trong đội hiện tại. Nhờ admin kiểm tra tên Zalo của bạn.',
   unpaidHeader:
-    '⚠️ Không tìm thấy tên Zalo của bạn trong danh sách.\nGửi /qr <số> hoặc /qr <tên> để lấy mã QR:',
+    '⚠️ Không tìm thấy tên Zalo của bạn trong danh sách.\nTrả lời số thứ tự hoặc tên của bạn trong danh sách:',
   targetNotFoundHeader:
-    '⚠️ Không tìm thấy người tương ứng.\nGửi /qr <số> hoặc /qr <tên> theo danh sách chưa đóng:',
+    '⚠️ Không tìm thấy người tương ứng.\nTrả lời số thứ tự hoặc tên trong danh sách chưa đóng:',
   allPaid: '✅ Tất cả mọi người trong phiên hiện tại đã đóng đủ rồi!',
   ambiguous:
     '⚠️ Tên Zalo của bạn trùng với nhiều người trong đội. Nhờ admin kiểm tra lại.',
   ambiguousHeader:
-    '⚠️ Có nhiều người trùng tên. Gửi /qr <số> để chọn đúng người:',
+    '⚠️ Có nhiều người trùng tên. Trả lời số thứ tự hoặc tên của bạn trong danh sách:',
   sessionOutdated:
-    '⚠️ Phiên thanh toán đã thay đổi. Nhờ admin bấm 🔄 Cập nhật trong /thanhtoan rồi thử lại.',
+    '⚠️ Phiên thanh toán đã thay đổi. Nhờ admin cập nhật danh sách thanh toán rồi thử lại.',
   completed:
     '✅ Danh sách thanh toán của đội này đã hoàn tất và lưu DB. Không cần đóng lại.',
-  noFees: '⚠️ Chưa có tiền sân. Nhờ admin nhập /tiensan trước.',
+  noFees: '⚠️ Chưa có tiền sân. Nhờ admin nhập tiền sân trước.',
   threeTeams: '⚠️ Chưa hỗ trợ QR cho 3 team.',
   bankMissing: '⚠️ Chưa cấu hình tài khoản nhận tiền. Nhờ admin kiểm tra lại.',
   bankInvalid:
@@ -141,7 +142,13 @@ function createZaloQrCommand({ paymentClient } = {}) {
           const header = outcome.target
             ? ZALO_QR_MESSAGES.targetNotFoundHeader
             : ZALO_QR_MESSAGES.unpaidHeader;
-          return createTextResult(`${header}\n\n${formatSlotLines(unpaid)}`);
+          return createTextResult(
+            `${header}\n\n${formatSlotLines(unpaid)}`,
+            [],
+            {
+              input: { command: 'qr', args: [] },
+            }
+          );
         }
         return createTextResult(ZALO_QR_MESSAGES.notLinked);
       }
@@ -151,7 +158,9 @@ function createZaloQrCommand({ paymentClient } = {}) {
           : null;
         if (matches && matches.length > 0) {
           return createTextResult(
-            `${ZALO_QR_MESSAGES.ambiguousHeader}\n\n${formatSlotLines(matches)}`
+            `${ZALO_QR_MESSAGES.ambiguousHeader}\n\n${formatSlotLines(matches)}`,
+            [],
+            { input: { command: 'qr', args: [] } }
           );
         }
         return createTextResult(ZALO_QR_MESSAGES.ambiguous);

@@ -19,7 +19,6 @@ in Vietnamese and displays fees in VND.
    `curl -fsS http://localhost:8787/healthz`, then run `yarn bot` in another
    terminal. The scripts also write to `logs/api.log` and `logs/bot.log`.
 
-Use `yarn admin` for the [admin panel backend](docs/ADMIN_PANEL.md).
 For [Zalo development](docs/ZALO_ADAPTER.md), choose either `yarn zalo` for
 polling or `yarn zalo-webhook` for webhook delivery.
 

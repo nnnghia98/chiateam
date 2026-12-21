@@ -81,6 +81,46 @@ function post(path, body, headers = {}) {
   });
 }
 
+test('retired settings routes cannot read or alter the running API', async () => {
+  const headers = {
+    'x-internal-api-auth': TOKEN,
+    'x-admin-role': 'admin',
+  };
+  for (const path of [
+    '/api/settings',
+    '/api/management',
+    '/api/management/runtime/api',
+  ]) {
+    assert.equal((await get(path, headers)).status, 404, path);
+  }
+  for (const path of ['/api/settings', '/api/management/apply']) {
+    const response = await post(path, { maintenanceMode: true }, headers);
+    assert.equal(response.status, 404, path);
+  }
+
+  const response = await get('/api/status');
+  assert.equal(response.status, 200);
+  const status = await response.json();
+  assert.equal(status.online, true);
+  assert.equal(status.maintenanceMode, false);
+  assert.equal(status.maintenanceUntil, null);
+  assert.equal('settings' in status, false);
+});
+
+test('browser access advertises only supported authentication headers', async () => {
+  const origin = 'http://localhost:3000';
+  const response = await fetch(`${baseUrl}/api/status`, {
+    method: 'OPTIONS',
+    headers: { origin },
+  });
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get('access-control-allow-origin'), origin);
+  const allowed = response.headers.get('access-control-allow-headers');
+  assert.match(allowed, /x-internal-api-auth/i);
+  assert.match(allowed, /x-admin-role/i);
+  assert.doesNotMatch(allowed, /x-management-/i);
+});
+
 test('public player list exposes only safe fields', async () => {
   const response = await get('/api/players');
   assert.equal(response.status, 200);

@@ -5,19 +5,16 @@ router lives in `api/routes/server.js`.
 
 ## Authentication
 
-| Mode                | Headers                                                          | Use                                             |
-| ------------------- | ---------------------------------------------------------------- | ----------------------------------------------- |
-| Public              | None                                                             | Health, public status, safe player/match reads  |
-| Internal viewer     | `x-internal-api-auth: <token>`, `x-admin-role: viewer`           | Read settings, full bot state, full player rows |
-| Internal admin      | `x-internal-api-auth: <token>`, `x-admin-role: admin`            | Mutations and payment/admin operations          |
-| Trusted bot service | `x-internal-api-auth: <token>` with no role                      | Bot-controls runtime check, full player reads   |
-| Payment webhook     | `X-Webhook-Secret: <secret>` or `Authorization: Bearer <secret>` | Incoming bank transfers                         |
-| Management admin    | `x-management-admin-auth: <token>`                               | Admin panel backend snapshot and operations     |
-| Management service  | `x-management-auth: <service-token>`                             | Runtime lease/report calls                      |
+| Mode                | Headers                                                          | Use                                            |
+| ------------------- | ---------------------------------------------------------------- | ---------------------------------------------- |
+| Public              | None                                                             | Health, public status, safe player/match reads |
+| Internal viewer     | `x-internal-api-auth: <token>`, `x-admin-role: viewer`           | Full bot state and player rows                 |
+| Internal admin      | `x-internal-api-auth: <token>`, `x-admin-role: admin`            | Mutations and payment/admin operations         |
+| Trusted bot service | `x-internal-api-auth: <token>` with no role                      | Bot-controls runtime check, full player reads  |
+| Payment webhook     | `X-Webhook-Secret: <secret>` or `Authorization: Bearer <secret>` | Incoming bank transfers                        |
 
 `INTERNAL_API_AUTH_TOKEN` must be private in production. Missing or public
-example values stop the API at startup. Management tokens are separate and must
-not be reused.
+example values stop the API at startup.
 
 Public `GET /api/players` and `GET /api/players/:number` return only
 `number`, `name`, `username`, and `avatar`. Authenticated callers receive full
@@ -30,21 +27,24 @@ no-store`; it is never public. Its POST/reset/sync routes require admin.
 
 ### Public
 
-| Method   | Path                                                  | Purpose                                        |
-| -------- | ----------------------------------------------------- | ---------------------------------------------- |
-| `GET`    | `/healthz`                                            | Plain-text health check                        |
-| `GET`    | `/api/status`                                         | Process status and public settings             |
-| `GET`    | `/api/players`                                        | Safe public roster fields                      |
-| `GET`    | `/api/players/:number`                                | Safe public player fields                      |
-| `GET`    | `/api/matches`                                        | Matches with player rosters; `limit`, `offset` |
-| `GET`    | `/api/matches/:date`                                  | One match by `YYYY-MM-DD`                      |
-| `GET`    | `/api/matches/by-id/:matchId/video-sources`           | Match video sources                            |
-| `PUT`    | `/api/matches/by-id/:matchId/video-sources`           | Replace video sources                          |
-| `GET`    | `/api/matches/by-id/:matchId/highlights`              | Match highlights                               |
-| `POST`   | `/api/matches/by-id/:matchId/highlights`              | Create a highlight                             |
-| `DELETE` | `/api/matches/by-id/:matchId/highlights`              | Delete all highlights                          |
-| `PUT`    | `/api/matches/by-id/:matchId/highlights/:highlightId` | Update a highlight                             |
-| `DELETE` | `/api/matches/by-id/:matchId/highlights/:highlightId` | Delete a highlight                             |
+| Method   | Path                                                  | Purpose                                         |
+| -------- | ----------------------------------------------------- | ----------------------------------------------- |
+| `GET`    | `/healthz`                                            | Plain-text health check                         |
+| `GET`    | `/api/status`                                         | Availability, start time and maintenance status |
+| `GET`    | `/api/players`                                        | Safe public roster fields                       |
+| `GET`    | `/api/players/:number`                                | Safe public player fields                       |
+| `GET`    | `/api/matches`                                        | Matches with player rosters; `limit`, `offset`  |
+| `GET`    | `/api/matches/:date`                                  | One match by `YYYY-MM-DD`                       |
+| `GET`    | `/api/matches/by-id/:matchId/video-sources`           | Match video sources                             |
+| `PUT`    | `/api/matches/by-id/:matchId/video-sources`           | Replace video sources                           |
+| `GET`    | `/api/matches/by-id/:matchId/highlights`              | Match highlights                                |
+| `POST`   | `/api/matches/by-id/:matchId/highlights`              | Create a highlight                              |
+| `DELETE` | `/api/matches/by-id/:matchId/highlights`              | Delete all highlights                           |
+| `PUT`    | `/api/matches/by-id/:matchId/highlights/:highlightId` | Update a highlight                              |
+| `DELETE` | `/api/matches/by-id/:matchId/highlights/:highlightId` | Delete a highlight                              |
+
+`GET /api/status` reports `online`, `startedAt`, `maintenanceMode` and
+`maintenanceUntil`. The end time is `null` when maintenance is off.
 
 Match-media write routes currently have no internal auth check in the router.
 Treat that as a review item before exposing new write clients. Their reads are
@@ -60,7 +60,6 @@ Send `x-internal-api-auth` and a valid `x-admin-role`.
 
 | Method | Path                    | Purpose                   |
 | ------ | ----------------------- | ------------------------- |
-| `GET`  | `/api/settings`         | Runtime settings snapshot |
 | `GET`  | `/api/bot-storage`      | Full bot state, no-store  |
 | `GET`  | `/api/players`          | Full player rows          |
 | `GET`  | `/api/players/:number`  | Full player row           |
@@ -77,7 +76,6 @@ Admin routes require `x-admin-role: admin` in addition to the internal token.
 
 | Method   | Path                                   | Purpose                                             |
 | -------- | -------------------------------------- | --------------------------------------------------- |
-| `POST`   | `/api/settings`                        | Update runtime settings                             |
 | `POST`   | `/api/players`                         | Create a player                                     |
 | `PUT`    | `/api/players/:number`                 | Update name, username, or avatar                    |
 | `POST`   | `/api/players/:number/avatar`          | Upload an avatar                                    |
@@ -128,23 +126,12 @@ read or parsed. Missing `PAYMENT_WEBHOOK_SECRET` returns `503`; a bad or missing
 secret returns `401` without reading the payload. The endpoint accepts a JSON
 body up to 1 MB. See [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
 
-### Management backend
-
-| Path                                      | Auth                              |
-| ----------------------------------------- | --------------------------------- |
-| `/api/management` and `/api/management/*` | `x-management-admin-auth`         |
-| `/api/management/runtime/:service`        | `x-management-auth` service token |
-
-These routes return `Cache-Control: no-store`. They are served by
-`api/management/routes.js` and documented operationally in
-[ADMIN_PANEL.md](ADMIN_PANEL.md).
-
 ## Responses and errors
 
 - JSON routes return JSON with an appropriate status. `/healthz` returns plain
   `ok`.
 - `401` means missing or invalid internal authentication.
-- `403` means the caller has a valid token but not the required admin role.
+- `403` means an admin route requires a valid token and the admin role.
 - `404` means an unknown route or record.
 - `409` means a stale session, conflict, or state mismatch.
 - `503` means webhook/storage/database configuration is unavailable.
@@ -163,4 +150,3 @@ commands.
 - [ARCHITECTURE.md](ARCHITECTURE.md) for process boundaries.
 - [DATABASE_SETUP.md](DATABASE_SETUP.md) for schema, backups, and TLS.
 - [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md) for payment flows.
-- [ADMIN_PANEL.md](ADMIN_PANEL.md) for management routes and settings.

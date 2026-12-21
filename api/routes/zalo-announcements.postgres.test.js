@@ -25,6 +25,9 @@ const {
 } = require('../../core/use-cases/common/zalo-broadcast-command');
 const { startBotRuntime } = require('../../runtime/start-bot');
 const {
+  createPermissiveBotControlsGate,
+} = require('../../runtime/bot-controls');
+const {
   createTelegramPermissionPolicy,
 } = require('../../platforms/telegram/permission-policy');
 
@@ -324,8 +327,21 @@ test(
             throw new Error('Unexpected match write');
           },
         };
+        const optIn = 'Đăng ký nhận thông báo';
+        const optOut = 'Ngừng nhận thông báo';
         const app = createZaloWebhookApplication({
           client: zalo,
+          commandGate: createPermissiveBotControlsGate(),
+          naturalLanguage: {
+            accepts: ({ result: { message } }) =>
+              message.chat.chat_type === 'PRIVATE' &&
+              [optIn, optOut].includes(message.text),
+            classify: async ({ result: { message } }) => ({
+              command: message.text === optIn ? 'subscribe' : 'unsubscribe',
+              args: [],
+              rawArgs: '',
+            }),
+          },
           secretToken: 'test-secret',
           subscriptionRepository: remote,
           greetingRepository: { claim: async () => false },
@@ -339,7 +355,7 @@ test(
         t.after(() => app.stop());
         async function receive(
           chat,
-          command,
+          text,
           chatType = 'PRIVATE',
           secret = 'test-secret',
           displayName = 'Original name'
@@ -351,8 +367,8 @@ test(
               result: {
                 event_name: 'message.text.received',
                 message: {
-                  message_id: `${chat}-${command}`,
-                  text: command,
+                  message_id: `${chat}-${text}`,
+                  text,
                   from: { id: chat, display_name: displayName },
                   chat: { id: chat, chat_type: chatType },
                 },
@@ -361,13 +377,17 @@ test(
           });
         }
         assert.equal(
-          (await receive('forged', '/subscribe', 'PRIVATE', 'wrong-secret'))
+          (await receive('forged', optIn, 'PRIVATE', 'wrong-secret'))
             .statusCode,
           403
         );
-        await receive('group', '/subscribe', 'GROUP');
-        await receive('a', '/subscribe');
-        await receive('b', '/subscribe');
+        await receive('group', optIn, 'GROUP');
+        await receive('a', optIn);
+        await receive('b', optIn);
+        assert.match(
+          sent.at(-1).text,
+          /Đã bật thông báo.*\n\nNhắn "Ngừng nhận thông báo"/
+        );
         await receive('a', 'hello', 'PRIVATE', 'test-secret', 'Updated name');
         await receive('stranger', 'hello');
         const subscribers = await remote.subscribers({});
@@ -389,6 +409,7 @@ test(
         });
         const runtime = startBotRuntime({
           bot: telegram,
+          commandGate: createPermissiveBotControlsGate(),
           stateRepository: noMatchState,
           permissionPolicy: createTelegramPermissionPolicy({
             env: { BOT_OWNER_ID: '11', BOT_ADMIN_IDS: '22' },
@@ -432,7 +453,11 @@ test(
         }
         assert.equal((await remote.status({ id, ...source })).status, 'draft');
         assert.equal(sent.length, before);
-        await receive('b', '/unsubscribe');
+        await receive('b', optOut);
+        assert.match(
+          sent.at(-1).text,
+          /Đã tắt thông báo.*\n\nNhắn "Đăng ký nhận thông báo"/
+        );
         const afterOptOut = sent.length;
         await tap(sendButton);
         assert.deepEqual(sent.slice(afterOptOut), [

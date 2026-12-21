@@ -11,7 +11,13 @@ const {
 const {
   createZaloWebhookApplication,
 } = require('../../runtime/create-zalo-webhook-application');
-const { ZaloBotClient } = require('../../platforms/zalo/client');
+const {
+  ZaloBotClient,
+  extractZaloMessage,
+} = require('../../platforms/zalo/client');
+const {
+  createPermissiveBotControlsGate,
+} = require('../../runtime/bot-controls');
 
 test(
   'Zalo greetings persist across messages and runtime restarts',
@@ -43,9 +49,34 @@ test(
     const client = new EventEmitter();
     client.sendMessage = async (chatId, text) => calls.push({ chatId, text });
     let subscriptions = 0;
+    const help = 'Hướng dẫn';
+    const optIn = 'Đăng ký nhận thông báo';
+    const unmatched = [];
     const createApp = (greetingRepository = createRemote()) =>
       createZaloWebhookApplication({
         client,
+        env: {},
+        commandGate: createPermissiveBotControlsGate(),
+        naturalLanguage: {
+          accepts(event) {
+            const message = extractZaloMessage(event);
+            return (
+              message?.chat.chat_type === 'PRIVATE' && !message.from.is_bot
+            );
+          },
+          async classify(event) {
+            const { text } = extractZaloMessage(event);
+            if (text !== help && text !== optIn) {
+              unmatched.push(text);
+              return { ignored: true };
+            }
+            return {
+              command: text === help ? 'start' : 'subscribe',
+              args: [],
+              rawArgs: '',
+            };
+          },
+        },
         secretToken: 'test-secret',
         greetingRepository,
         subscriptionRepository: {
@@ -115,7 +146,7 @@ test(
     );
 
     await t.test(
-      'first chat greets, repeats and restarts stay quiet, /start always greets',
+      'first chat greets once across restarts and help remains available',
       async () => {
         const app = newApp();
         const first = update('first-user', 'hi');
@@ -126,42 +157,43 @@ test(
         assert.equal(calls.length, 0);
         await receive(app, first);
         assert.equal(calls.length, 1);
-        assert.match(calls[0].text, /^👋 Chào Nghĩa! Đây là bot chiateam/);
-        assert.match(
-          calls[0].text,
-          /\/subscribe.*\n\/poll.*\n\/team.*\n\/start/
-        );
+        assert.match(calls[0].text, /^Chào Nghĩa, đây là bot chiateam/);
+        assert.match(calls[0].text, /Nhắn "Xem bình chọn"/);
+        assert.match(calls[0].text, /Nhắn "Hướng dẫn"/);
+        assert.doesNotMatch(calls[0].text, /\/[a-z]/i);
         await receive(app, first);
-        await receive(app, update('first-user', 'hello again'));
+        await receive(app, update('first-user', 'hello'));
         const restarted = newApp();
         await receive(restarted, update('first-user', 'hello after restart'));
+        assert.deepEqual(unmatched, ['hi', 'hello', 'hello after restart']);
         assert.equal(calls.length, 1);
-        await receive(restarted, update('first-user', '/start'));
-        await receive(restarted, update('first-user', '/start'));
+        await receive(restarted, update('first-user', help));
+        await receive(restarted, update('first-user', help));
         assert.equal(calls.length, 3);
-        assert.match(calls.at(-1).text, /Chào Nghĩa/);
-        assert.match(calls.at(-1).text, /\/demvote/);
-        assert.doesNotMatch(calls.at(-1).text, /\/zalosay|\/say/);
+        assert.match(calls.at(-1).text, /Hướng dẫn chiateam/);
+        assert.match(calls.at(-1).text, /"Kết quả bình chọn"/);
+        assert.doesNotMatch(calls.at(-1).text, /\/[a-z]/i);
         assert.equal(subscriptions, 0);
       }
     );
 
     await t.test(
-      'first /start replies once and another first command still runs',
+      'first help request replies once and first opt-in still runs',
       async () => {
         const app = newApp();
         const before = calls.length;
-        const start = update('start-user', '/start');
+        const start = update('start-user', help);
         delete start.result.message.from.display_name;
         await receive(app, start);
         assert.equal(calls.length, before + 1);
-        assert.match(calls.at(-1).text, /Chào bạn!/);
+        assert.match(calls.at(-1).text, /^Chào bạn, đây là bot chiateam/);
+        assert.match(calls.at(-1).text, /Hướng dẫn chiateam/);
         await receive(app, update('start-user', 'hello'));
         assert.equal(calls.length, before + 1);
-        await receive(app, update('subscribe-user', '/subscribe'));
+        await receive(app, update('subscribe-user', optIn));
         assert.equal(calls.length, before + 3);
         assert.match(calls.at(-2).text, /Chào Nghĩa/);
-        assert.match(calls.at(-1).text, /Đã đăng ký/);
+        assert.match(calls.at(-1).text, /Đã bật thông báo của đội/);
         assert.equal(subscriptions, 1);
       }
     );
@@ -172,7 +204,7 @@ test(
         const app = newApp();
         const before = calls.length;
         for (const type of ['image', 'sticker', 'voice']) {
-          const media = update(`media-${type}`, '/subscribe', {
+          const media = update(`media-${type}`, optIn, {
             event_name: `message.${type}.received`,
           });
           await receive(app, media);
@@ -224,7 +256,7 @@ test(
     );
 
     await t.test(
-      'database outages cannot stop /start or commands',
+      'greeting database outages cannot stop help or opt-in',
       async () => {
         const app = newApp({
           claim: async () => {
@@ -232,11 +264,11 @@ test(
           },
         });
         const before = calls.length;
-        await receive(app, update('outage', '/start'));
-        await receive(app, update('outage', '/subscribe'));
+        await receive(app, update('outage', help));
+        await receive(app, update('outage', optIn));
         assert.equal(calls.length, before + 2);
-        assert.match(calls.at(-2).text, /Chào Nghĩa/);
-        assert.match(calls.at(-1).text, /Đã đăng ký/);
+        assert.match(calls.at(-2).text, /Hướng dẫn chiateam/);
+        assert.match(calls.at(-1).text, /Đã bật thông báo của đội/);
         assert.doesNotMatch(JSON.stringify(calls), /database-secret/);
       }
     );

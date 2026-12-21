@@ -1,6 +1,6 @@
 const { logEvent } = require('./logger');
 const { isOnCooldown } = require('./cooldown');
-const { safeError } = require('../../runtime/managed-process');
+const { safeError } = require('../../runtime/safe-error');
 const {
   createTelegramChannelConfig,
   resolveTelegramDestination,

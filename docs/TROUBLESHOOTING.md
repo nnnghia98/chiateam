@@ -76,15 +76,6 @@
   `/chiateam`.
 - Messenger is a local MVP and exposes only its six read/vote commands.
 
-## Admin panel Apply does not take effect
-
-- Confirm the service started with `MANAGEMENT_BOOTSTRAP=true` and can reach
-  `MANAGEMENT_API_URL`.
-- A service that fell back to the root `.env` does not acknowledge Apply. Restart
-  it with the backend available.
-- Match the applied version to the active version in the admin panel.
-- See [ADMIN_PANEL.md](ADMIN_PANEL.md).
-
 ## Tests or formatting fail
 
 ```sh

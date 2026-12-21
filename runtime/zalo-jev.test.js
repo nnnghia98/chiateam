@@ -50,10 +50,17 @@ function createVoteState() {
   };
 }
 
-function createApplication({ client, state, env = {}, stateRepository }) {
+function createApplication({
+  client,
+  state,
+  env = {},
+  stateRepository,
+  paymentClient,
+}) {
   let saves = 0;
   const application = createZaloWebhookApplication({
     client,
+    paymentClient,
     env: {
       TYPESAFE_API_KEY: 'test-key',
       ZALO_JEV_ENABLED: 'true',
@@ -124,7 +131,7 @@ test('Zalo webhook casts a natural-language vote through Jev', async t => {
   assert.deepEqual(response, { statusCode: 200, body: { ok: true } });
   assert.equal(requests[0].url, 'https://api.typesafe.ai/v1/systemone');
   assert.deepEqual(requests[0].body.state, {
-    question: 'Đá không?',
+    activeVote: { question: 'Đá không?' },
     message: 'Đá',
   });
   assert.equal(state.activeVote.votes['zalo:user-1'].choice, '1');
@@ -133,25 +140,56 @@ test('Zalo webhook casts a natural-language vote through Jev', async t => {
   assert.match(client.messages[0].text, /Đã ghi nhận: Nghia tham gia/);
 });
 
-test('Zalo webhook does not call Jev without an active poll', async t => {
-  const requests = [];
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    requests.push({ url, options });
-    throw new Error('must not call TypeSafe');
-  });
-
+test('Zalo webhook routes natural help without an active poll', async t => {
+  mockChoice(t, 'help');
   const client = new MockZaloClient();
   const state = { activeVote: null };
-  const { application } = createApplication({ client, state });
+  const { application, saves } = createApplication({ client, state });
 
   const response = await application.handleWebhook({
     headers: { 'X-Bot-Api-Secret-Token': 'secret-123' },
-    body: createUpdate('Đá'),
+    body: createUpdate('Hướng dẫn'),
   });
 
   assert.deepEqual(response, { statusCode: 200, body: { ok: true } });
-  assert.equal(requests.length, 0);
-  assert.equal(client.messages.length, 0);
+  assert.equal(saves(), 0);
+  assert.equal(client.messages.length, 1);
+  assert.match(client.messages[0].text, /Hướng dẫn chiateam/);
+});
+
+test('Jev QR request accepts a slot and name without voting or reclassifying', async t => {
+  const fetch = mockChoice(t, 'payment_qr');
+  const targets = [];
+  const client = new MockZaloClient();
+  const state = createVoteState();
+  const { application, saves } = createApplication({
+    client,
+    state,
+    paymentClient: {
+      async zaloQr({ target }) {
+        targets.push(target);
+        return target === 'Nam'
+          ? { alreadyPaid: true, player: { expectedAmount: 50000 } }
+          : {
+              ok: false,
+              error: 'PLAYER_NOT_FOUND',
+              data: { unpaid: [{ slot: 2, name: 'Nam', remaining: 50000 }] },
+            };
+      },
+    },
+  });
+  for (const text of ['Lấy mã QR', '1', 'Nam']) {
+    const update = createUpdate(text);
+    update.result.message.message_id = `qr-${text}`;
+    await application.handleWebhook({
+      headers: { 'X-Bot-Api-Secret-Token': 'secret-123' },
+      body: update,
+    });
+  }
+  assert.deepEqual(targets, [undefined, '1', 'Nam']);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(saves(), 0);
+  assert.deepEqual(state.activeVote.votes, {});
 });
 
 function createSwappingRepository(swapAtRead) {
@@ -180,16 +218,16 @@ function createSwappingRepository(swapAtRead) {
   };
 }
 
-function mockVoteYes(t) {
-  t.mock.method(globalThis, 'fetch', async () => ({
+function mockChoice(t, choice) {
+  return t.mock.method(globalThis, 'fetch', async () => ({
     ok: true,
     json: async () => ({
       answers: {
         action: {
           type: 'choice',
-          choice: 'vote_yes',
+          choice,
           confidence: 0.99,
-          probabilities: { vote_yes: 0.99 },
+          probabilities: { [choice]: 0.99 },
         },
       },
     }),
@@ -197,7 +235,7 @@ function mockVoteYes(t) {
 }
 
 test('Zalo webhook rejects a vote when the poll swaps before the vote command loads', async t => {
-  mockVoteYes(t);
+  mockChoice(t, 'vote_yes');
   const client = new MockZaloClient();
   const swap = createSwappingRepository(3);
   const { application } = createApplication({
@@ -219,7 +257,7 @@ test('Zalo webhook rejects a vote when the poll swaps before the vote command lo
 });
 
 test('Zalo webhook rejects a vote when the poll swaps at save time', async t => {
-  mockVoteYes(t);
+  mockChoice(t, 'vote_yes');
   const client = new MockZaloClient();
   const swap = createSwappingRepository(4);
   const { application } = createApplication({

@@ -1,15 +1,5 @@
 require('../config/load-env').loadEnv();
-const {
-  shouldDelegate,
-  startManagedSupervisor,
-  sendReady,
-} = require('../runtime/managed-bootstrap');
-const { safeError } = require('../runtime/managed-process');
-
-if (shouldDelegate()) {
-  startManagedSupervisor({ service: 'telegram', entrypoint: __filename });
-  return;
-}
+const { safeError } = require('../runtime/safe-error');
 
 const { callbackQueryCommand, taoVoteCommand } = require('./commands');
 
@@ -154,9 +144,9 @@ if (isMaintenanceMode) {
     { until: maintenanceUntil },
     'warn'
   );
-  Promise.all([syncTelegramCommandMenu(bot), botIdentityReady])
-    .then(() => sendReady('telegram'))
-    .catch(() => process.exit(1));
+  Promise.all([syncTelegramCommandMenu(bot), botIdentityReady]).catch(() =>
+    process.exit(1)
+  );
   return;
 }
 
@@ -247,7 +237,6 @@ async function bootstrapBot() {
   logEvent('bot', 'running', {}, 'success');
   await syncTelegramCommandMenu(bot);
   await botIdentityReady;
-  sendReady('telegram');
 }
 
 bootstrapBot().catch(error => {

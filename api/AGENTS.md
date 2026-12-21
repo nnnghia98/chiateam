@@ -1,11 +1,6 @@
 # API Agent Guide
 
-This folder is the HTTP API and domain layer for the chiateam bot and the
-separate admin panel web app.
-
-Use **admin panel** for the bot settings and control features, as defined in the
-root [Agent Guide](../AGENTS.md). The service in `management/` is the **admin
-panel backend** (the server that handles admin panel requests).
+This folder contains the HTTP API and domain services for chiateam.
 
 The entrypoint is [index.js](./index.js). It initialises crash logging, then
 calls `createUiApiServer` from [routes/server.js](./routes/server.js) and starts
@@ -16,7 +11,6 @@ listening. Default port resolution: `API_PORT` → `UI_API_PORT` → `PORT` → 
 ### Entrypoints
 
 - [index.js](./index.js) starts the API.
-- [management-index.js](./management-index.js) starts the admin panel backend.
 - [zalo-webhook-server.js](./zalo-webhook-server.js) runs the local Zalo webhook
   wrapper around the handler in [zalo-webhook.mjs](./zalo-webhook.mjs).
 
@@ -75,16 +69,13 @@ instead of duplicating a partial table here.
 - `GET /api/bot-storage` is never public and must return `Cache-Control: no-store`.
 - The payment webhook verifies its timing-safe secret before reading the JSON
   body. Missing configuration is `503`; a bad or missing secret is `401`.
-- Management routes use separate `MANAGEMENT_*` admin/service tokens, never the
-  normal internal API token.
 - World Cup prediction HTTP requests return HTTP 410 with
   `WORLD_CUP_PREDICTIONS_API_FROZEN` before route auth runs.
 
 ## Working Rules
 
 - Keep HTTP dispatch in `routes/server.js`; keep table SQL in the route
-  repository that owns it or a dedicated service such as match media or
-  management.
+  repository that owns it or a dedicated service such as match media.
 - Put domain validation and business rules in `services/`. Return typed result
   objects (`{ ok, code, data }`) and let `server.js` choose the HTTP status.
 - Use the shared `db` pool. Use a dedicated client only for a transaction.

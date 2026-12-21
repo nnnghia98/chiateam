@@ -31,7 +31,9 @@ tables automatically. Existing IDs and subscription choices are preserved.
    create the three tables below on their first request. The existing database
    initialization script also ensures them. Do not run the reference schema
    file against an existing database; it is not a migration script.
-2. Deploy the Zalo webhook so it accepts `/subscribe` and `/unsubscribe`.
+2. Deploy the Zalo webhook so it handles natural-language subscribe and
+   unsubscribe requests (such as `"Đăng ký nhận thông báo"` and
+   `"Ngừng nhận thông báo"`).
 3. Deploy the Telegram bot, which executes confirmed broadcasts using its
    existing `ZALO_BOT_TOKEN`. It no longer needs `ZALO_BOT_OWNER_ID` as a
    destination. Keep existing owner/admin settings: Zalo still uses them for
@@ -46,11 +48,12 @@ requires no additional worker.
 Each person sends this to the Zalo bot in their **private chat**:
 
 ```text
-/subscribe
+Đăng ký nhận thông báo
 ```
 
-The bot confirms the subscription and explains `/unsubscribe`. Simply sending
-`/start`, chatting, or voting does not subscribe anyone. Existing webhook
+The bot confirms the subscription and explains how to opt out with
+`"Ngừng nhận thông báo"`. Simply asking for `"Hướng dẫn"`, chatting, or voting
+does not subscribe anyone. Existing webhook
 history and the former owner destination are not imported automatically.
 Group chats cannot subscribe. One subscription is stored per Zalo user.
 

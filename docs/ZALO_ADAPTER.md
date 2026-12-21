@@ -3,40 +3,40 @@
 The Zalo adapter accepts webhook events and calls the shared HTTP API.
 For local development it can poll for messages instead.
 
-The Zalo adapter currently reuses the shared football core for:
+Zalo disables typed slash commands and uses **Jev natural human language**
+(plus `1`/`0` short votes and plain-text QR follow-up replies) backed by the
+shared football core:
 
-```text
-/start
-/zalosay MESSAGE (alias: /say, admin only)
-/subscribe (private chat only)
-/unsubscribe (private chat only)
-/poll
-/vote
-/dempoll
-/bench
-/team
-/qr
-```
+| Action         | Example Vietnamese phrases           | Access                |
+| -------------- | ------------------------------------ | --------------------- |
+| Help / guide   | "Hướng dẫn"                          | player                |
+| Subscribe      | "Đăng ký nhận thông báo"             | player (private chat) |
+| Unsubscribe    | "Ngừng nhận thông báo"               | player (private chat) |
+| Active poll    | "Xem bình chọn"                      | player                |
+| Vote           | "Đá" / "Không đá" (or `1` / `0`)     | player                |
+| Poll results   | "Kết quả bình chọn"                  | player                |
+| Bench list     | "Xem danh sách"                      | player                |
+| Teams (2 or 3) | "Xem đội hình", "Xem đội hình 3 đội" | player                |
+| Payment QR     | "Lấy mã QR"                          | player (private chat) |
 
-Only `/vote` changes football state. `/subscribe` and `/unsubscribe` store
-announcement preferences separately. In private chat, `/qr` looks up the
-sender's account. A player can also choose a roster entry by number or name.
-See [the payment guide](PAYMENT_QR_AND_WEBHOOK.md). Zalo
-`/zalosay` sends its text to the current conversation. Telegram `/zalosay`
-previews and confirms a broadcast to opted-in Zalo subscribers, not the single
-owner chat. See [broadcast setup and recovery](ZALO_BROADCAST.md). Other
-commands are read-only. Roster and team-management commands are not registered,
-so commands such as `/addme` and `/chiateam` are hidden and cause no bot action.
+Only voting changes football state. Subscribing and unsubscribing store
+announcement preferences separately. In private chat, asking for a QR code looks
+up the sender's account; if unmatched or ambiguous, the bot lists entries and
+accepts a plain-text follow-up reply with a number or name.
+See [the payment guide](PAYMENT_QR_AND_WEBHOOK.md). Jev on Zalo intentionally maps only player-facing intents and excludes admin
+actions and `zalosay` broadcasts. Broadcasts to opted-in Zalo subscribers are
+sent from Telegram's admin menu (which previews and confirms before sending),
+not via Zalo natural language. See
+[broadcast setup and recovery](ZALO_BROADCAST.md). Roster and team-management
+actions are not exposed on Zalo.
 
 Zalo has no native poll-send method or message buttons in its current Bot API.
-`/poll` shows the active Telegram-created vote, tells users to send `/vote`,
-and lists two text choices. Bare `/vote` lists the same choices with commands:
-`/vote 1` means “⚽️ Đá” and `/vote 0` means “🫷 Thôi”. Both choices update the
-same active vote.
+Asking for the active poll shows the Telegram-created vote and instructs users
+to reply `"Đá"` (or `1`) to join or `"Không đá"` (or `0`) to skip.
 
 In a private chat with the bot, sending `1` or `0` also records the matching
-choice, even after a restart. A pending text prompt takes precedence. In group
-chats, use the full commands to avoid interpreting ordinary numbers as votes.
+choice, even after a restart. A pending text prompt (such as a QR follow-up
+selection) takes precedence.
 
 ## Natural-language poll replies
 
@@ -50,14 +50,18 @@ reply and maps only the sender's own attendance:
   `đá + 1 bạn` get a short hint and no vote.
 - Unrelated messages stay quiet.
 
-The poll question and reply text are sent to TypeSafe; bot tokens, user IDs, and
-chat IDs are not. Requests time out after seven seconds, API failures never fail
-the webhook, and a poll that changes during classification is not voted on. A
-vote is saved only if the poll ID still matches at save time. Private text is
-not sent to TypeSafe while commands are paused, and each user is classified at
-most once every five seconds. `/vote`, `1`, `0`, pending prompts, and every other
-command keep their existing behaviour. Set `ZALO_JEV_ENABLED=false` to turn
-natural replies off without removing the key.
+Private-chat messages are sent to TypeSafe Jev for intent classification even
+when no poll is active (along with the poll question when one is open); bot
+tokens, user IDs, and chat IDs are not. Exact opt-out phrases such as
+`"Ngừng nhận thông báo"` are handled deterministically even when Jev is off or
+commands are paused. Requests time out after seven seconds, API failures never
+fail the webhook, and a poll that changes during classification is not voted on.
+A vote is saved only if the poll ID still matches at save time. Other private
+text is not sent to TypeSafe while commands are paused, and each user is
+classified at most once every five seconds. `1`, `0`, and pending prompts
+(such as QR follow-up replies) keep their existing behaviour. Set
+`ZALO_JEV_ENABLED=false` to turn natural-language classification off without
+removing the key.
 
 Telegram and Zalo run as separate processes. They read and write the same bot
 state through the API.
@@ -69,15 +73,16 @@ the greeting and help menu. See [command and reply formatting](BOT_COMMANDS.md).
 ## Greeting
 
 After the first private message, the bot sends a short greeting using the Zalo
-display name (or `bạn` when no name is available) and the commands `/subscribe`,
-`/poll`, `/team`, and `/start`. Text, image, sticker, and voice messages can
-trigger this greeting. Captions and media are never executed as commands.
+display name (or `bạn` when no name is available) and natural-language quick
+hints (subscribe, poll, team, QR, and help). Text, image, sticker, and voice
+messages can trigger this greeting. Captions and media are never executed.
 
-When enabled, `/start` shows the greeting with the available Zalo command list.
-It hides paused commands and `/zalosay` (including `/say`), and marks commands
-that require admin access. `/unsubscribe` remains listed even if command rules
-try to pause it. A first message of `/start` receives one combined reply.
-Any other first command is still run after the greeting. There are no
+Asking for help (e.g. `"Hướng dẫn"`) shows the greeting with the available
+Zalo actions in natural Vietnamese. It hides paused actions and admin
+announcements, and marks actions that require admin access. Unsubscribing
+remains listed even if command rules try to pause it. A first message asking
+for help receives one combined reply. Any other first request still runs after
+the greeting. There are no
 automatic greetings in group chats or replies
 to bot accounts. Zalo does not document an event for simply opening a chat.
 
@@ -85,7 +90,7 @@ The API records a one-time claim per user in the private PostgreSQL table
 `zalo_greetings`. Greetings do not subscribe users or change football state.
 Claims survive restarts and concurrent messages. The claim is saved before
 sending; if delivery fails or is uncertain, it is not retried automatically.
-Users can always send `/start` again. Greeting failures do not stop commands.
+Users can always ask for `"Hướng dẫn"` again. Greeting failures do not stop commands.
 
 Deploy the API first, then the Zalo webhook. The new table is created
 automatically on the first `/api/zalo-greetings/claim` request or by the existing
@@ -106,9 +111,10 @@ ZALO_BOT_OWNER_ID=...
 ZALO_BOT_ADMIN_IDS=...
 ```
 
-`ZALO_BOT_OWNER_ID` and `ZALO_BOT_ADMIN_IDS` control who may run
-`/zalosay` in Zalo. `ZALO_BOT_OWNER_ID` is no longer a Telegram broadcast
-destination. Each recipient must open a private chat and send `/subscribe`.
+`ZALO_BOT_OWNER_ID` and `ZALO_BOT_ADMIN_IDS` control who may send Zalo
+announcements. `ZALO_BOT_OWNER_ID` is no longer a Telegram broadcast
+destination. Each recipient must open a private chat and message
+`"Đăng ký nhận thông báo"`.
 Telegram authorization uses `BOT_OWNER_ID` and
 `BOT_ADMIN_IDS`.
 
@@ -128,30 +134,28 @@ yarn zalo
 
 Live checklist:
 
-1. Send `/start`. It must list `/subscribe`, `/unsubscribe`, `/poll`,
-   `/vote`, `/dempoll`, `/bench`, and `/team`. It must hide `/zalosay` and `/say`.
-2. As a configured admin, send `/zalosay Hello team`. The bot must post
-   `Hello team` in the same Zalo chat.
-3. In Zalo, send `/subscribe`. As a Telegram admin, send
-   `/zalosay Hello from Telegram`, then tap **✅ Gửi thông báo** in the
-   preview. Only subscribed recipients should receive the message, and
+1. Message `"Hướng dẫn"`. It must list natural-language hints for subscribe,
+   unsubscribe, poll, vote, poll results, bench, team, and QR, without typed
+   slash commands.
+2. In Zalo, message `"Đăng ký nhận thông báo"`. As a Telegram admin, trigger a
+   Zalo broadcast from Telegram's admin menu, then tap **✅ Gửi thông báo** in
+   the preview. Only subscribed recipients should receive the message, and
    Telegram must show delivery counts. See the broadcast guide before live testing.
-4. As a non-admin, send `/zalosay Hello team`. The bot must deny it.
-5. Send `/addme` and `/chiateam`. The bot must not reply or change state.
-6. Create an active vote from the Telegram admin flow with `/taopoll QUESTION`.
-7. Send `/poll` in Zalo. It must show the question, two text choices, and tell users to send `/vote`.
-8. Send `/vote`. It must list “⚽️ Đá” (`/vote 1`) and “🫷 Thôi” (`/vote 0`).
-9. Send `/vote 1`, then `/vote 0`. The second choice must replace the first.
-10. Send `/dempoll`. The Zalo voter must appear in the shared result.
-11. Send `/bench` and `/team`. Both must remain read-only.
+3. Send typed slash commands such as `/poll`, `/addme`, and `/chiateam`, or an
+   admin broadcast phrase in Zalo. The bot must not execute them.
+4. Create an active vote from Telegram.
+5. Message `"Xem bình chọn"` in Zalo. It must show the question and tell users
+   to reply `"Đá"` (or `1`) / `"Không đá"` (or `0`).
+6. Reply `"Đá"` (or `1`), then `"Không đá"` (or `0`). The second choice must
+   replace the first.
+7. Message `"Kết quả bình chọn"`. The Zalo voter must appear in the shared result.
+8. Message `"Xem danh sách"` and `"Xem đội hình"`. Both must remain read-only.
+9. In private chat, message `"Lấy mã QR"`. If unmatched or ambiguous, reply
+   with a plain-text number or name from the list to get the QR code.
 
-Historical checkpoint: the original non-broadcast steps passed against the
-production webhook on 2026-09-02. The subscriber broadcast checkpoint was
-completed from the owner's live report on 2026-09-07. This records working
-production use, not new live tests of every failure or restart case.
-
-`/vote 0` records that the user will not attend. Sending `/vote 1` or `/vote 0`
-again replaces that user's earlier choice when it changes.
+Historical checkpoint: the original slash-command steps passed against the
+production webhook on 2026-09-02 and subscriber broadcast on 2026-09-07.
+Re-run the natural-language checklist above after deploying this migration.
 
 Long polling and webhooks cannot run at the same time. If this bot already has
 a webhook, remove it before this local test. Zalo recommends long polling only
@@ -239,7 +243,7 @@ Remove the webhook before returning to local polling:
 yarn zalo:webhook:delete
 ```
 
-Then start the polling shell yourself and repeat `/start` and `/poll` checks.
+Then start the polling shell yourself and repeat the `"Hướng dẫn"` and `"Xem bình chọn"` checks.
 
 - [Build with a webhook](https://docs.zaloplatforms.com/docs/BOT/best-practices/build-your-bot-with-webhook)
 - [Webhook events](https://docs.zaloplatforms.com/docs/BOT/webhook)

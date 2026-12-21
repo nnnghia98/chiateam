@@ -79,4 +79,3 @@ database; never use it as a production setup step.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) for process and storage boundaries.
 - [DEPLOYMENT.md](DEPLOYMENT.md) for backup and release order.
-- [ADMIN_PANEL.md](ADMIN_PANEL.md) for the separate settings database.

@@ -6,14 +6,12 @@ writes to that data in PostgreSQL.
 
 ## Processes
 
-| Component           | Entry point                                               | Responsibility                                                                       |
-| ------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Telegram bot        | [bot/index.js](../bot/index.js)                           | Poll for messages, handle commands and polls, and deliver confirmed Zalo broadcasts. |
-| HTTP API            | [api/index.js](../api/index.js)                           | Handle access checks, match data, payments and notifications.                        |
-| Zalo webhook        | [api/zalo-webhook.mjs](../api/zalo-webhook.mjs)           | Verify incoming events, run commands and reply in chat.                              |
-| Messenger webhook   | [api/messenger-webhook.mjs](../api/messenger-webhook.mjs) | Support voting and read commands in a local prototype.                               |
-| Admin panel backend | [api/management-index.js](../api/management-index.js)     | Store settings, test connections and manage version changes.                         |
-| Admin panel web app | Separate repository                                       | Let admins inspect and change settings.                                              |
+| Component         | Entry point                                               | Responsibility                                                                       |
+| ----------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Telegram bot      | [bot/index.js](../bot/index.js)                           | Poll for messages, handle commands and polls, and deliver confirmed Zalo broadcasts. |
+| HTTP API          | [api/index.js](../api/index.js)                           | Handle access checks, match data, payments and notifications.                        |
+| Zalo webhook      | [api/zalo-webhook.mjs](../api/zalo-webhook.mjs)           | Verify incoming events, run commands and reply in chat.                              |
+| Messenger webhook | [api/messenger-webhook.mjs](../api/messenger-webhook.mjs) | Support voting and read commands in a local prototype.                               |
 
 For development, [bot/zalo-index.js](../bot/zalo-index.js) can poll for Zalo
 messages. Use either polling or webhook delivery for a given bot.
@@ -29,11 +27,6 @@ flowchart TD
   API --> DB[(PostgreSQL)]
   API --> ST[(Image storage)]
   API --> Alerts[Payment updates in chat]
-  UI[Admin panel web app] --> Admin[Admin panel backend]
-  Admin --> Settings[(Settings snapshots)]
-  Admin -. Managed settings .-> TG
-  Admin -. Managed settings .-> ZW
-  Settings -. Managed settings .-> API
 ```
 
 ### Telegram commands
@@ -66,13 +59,6 @@ flowchart TD
 6. Resetting a match preserves its active payment session. Once everyone has
    paid, an admin can close the session to archive it in `payment_sessions`.
 
-### Admin panel
-
-The admin panel web app never writes match tables directly. It calls the admin
-panel backend, which stores versioned settings in `management_snapshots`.
-Managed bot processes fetch settings from the backend. The API can load them
-directly from the settings store. Match data stays behind the HTTP API.
-
 ## Storage
 
 | Store                     | Contents                                                                       |
@@ -82,10 +68,9 @@ directly from the settings store. Match data stays behind the HTTP API.
 | PostgreSQL payment tables | `payment_accounts`, open sessions in `storage`, archives in `payment_sessions` |
 | PostgreSQL Zalo tables    | Subscriptions, announcements, deliveries, greetings, webhook claims            |
 | Image storage             | Avatars, announcement images, private QR images                                |
-| Admin settings store      | Versioned, encrypted admin snapshots                                           |
 
 Bot state is PostgreSQL-only. There is no file-based fallback. See
-[DATABASE_SETUP.md](DATABASE_SETUP.md) and [ADMIN_PANEL.md](ADMIN_PANEL.md).
+[Database setup](DATABASE_SETUP.md) for the schema and connection requirements.
 
 ## Trust boundaries
 
@@ -94,8 +79,6 @@ Bot state is PostgreSQL-only. There is no file-based fallback. See
 - Admin writes require the admin role.
 - Payment webhooks require `X-Webhook-Secret` or a bearer secret, checked before
   body parsing.
-- Admin panel requests use separate management tokens; service tokens are not
-  reused.
 - World Cup prediction HTTP routes are frozen and return HTTP 410.
 
 ## Guides
@@ -103,5 +86,5 @@ Bot state is PostgreSQL-only. There is no file-based fallback. See
 - **Development** · [Local setup](../CONTRIBUTING.md) · [Adding an adapter](ADAPTER_DEVELOPMENT.md)
 - **Interfaces** · [Bot commands](BOT_COMMANDS.md) · [HTTP API](API.md) · [Payments](PAYMENT_QR_AND_WEBHOOK.md)
 - **Integrations** · [Telegram text actions](TELEGRAM_JEV.md) · [Zalo](ZALO_ADAPTER.md) · [Zalo broadcasts](ZALO_BROADCAST.md) · [Messenger](MESSENGER_ADAPTER.md)
-- **Settings** · [Configuration](CONFIGURATION.md) · [Admin panel](ADMIN_PANEL.md) · [Database](DATABASE_SETUP.md)
+- **Setup** · [Configuration](CONFIGURATION.md) · [Database](DATABASE_SETUP.md)
 - **Operations** · [Deployment](DEPLOYMENT.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Release checklist](RELEASE.md)

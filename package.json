@@ -19,7 +19,6 @@
   "scripts": {
     "api": "node scripts/run-with-log.js api api/index.js",
     "bot": "node scripts/run-with-log.js bot bot/index.js",
-    "admin": "node scripts/run-with-log.js admin api/management-index.js",
     "zalo": "node scripts/run-with-log.js zalo bot/zalo-index.js",
     "zalo-webhook": "node scripts/run-with-log.js zalo-webhook api/zalo-webhook-server.js",
     "setup": "node scripts/setup.js",

@@ -136,8 +136,6 @@ const {
   createBotControlsService,
 } = require('../services/bot-controls-service');
 const defaultBotControlsService = createBotControlsService();
-const { createManagementService } = require('../management/service');
-const { handleManagementRequest } = require('../management/routes');
 
 function logRequest(req, res) {
   const startedAt = Date.now();
@@ -220,10 +218,7 @@ function normalizeNullableText(value) {
 function isMaintenanceBypassRoute(path, method) {
   if (path === '/healthz') return true;
   if (path === '/api/status' && method === 'GET') return true;
-  if (path === '/api/settings') return true;
   if (path === '/webhooks/payments/incoming') return true;
-  if (path === '/api/management' || path.startsWith('/api/management/'))
-    return true;
   if (
     path === '/api/bot-controls' ||
     /^\/api\/bot-controls\/[^/]+(\/check)?$/.test(path)
@@ -234,17 +229,9 @@ function isMaintenanceBypassRoute(path, method) {
 
 function corsHeaders(req) {
   const origin = req.headers.origin;
-  const baseAllowed = [
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-    'http://localhost:8389', // Admin site
-    'http://127.0.0.1:8389',
-  ];
+  const baseAllowed = ['http://localhost:3000', 'http://127.0.0.1:3000'];
   if (process.env.WEB_UI_URL) {
     baseAllowed.push(process.env.WEB_UI_URL);
-  }
-  if (process.env.ADMIN_UI_URL) {
-    baseAllowed.push(process.env.ADMIN_UI_URL);
   }
   const allowList = new Set(baseAllowed);
 
@@ -254,7 +241,7 @@ function corsHeaders(req) {
       Vary: 'Origin',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
       'Access-Control-Allow-Headers':
-        'Content-Type, X-Internal-Api-Auth, X-Admin-Role, X-Admin-User-Id, X-Admin-Email, X-Admin-Name, X-Management-Auth, X-Management-Admin-Auth, X-Management-Actor',
+        'Content-Type, X-Internal-Api-Auth, X-Admin-Role, X-Admin-User-Id, X-Admin-Email, X-Admin-Name',
     };
   }
 
@@ -760,37 +747,17 @@ function createUiApiServer({
   paymentSessionService = defaultPaymentSessionService,
   incomingPaymentService = defaultIncomingPaymentWebhookService,
   paymentQrService = defaultPaymentQrService,
-  managementService,
   getAllPlayers: getAllPlayersOverride = getAllPlayers,
   getPlayerByNumber: getPlayerByNumberOverride = getPlayerByNumber,
   readBotStorage: readBotStorageOverride = readBotStorage,
 } = {}) {
-  if (
-    !managementService &&
-    process.env.MANAGEMENT_CHILD !== 'true' &&
-    process.env.MANAGEMENT_ENCRYPTION_KEY
-  ) {
-    try {
-      managementService = createManagementService();
-    } catch (_) {
-      managementService = null;
-    }
-  }
   const startedAt = new Date().toISOString();
   const maintenanceMode = isMaintenanceModeEnabled();
   const maintenanceUntil = getMaintenanceUntil();
-  const maintenanceControlledByEnv = maintenanceMode;
-
-  const settings = {
-    maintenanceMode,
-    debugLogging: process.env.DEBUG_LOGGING !== 'false',
-    environment: process.env.NODE_ENV || 'development',
-    botCommandPrefix: process.env.BOT_COMMAND_PREFIX || '/chiateam-dev',
-    allowedChatIds: [],
-  };
+  const debugLogging = process.env.DEBUG_LOGGING !== 'false';
 
   const server = http.createServer(async (req, res) => {
-    if (settings.debugLogging) logRequest(req, res);
+    if (debugLogging) logRequest(req, res);
     const headers = corsHeaders(req);
 
     if (req.method === 'OPTIONS') {
@@ -859,16 +826,6 @@ function createUiApiServer({
       }
     }
 
-    if (managementService && path.startsWith('/api/management')) {
-      const handled = await handleManagementRequest(req, res, {
-        service: managementService,
-        readJson,
-        sendJson,
-        env: process.env,
-      });
-      if (handled !== false) return;
-    }
-
     if (path === '/healthz') {
       return sendText(res, 200, 'ok', headers);
     }
@@ -880,13 +837,8 @@ function createUiApiServer({
         {
           startedAt,
           online: true,
-          maintenanceUntil: settings.maintenanceMode ? maintenanceUntil : null,
-          settings: {
-            maintenanceMode: settings.maintenanceMode,
-            maintenanceControlledByEnv,
-            debugLogging: settings.debugLogging,
-            environment: settings.environment,
-          },
+          maintenanceMode,
+          maintenanceUntil: maintenanceMode ? maintenanceUntil : null,
           ...(typeof getStatus === 'function' ? getStatus() : {}),
         },
         { ...headers, 'Cache-Control': 'no-store' }
@@ -906,7 +858,7 @@ function createUiApiServer({
     }
 
     if (
-      settings.maintenanceMode &&
+      maintenanceMode &&
       !isMaintenanceBypassRoute(path, req.method || 'GET')
     ) {
       return sendJson(
@@ -919,66 +871,6 @@ function createUiApiServer({
         },
         headers
       );
-    }
-
-    if (path === '/api/settings' && req.method === 'GET') {
-      if (!requireAuthenticated(req, res, headers)) return;
-      return sendJson(
-        res,
-        200,
-        {
-          ...settings,
-          maintenanceControlledByEnv,
-          maintenanceUntil: settings.maintenanceMode ? maintenanceUntil : null,
-        },
-        headers
-      );
-    }
-
-    if (path === '/api/settings' && req.method === 'POST') {
-      if (!requireAdmin(req, res, headers)) return;
-      try {
-        const payload = (await readJson(req)) || {};
-        if (typeof payload.maintenanceMode === 'boolean') {
-          if (maintenanceControlledByEnv) {
-            return sendJson(
-              res,
-              409,
-              {
-                error: 'MAINTENANCE_CONTROLLED_BY_ENV',
-                message:
-                  'Production maintenance mode is controlled by MAINTENANCE_MODE',
-                maintenanceUntil,
-              },
-              headers
-            );
-          }
-          settings.maintenanceMode = payload.maintenanceMode;
-        }
-        if (typeof payload.debugLogging === 'boolean') {
-          settings.debugLogging = payload.debugLogging;
-        }
-        if (typeof payload.botCommandPrefix === 'string') {
-          settings.botCommandPrefix = payload.botCommandPrefix;
-        }
-        if (Array.isArray(payload.allowedChatIds)) {
-          settings.allowedChatIds = payload.allowedChatIds;
-        }
-        return sendJson(
-          res,
-          200,
-          {
-            ...settings,
-            maintenanceControlledByEnv,
-            maintenanceUntil: settings.maintenanceMode
-              ? maintenanceUntil
-              : null,
-          },
-          headers
-        );
-      } catch (e) {
-        return sendJson(res, 400, { error: 'Invalid JSON payload' }, headers);
-      }
     }
 
     if (path === '/api/2nikes' && req.method === 'GET') {
@@ -1033,7 +925,6 @@ function createUiApiServer({
       }
     }
 
-    // Players management API (for admin panel)
     if (path === '/api/players' && req.method === 'GET') {
       try {
         const fullAccess = hasFullPlayerAccess(req);

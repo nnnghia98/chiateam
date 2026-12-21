@@ -2,7 +2,7 @@
   "info": {
     "name": "chiateam API",
     "_postman_id": "6b2f79b0-95c0-46c4-bac5-f9791ab79180",
-    "description": "Collection for the chiateam HTTP API used by the bot and admin UI.",
+    "description": "Requests for the chiateam HTTP API.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -50,41 +50,6 @@
               "raw": "{{baseUrl}}/api/status",
               "host": ["{{baseUrl}}"],
               "path": ["api", "status"]
-            }
-          }
-        },
-        {
-          "name": "Get Settings",
-          "request": {
-            "method": "GET",
-            "header": [
-              { "key": "x-internal-api-auth", "value": "{{authToken}}" },
-              { "key": "x-admin-role", "value": "viewer" }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/settings",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "settings"]
-            }
-          }
-        },
-        {
-          "name": "Update Settings",
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "x-internal-api-auth", "value": "{{authToken}}" },
-              { "key": "x-admin-role", "value": "admin" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"maintenanceMode\": false,\n  \"debugLogging\": false,\n  \"botCommandPrefix\": \"/chiateam\",\n  \"allowedChatIds\": []\n}"
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/settings",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "settings"]
             }
           }
         }

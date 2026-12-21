@@ -1,8 +1,8 @@
 # Bot commands and platforms
 
-The active command surface is `core/commands/command-manifest.js`. Telegram,
-Zalo, and Messenger each register a platform-specific subset from the shared
-runtime. Bot replies are in Vietnamese and fees are in VND. One installation
+The internal command manifest is `core/commands/command-manifest.js`. It backs
+Telegram hub actions, Zalo natural-language intents, and the Messenger
+slash-command subset. Bot replies are in Vietnamese and fees are in VND. One installation
 manages one football community.
 
 ## Shared command manifest
@@ -12,7 +12,7 @@ configured bot admin identity.
 
 | Command           | Aliases      | Access | Notes                                                                         |
 | ----------------- | ------------ | ------ | ----------------------------------------------------------------------------- |
-| `/start`          | -            | player | Help, command list, and Telegram menu                                         |
+| `/start`          | -            | player | Help (Messenger/Zalo natural-language guide) and Telegram menu                |
 | `/thanhtoan`      | -            | player | Payment checklist; `qr` opens the QR picker; admin actions manage reviews     |
 | `/zalosay`        | `/say`       | admin  | Prepare and confirm a Zalo subscriber broadcast                               |
 | `/addme`          | -            | player | Add the sender to the bench                                                   |
@@ -76,21 +76,27 @@ confirmation; the buttons do not bypass permissions or paused-command checks.
 | 3   | 🏆 Trận đấu, 👤 Cá nhân        |
 | 4   | ⚙️ Quản trị                    |
 
-The Telegram slash menu advertises `/start` to open the keyboard. Typed commands
-and their aliases remain available. Group results use their configured
-destination and topic; private replies stay in the sender's chat.
+On Telegram, only `/start` is accepted as a typed slash command; it opens the
+reply keyboard. All other actions are used via the reply keyboard, inline
+hubs, and Jev natural language. The internal command manifest still backs hub
+actions. Group results use their configured destination and topic; private
+replies stay in the sender's chat.
 
 ## Supported platforms
 
-| Platform  | Commands                                                                                                            | Delivery                 |
-| --------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Telegram  | All manifest commands and aliases                                                                                   | Polling                  |
-| Zalo      | `/start`, `/zalosay` (`/say`), `/subscribe`, `/unsubscribe`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`, `/qr` | Webhook or local polling |
-| Messenger | `/start`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`                                                           | Local webhook MVP only   |
+| Platform  | Commands                                                                                        | Delivery                 |
+| --------- | ----------------------------------------------------------------------------------------------- | ------------------------ |
+| Telegram  | `/start` typed only; manifest actions via reply keyboard, inline hubs, and Jev natural language | Polling                  |
+| Zalo      | Jev natural language (no typed slash commands), `1`/`0` short votes, plain-text QR follow-up    | Webhook or local polling |
+| Messenger | `/start`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`                                       | Local webhook MVP only   |
 
-Zalo omits commands that change the roster or teams. In private chat, `/qr`
-looks up a linked player. Players can also select a roster entry with
-`/qr <number>` or `/qr <name>`. See [Payments](PAYMENT_QR_AND_WEBHOOK.md).
+Zalo disables typed slash commands and routes messages through Jev natural
+human language (backed by the shared actions for help, subscribe/unsubscribe,
+poll, vote, poll results, bench, team 2/3, and QR; admin actions and broadcasts are excluded and sent from Telegram's admin menu), plus
+`1`/`0` short votes and plain-text QR follow-up replies. It omits actions that
+change the roster or teams. In private chat, asking for a QR code (e.g. "Lấy mã
+QR") looks up the linked player; when unmatched or ambiguous, players can reply
+with a roster number or name. See [Payments](PAYMENT_QR_AND_WEBHOOK.md).
 
 ## Reply templates and formatting
 
@@ -107,14 +113,13 @@ Zalo splits long messages at readable boundaries and preserves emoji surrogate
 pairs. Standard emoji work on both platforms. Telegram custom emoji and quoted
 replies are platform-specific and are not used by shared templates.
 
-The Zalo greeting uses the sender's display name or `bạn` and lists
-`/subscribe`, `/poll`, `/team`, and `/start`. Set `ZALO_GREETING_TEXT` to
-override it; `{name}` inserts the visitor's name. `/start` escapes inserted text
-before formatting.
+The Zalo greeting uses the sender's display name or `bạn` and suggests natural
+Vietnamese phrases (subscribe, poll, team, QR, and help). Set
+`ZALO_GREETING_TEXT` to override it; `{name}` inserts the visitor's name. Help
+replies escape inserted text before formatting.
 
 Keep shared templates short, with one main icon per heading. Inserted user names
 must be escaped by the platform formatter.
 
-Managed channel routing, Apply, and delivery checks are documented in
-[ADMIN_PANEL.md](ADMIN_PANEL.md). Environment names are in
-[CONFIGURATION.md](CONFIGURATION.md).
+See [Configuration](CONFIGURATION.md) for topic routing, command permissions
+and greeting overrides.

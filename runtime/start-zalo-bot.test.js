@@ -53,7 +53,7 @@ function createUpdate(text, userId, displayName, messageId) {
   };
 }
 
-test('Zalo runtime exposes only announcement and player actions', async () => {
+test('Zalo runtime ignores typed commands and routes private player requests', async () => {
   const client = new MockZaloClient();
   const state = {
     activeVote: {
@@ -88,8 +88,22 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
       return state;
     },
   });
+  const intents = new Map([
+    ['Hướng dẫn', 'start'],
+    ['Xem bình chọn', 'poll'],
+    ['Kết quả', 'dempoll'],
+    ['Danh sách cầu thủ', 'bench'],
+    ['Xem đội hình', 'team'],
+  ]);
   const runtime = startZaloBotRuntime({
     client,
+    naturalLanguage: {
+      accepts: event => event.result.message.chat.chat_type === 'PRIVATE',
+      classify: async event => ({
+        command: intents.get(event.result.message.text),
+        args: [],
+      }),
+    },
     env: { TYPESAFE_API_KEY: 'test-key' },
     stateRepository: repository,
     permissionPolicy: createZaloPermissionPolicy({
@@ -105,26 +119,19 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
     ZALO_COMMAND_NAMES
   );
 
-  assert.equal(
-    await runtime.adapter.handleUpdate(
-      createUpdate('/start', 'owner', 'Owner', 'message-1')
-    ),
-    true
-  );
+  async function privateMessage(text) {
+    const update = createUpdate(text, 'player-2', 'Minh', `private-${text}`);
+    update.result.message.chat.chat_type = 'PRIVATE';
+    return runtime.adapter.handleUpdate(update);
+  }
+  for (const command of [...ZALO_COMMAND_NAMES, 'say', 'demvote', 'vote 1']) {
+    assert.equal(await privateMessage(`/${command}`), false);
+  }
+  assert.equal(client.sentMessages.length, 0);
+  assert.equal(await privateMessage('Hướng dẫn'), true);
   const help = client.sentMessages.at(-1).text;
-  [
-    '/subscribe',
-    '/unsubscribe',
-    '/poll',
-    '/vote',
-    '/dempoll',
-    '/bench',
-    '/team',
-    '/qr',
-  ].forEach(command => {
-    assert.match(help, new RegExp(command));
-  });
-  assert.doesNotMatch(help, /\/zalosay|\/say|\/addme|\/chiateam|\/register/);
+  assert.match(help, /Hướng dẫn chiateam/);
+  assert.doesNotMatch(help, /\/[a-z]/i);
 
   assert.equal(
     await runtime.adapter.handleUpdate(
@@ -145,17 +152,9 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
     await runtime.adapter.handleUpdate(
       createUpdate('/poll', 'player-2', 'Minh', 'message-4')
     ),
-    true
+    false
   );
-  assert.match(client.sentMessages.at(-1).text, /Bình chọn tham gia/);
-  assert.ok(client.sentMessages.at(-1).text.includes('/vote 1'));
-
-  assert.equal(
-    await runtime.adapter.handleUpdate(
-      createUpdate('/vote 1', 'player-2', 'Minh', 'message-5')
-    ),
-    true
-  );
+  assert.equal(await privateMessage('1'), true);
   assert.equal(state.activeVote.votes['zalo:player-2'].choice, '1');
   assert.equal(state.activeVote.votes['zalo:player-2'].platform, 'zalo');
   assert.equal(state.activeVote.totalVoters, 2);
@@ -176,14 +175,8 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
   );
   assert.equal(state.activeVote.votes['zalo:player-2'].choice, '0');
 
-  const privatePoll = createUpdate(
-    '/poll',
-    'player-2',
-    'Minh',
-    'message-private-poll'
-  );
-  privatePoll.result.message.chat.chat_type = 'PRIVATE';
-  await runtime.adapter.handleUpdate(privatePoll);
+  assert.equal(await privateMessage('Xem bình chọn'), true);
+  assert.match(client.sentMessages.at(-1).text, /Bình chọn tham gia/);
   assert.match(
     client.sentMessages.at(-1).text,
     /Trả lời "Đá" \(hoặc 1\) nếu bạn tham gia/
@@ -199,29 +192,14 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
   await runtime.adapter.handleUpdate(privateYes);
   assert.equal(state.activeVote.votes['zalo:player-2'].choice, '1');
 
-  assert.equal(
-    await runtime.adapter.handleUpdate(
-      createUpdate('/demvote', 'player-2', 'Minh', 'message-6')
-    ),
-    true
-  );
+  assert.equal(await privateMessage('Kết quả'), true);
   assert.match(client.sentMessages.at(-1).text, /Minh/);
   assert.match(client.sentMessages.at(-1).text, /Tham gia: 2 người/);
 
-  assert.equal(
-    await runtime.adapter.handleUpdate(
-      createUpdate('/bench', 'player-2', 'Minh', 'message-7')
-    ),
-    true
-  );
+  assert.equal(await privateMessage('Danh sách cầu thủ'), true);
   assert.match(client.sentMessages.at(-1).text, /1\. Lan\n2\. Minh/);
 
-  assert.equal(
-    await runtime.adapter.handleUpdate(
-      createUpdate('/team', 'player-2', 'Minh', 'message-8')
-    ),
-    true
-  );
+  assert.equal(await privateMessage('Xem đội hình'), true);
   assert.match(client.sentMessages.at(-1).text, /HOME — 1 người/);
   assert.match(client.sentMessages.at(-1).text, /AWAY — 1 người/);
 
@@ -229,12 +207,13 @@ test('Zalo runtime exposes only announcement and player actions', async () => {
   assert.equal(client.listenerCount('message'), 0);
 });
 
-test('Zalo runtime sends admin announcements as direct bot messages', async () => {
+test('Zalo runtime respects an explicit slash override and admin permissions', async () => {
   const client = new MockZaloClient();
   let loadCount = 0;
   let saveCount = 0;
   const runtime = startZaloBotRuntime({
     client,
+    allowedSlashCommands: ['zalosay', 'say'],
     stateRepository: createStateRepository({
       async load() {
         loadCount += 1;
@@ -281,11 +260,8 @@ test('Zalo runtime sends admin announcements as direct bot messages', async () =
     ),
     true
   );
-  assert.deepEqual(client.sentMessages.at(-1), {
-    chatId: 'zalo-chat',
-    text: 'Gửi /zalosay kèm nội dung tin nhắn.',
-    options: {},
-  });
+  assert.equal(client.sentMessages.at(-1).chatId, 'zalo-chat');
+  assert.match(client.sentMessages.at(-1).text, /thông báo/i);
   assert.equal(loadCount, 0);
   assert.equal(saveCount, 0);
 

@@ -176,8 +176,8 @@ test('admin save returns the selected platform and status is uncached', async ()
   assert.equal(saved.platform, 'zalo');
   assert.equal(saved.commandsEnabled, false);
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  assert.equal(
-    (await request('/api/status')).headers.get('cache-control'),
-    'no-store'
-  );
+  const status = await request('/api/status');
+  assert.equal(status.headers.get('cache-control'), 'no-store');
+  assert.equal((await status.json()).maintenanceMode, true);
+  assert.equal((await request('/api/players')).status, 503);
 });

@@ -141,10 +141,23 @@ test('Zalo /qr lists unpaid slots when unmatched and passes /qr <slot|name> targ
     createContext(['ien'])
   );
 
-  assert.match(unmatched.messages[0].text, /Gửi \/qr <số> hoặc \/qr <tên>/);
+  assert.match(
+    unmatched.messages[0].text,
+    /Trả lời số thứ tự hoặc tên của bạn trong danh sách:/
+  );
+  assert.doesNotMatch(unmatched.messages[0].text, /\/qr\b/);
+  assert.deepEqual(unmatched.messages[0].input, { command: 'qr', args: [] });
   assert.match(unmatched.messages[0].text, /2\. Viet Tien \(HOME\) — 46\.500đ/);
   assert.equal(calls[1].target, 'Viet Tien');
   assert.match(byTarget.messages[0].text, /Viet Tien • HOME/);
   assert.match(ambiguous.messages[0].text, /Có nhiều người trùng tên/);
+  assert.doesNotMatch(ambiguous.messages[0].text, /\/qr\b/);
+  assert.deepEqual(ambiguous.messages[0].input, { command: 'qr', args: [] });
   assert.match(ambiguous.messages[0].text, /3\. Tien \(AWAY\)/);
+});
+
+test('Zalo QR player-facing messages contain no slash commands', () => {
+  for (const text of Object.values(ZALO_QR_MESSAGES)) {
+    assert.doesNotMatch(text, /\/(qr|thanhtoan|tiensan)\b/);
+  }
 });

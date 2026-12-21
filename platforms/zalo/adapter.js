@@ -8,6 +8,13 @@ const { createZaloGreetingResult } = require('./responses');
 
 const DEFAULT_INTERACTION_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_EVENT_TTL_MS = 60 * 60 * 1000;
+const OPT_OUT_PHRASES = new Set([
+  'ngừng nhận thông báo',
+  'hủy nhận thông báo',
+  'huỷ nhận thông báo',
+  'tắt thông báo',
+  'unsubscribe',
+]);
 
 const ZALO_CAPABILITIES = Object.freeze({
   buttons: false,
@@ -50,6 +57,7 @@ function createZaloAdapter({
   onError = error => console.error('❌ [zalo.adapter]', error),
   commandGate,
   naturalLanguage,
+  allowedSlashCommands = null,
 } = {}) {
   if (
     !client ||
@@ -78,6 +86,17 @@ function createZaloAdapter({
   if (commandGate != null && typeof commandGate.check !== 'function') {
     throw new TypeError('Zalo command gate must expose check.');
   }
+  if (allowedSlashCommands != null && !Array.isArray(allowedSlashCommands)) {
+    throw new TypeError('Allowed Zalo slash commands must be an array.');
+  }
+  const allowedSlashCommandNames =
+    allowedSlashCommands == null
+      ? null
+      : new Set(
+          allowedSlashCommands.map(command =>
+            String(command).replace(/^\//, '').toLowerCase()
+          )
+        );
   if (onPrivateMessage != null && typeof onPrivateMessage !== 'function') {
     throw new TypeError('Zalo private message callback must be a function.');
   }
@@ -127,7 +146,15 @@ function createZaloAdapter({
 
   function toCommandContext(event) {
     const message = extractZaloMessage(event);
-    return createContext(message, parseZaloCommandText(message?.text));
+    const parsed = parseZaloCommandText(message?.text);
+    if (
+      !parsed ||
+      (allowedSlashCommandNames &&
+        !allowedSlashCommandNames.has(parsed.command.toLowerCase()))
+    ) {
+      return null;
+    }
+    return createContext(message, parsed);
   }
 
   function getInteractionKey({ actor, conversation }) {
@@ -152,7 +179,7 @@ function createZaloAdapter({
     const message = extractZaloMessage(event);
     const text = String(message?.text ?? '').trim();
 
-    if (!text || text.startsWith('/')) {
+    if (!text || text.startsWith('/') || message.from?.is_bot === true) {
       return null;
     }
 
@@ -260,9 +287,21 @@ function createZaloAdapter({
 
   async function handleEvent(event) {
     const message = extractZaloMessage(event, { textOnly: false });
+    const choice = extractZaloMessage(event)?.text?.trim();
+    const explicitContext = toCommandContext(event);
+    if (!explicitContext && choice?.startsWith('/')) {
+      return false;
+    }
     const privateUserMessage =
       String(message?.chat?.chat_type).toLowerCase() === 'private' &&
       message.from?.is_bot !== true;
+    // Opting out must not depend on a pending prompt, bot controls or Jev.
+    const optOut =
+      privateUserMessage && OPT_OUT_PHRASES.has(choice?.toLowerCase());
+    let context = optOut
+      ? createContext(event, { command: 'unsubscribe', args: [], rawArgs: '' })
+      : explicitContext;
+    if (context) clearInput(context);
     if (
       onPrivateMessage &&
       privateUserMessage &&
@@ -285,7 +324,44 @@ function createZaloAdapter({
         }
       }
     }
-    const explicitContext = toCommandContext(event);
+    const pending = context ? null : takeInput(event);
+    context ||= pending?.context;
+    if (!context && privateUserMessage && (choice === '1' || choice === '0')) {
+      context = createContext(event, {
+        command: 'vote',
+        args: [choice],
+        rawArgs: choice,
+      });
+    }
+
+    let clarification;
+    if (
+      !context &&
+      privateUserMessage &&
+      choice &&
+      naturalLanguage?.accepts(event)
+    ) {
+      const jevContext = createContext(event, {
+        command: 'start',
+        args: [],
+        rawArgs: '',
+      });
+
+      if (!jevContext) {
+        return false;
+      }
+
+      // Paused and unmatched messages still qualify for a first greeting.
+      const control = await commandGate?.check(jevContext);
+      if (!commandGate || (control?.available && control.commandsEnabled)) {
+        const parsed = await naturalLanguage.classify(event);
+        if (parsed && !parsed.ignored) {
+          clarification = parsed.message;
+          context = clarification ? jevContext : createContext(event, parsed);
+        }
+      }
+    }
+
     let greeted = false;
     if (greetingEnabled && greetingRepository && privateUserMessage) {
       try {
@@ -294,11 +370,10 @@ function createZaloAdapter({
           chatId: String(message.chat.id),
           chatType: 'private',
         });
-        // /start includes the greeting with its full help, so do not send it twice.
-        if (claimed && explicitContext?.command !== 'start') {
+        // Help already includes the greeting, including when routed by Jev.
+        if (claimed && (clarification || context?.command !== 'start')) {
           const greetingContext =
-            explicitContext ||
-            createContext(event, { command: 'start', args: [] });
+            context || createContext(event, { command: 'start', args: [] });
           await sendResult(
             greetingContext,
             greetingResult(greetingContext.actor)
@@ -313,78 +388,25 @@ function createZaloAdapter({
         }
       }
     }
-    const pending = explicitContext ? null : takeInput(event);
-    const choice = extractZaloMessage(event)?.text?.trim();
-    const shortVote =
-      privateUserMessage && (choice === '1' || choice === '0')
-        ? createContext(event, {
-            command: 'vote',
-            args: [choice],
-            rawArgs: choice,
-          })
-        : null;
-    let context = explicitContext || pending?.context || shortVote;
-
-    if (!context && naturalLanguage?.accepts(event)) {
-      const jevContext = createContext(event, {
-        command: 'vote',
-        args: [],
-        rawArgs: '',
-      });
-
-      if (!jevContext) {
-        return greeted;
-      }
-
-      // Do not send private text to Jev while commands are paused. Natural
-      // text stays silent here; explicit commands still report the gate.
-      if (commandGate) {
-        const control = await commandGate.check(jevContext);
-        if (!control?.available || !control.commandsEnabled) {
-          return greeted;
-        }
-      }
-
-      const parsed = await naturalLanguage.classify(event);
-
-      if (!parsed || parsed.ignored) {
-        return greeted;
-      }
-
-      if (parsed.message) {
-        if (commandGate) {
-          const control = await commandGate.check(jevContext);
-          if (!control?.available || !control.commandsEnabled) {
-            await reportControl(jevContext, control);
-            return true;
-          }
-        }
-
-        await sendResult(
-          jevContext,
-          createTextResult(parsed.message, [], { channel: 'source' })
-        );
-        return true;
-      }
-
-      context = createContext(event, parsed);
-    }
 
     if (!context) {
       return greeted;
     }
 
-    if (commandGate) {
+    if (commandGate && !optOut) {
       const control = await commandGate.check(context);
       if (!control?.available || !control.commandsEnabled) {
-        if (explicitContext) clearInput(context);
         await reportControl(context, control);
         return true;
       }
     }
 
-    if (explicitContext) {
-      clearInput(context);
+    if (clarification) {
+      await sendResult(
+        context,
+        createTextResult(clarification, [], { channel: 'source' })
+      );
+      return true;
     }
 
     const routed = await router.run(context);

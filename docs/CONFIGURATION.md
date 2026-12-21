@@ -1,9 +1,8 @@
 # Configuration
 
-Every environment owns one root `.env` file. Runtime commands load it directly;
-`ENV_FILE` is ignored and environment-suffixed files such as `.env.production`
-are not supported. `NODE_ENV` may describe runtime behavior, but it never selects
-the env file.
+Each process reads its environment at startup. A single root `.env` supplies
+any missing values. `ENV_FILE` and `NODE_ENV` never select a different file.
+Restart the affected process after changing its configuration.
 
 `yarn setup` creates the file safely. To create it manually:
 
@@ -11,36 +10,33 @@ the env file.
 cp .env.example .env
 ```
 
-## Ownership
+## Environment variables
 
-| Owner                     | Settings                                                                         |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| API and bot environment   | Database, internal auth, Telegram/Zalo fallbacks, image storage, payments        |
-| Zalo webhook environment  | Zalo webhook token/secret, API base URL, internal API token                      |
-| Admin panel backend       | Management database, encryption key, management tokens                           |
-| Admin panel web app       | Its own login/session settings in the separate repository                        |
-| Admin panel managed store | Telegram/Zalo settings, routing, greetings, maintenance, selected runtime values |
-
-The authoritative split is in [ADMIN_PANEL.md](ADMIN_PANEL.md). Payment,
-private QR, TypeSafe/Jev, Messenger, and bot-control timeout values are
-deployment-owned. `.env.example` keeps safe placeholders for all of them.
+[The example file](../.env.example) groups variables by process. For separate
+deployments, see [Environment ownership](DEPLOYMENT.md#environment-ownership).
 
 ### BOT section
 
-Contains Telegram credentials and group topics, Zalo credentials and webhook
-settings, Messenger MVP credentials, and optional TypeSafe keys. When
-`MANAGEMENT_BOOTSTRAP=true`, managed Telegram/Zalo values may override the
-startup fallbacks after the admin panel backend connects.
+Configure chat credentials, topic IDs and optional text actions here.
+
+- Telegram uses `CHAT_ID` and the thread IDs to choose where to send replies.
+  Use `TELEGRAM_CHANNEL_ROUTING` for [custom routes](../platforms/telegram/channel-routing.js).
+- `TELEGRAM_COMMAND_RULES` and `ZALO_COMMAND_RULES` take JSON objects keyed by
+  command name. For example, `{"team":{"enabled":false}}` disables `/team`
+  on the selected platform.
+- Set `ZALO_GREETING_ENABLED=false` to disable automatic greetings or customise
+  the message with `ZALO_GREETING_TEXT`. See [Bot commands](BOT_COMMANDS.md).
 
 ### API section
 
 Contains the API listener, shared internal authentication, maintenance mode,
-required database, optional image storage, allowed web origins, payment
-settings and admin panel backend settings. `DATABASE_URL` is mandatory.
+the required PostgreSQL connection (`DATABASE_URL`), optional image storage,
+browser access and payment credentials. Set `DEBUG_LOGGING=false` to turn off
+HTTP request logs.
 
 `BOT_API_BASE_URL` is the main bot-to-API address. `API_INTERNAL_URL`,
 `API_BASE_URL`, and `API_URL` remain supported fallbacks for existing
-deployments. `WEB_UI_URL` and `ADMIN_UI_URL` both add allowed browser origins.
+deployments. Use `WEB_UI_URL` to allow an additional browser origin.
 
 ### Image storage
 
@@ -95,9 +91,9 @@ MAINTENANCE_MODE=true
 MAINTENANCE_UNTIL=2026-10-02 12:00
 ```
 
-The bot replies with a maintenance message. Health, status, settings, management,
-bot-controls, and the payment webhook remain reachable so operators and
-monitoring can recover the service.
+The bot replies with a maintenance message. Health, status, bot controls and
+the payment webhook remain reachable. Set `MAINTENANCE_MODE=false` and restart
+the API and bot to resume normal operation.
 
 ## Database checks
 
@@ -109,12 +105,7 @@ Use `api/db/postgres-schema.sql` once for a fresh database. `yarn drop-db` is
 destructive and only for a confirmed development database. See
 [DATABASE_SETUP.md](DATABASE_SETUP.md).
 
-## Admin panel access
-
-The admin panel web app has its own login settings. Do not put
-`ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, or `VIEWER_PASSWORD` in this
-repository’s `.env`. The management backend reads `MANAGEMENT_*` values from its
-own host environment. See [ADMIN_PANEL.md](ADMIN_PANEL.md).
+## Internal API authentication
 
 `INTERNAL_API_AUTH_TOKEN` must be private in production. The API refuses to
 start with it missing or set to a public example value. Never commit `.env`.

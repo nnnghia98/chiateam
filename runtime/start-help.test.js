@@ -128,7 +128,7 @@ class FakeZaloClient extends EventEmitter {
 }
 
 for (const mode of ['polling', 'webhook']) {
-  test(`Zalo ${mode} /start combines greeting and generated help`, async t => {
+  test(`Zalo ${mode} combines the greeting and natural-language help`, async t => {
     const client = new FakeZaloClient();
     let claims = 0;
     const env = {
@@ -141,6 +141,10 @@ for (const mode of ['polling', 'webhook']) {
     const runtime = startZaloBotRuntime({
       client,
       env,
+      naturalLanguage: {
+        accepts: event => event.result.message.text === 'Hướng dẫn',
+        classify: async () => ({ command: 'start', args: [], rawArgs: '' }),
+      },
       definitions: createZaloCommandDefinitions({
         env,
         subscriptionRepository: {
@@ -162,21 +166,30 @@ for (const mode of ['polling', 'webhook']) {
     });
     t.after(() => runtime.stop());
 
+    assert.equal(
+      await runtime.adapter.handleUpdate(zaloUpdate('/start', `${mode}-1`)),
+      false
+    );
+    assert.equal(client.sentMessages.length, 0);
+    assert.equal(claims, 0);
     await runtime.adapter.handleUpdate(
-      zaloUpdate('/start', `${mode}-1`, 'A*_\nB')
+      zaloUpdate('Hướng dẫn', `${mode}-2`, 'A*_\nB')
     );
 
+    assert.equal(claims, 1);
     assert.equal(client.sentMessages.length, 1);
     assert.equal(client.sentMessages[0].chatId, 'chat-1');
     assert.deepEqual(client.sentMessages[0].options, {});
-    assert.match(client.sentMessages[0].text, /Xin chào A\*_ B! \*welcome\*/);
-    assert.match(client.sentMessages[0].text, /\/subscribe/);
-    assert.match(client.sentMessages[0].text, /\/unsubscribe/);
-    assert.match(client.sentMessages[0].text, /\/poll/);
-    assert.match(client.sentMessages[0].text, /\/vote/);
-    assert.match(client.sentMessages[0].text, /\/dempoll/);
-    assert.match(client.sentMessages[0].text, /\/bench/);
-    assert.doesNotMatch(client.sentMessages[0].text, /\/team/);
-    assert.doesNotMatch(client.sentMessages[0].text, /\/zalosay|\/say/);
+    const { text } = client.sentMessages[0];
+    assert.match(text, /Xin chào A\*_ B! \*welcome\*/);
+    assert.match(text, /Hướng dẫn chiateam/);
+    assert.match(text, /"Đăng ký nhận thông báo"/);
+    assert.match(text, /"Ngừng nhận thông báo"/);
+    assert.match(text, /"Xem bình chọn"/);
+    assert.match(text, /"Đá".*"Không đá"/);
+    assert.match(text, /"Kết quả bình chọn"/);
+    assert.match(text, /"Xem danh sách"/);
+    assert.match(text, /"Lấy mã QR"/);
+    assert.doesNotMatch(text, /Xem đội hình|\/[a-z]/i);
   });
 }
