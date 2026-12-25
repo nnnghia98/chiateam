@@ -45,7 +45,7 @@ function createAnswer(choice, confidence = 0.99) {
 }
 
 function createFixture({
-  env = { TYPESAFE_API_KEY: 'test-key' },
+  env = { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
   choice = 'vote_yes',
   fetchImpl,
   state = {
@@ -131,7 +131,7 @@ test('Zalo Jev classifies natural yes and no replies into the vote command', asy
       stateRepository: {
         load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
       },
-      env: { TYPESAFE_API_KEY: 'test-key' },
+      env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
       fetchImpl: async () => createAnswer(choice),
     });
 
@@ -173,7 +173,7 @@ test('Zalo Jev asks for a clearer answer without voting', async () => {
       stateRepository: {
         load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
       },
-      env: { TYPESAFE_API_KEY: 'test-key' },
+      env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
       fetchImpl: async () => createAnswer(choice, confidence),
     });
 
@@ -206,7 +206,7 @@ test('Zalo Jev stays quiet for unrelated messages and invalid answers', async ()
       stateRepository: {
         load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
       },
-      env: { TYPESAFE_API_KEY: 'test-key' },
+      env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
       fetchImpl: async () => response,
     });
 
@@ -221,7 +221,7 @@ test('Zalo Jev stays quiet for low-confidence no_match', async () => {
     stateRepository: {
       load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     fetchImpl: async () => createAnswer('no_match', 0.4),
   });
 
@@ -323,7 +323,7 @@ test('Zalo Jev applies a five-second per-user cooldown', async () => {
     stateRepository: {
       load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     now: () => current,
     fetchImpl: async () => {
       requests.push(current);
@@ -375,7 +375,7 @@ test('Zalo Jev stops at the end-to-end deadline across state reads', async () =>
         return { activeVote: { id: 'p', question: 'Đá không?' } };
       },
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     timeoutMs: 15,
     now: () => current,
     fetchImpl: async () => {
@@ -395,7 +395,7 @@ test('Zalo Jev does not vote when the poll changes during classification', async
   };
   const router = createZaloJevVoteRouter({
     stateRepository: { load: async () => structuredClone(state) },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     fetchImpl: async () => {
       state.activeVote = { id: 'poll-2', question: 'Đá không?' };
       return createAnswer('vote_yes');
@@ -407,11 +407,18 @@ test('Zalo Jev does not vote when the poll changes during classification', async
   assert.equal(result.message, MESSAGES.changed);
 });
 
-test('Zalo Jev is disabled without a key or by flag', () => {
+test('Zalo Jev is disabled by default, without a key, or by flag', () => {
   const repository = { load: async () => ({ activeVote: null }) };
 
   assert.equal(
     createZaloJevVoteRouter({ stateRepository: repository, env: {} }),
+    null
+  );
+  assert.equal(
+    createZaloJevVoteRouter({
+      stateRepository: repository,
+      env: { TYPESAFE_API_KEY: 'test-key' },
+    }),
     null
   );
   assert.equal(
@@ -428,7 +435,7 @@ test('Zalo Jev ignores HTTP failures and timeouts without throwing', async () =>
     stateRepository: {
       load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     fetchImpl: async () => ({ ok: false, status: 503 }),
   });
   assert.deepEqual(await failed.classify(createUpdate('Đá')), {
@@ -439,7 +446,7 @@ test('Zalo Jev ignores HTTP failures and timeouts without throwing', async () =>
     stateRepository: {
       load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     fetchImpl: async () => {
       throw new Error('network down');
     },
@@ -452,7 +459,7 @@ test('Zalo Jev ignores HTTP failures and timeouts without throwing', async () =>
     stateRepository: {
       load: async () => ({ activeVote: { id: 'p', question: 'Đá không?' } }),
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     timeoutMs: 5,
     fetchImpl: (_url, options) =>
       new Promise((resolve, reject) => {
@@ -478,7 +485,7 @@ test('Zalo Jev aborts slow state reads at the deadline', async () => {
           );
         }),
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     timeoutMs: 5,
     fetchImpl: async () => {
       throw new Error('TypeSafe must not be called');

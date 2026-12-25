@@ -1,3 +1,4 @@
+const { isZaloJevEnabled } = require('../../config/jev-toggle');
 const { extractZaloMessage } = require('./client');
 
 const TYPESAFE_API_URL = 'https://api.typesafe.ai/v1/systemone';
@@ -65,7 +66,7 @@ function createZaloJevVoteRouter({
   cooldownMs = 5000,
   now = Date.now,
 } = {}) {
-  if (!env.TYPESAFE_API_KEY || env.ZALO_JEV_ENABLED === 'false') {
+  if (!isZaloJevEnabled(env)) {
     return null;
   }
   if (typeof stateRepository?.load !== 'function') {

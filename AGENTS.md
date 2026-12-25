@@ -63,7 +63,7 @@ matching baseline doc in the same change.
 
 ## Adapter Independence and Host Channel
 
-- Telegram accepts only `/start` as a typed slash command. Use the reply keyboard, inline hub buttons, and Jev natural language for other actions. Keep the same permission checks across all entry points. Zalo also disables typed slash commands and uses Jev natural human language (plus `1`/`0` short votes and plain-text QR follow-up replies).
+- Telegram accepts only `/start` as a typed slash command. Use the reply keyboard and inline hub buttons for other actions, plus Jev natural language when enabled. Keep the same permission checks across all entry points. Jev defaults to **OFF** on both platforms in `config/jev-toggle.js` (`JEV_DEFAULTS = { telegram: false, zalo: false }`); opt in via `TELEGRAM_JEV_ENABLED=true` and `ZALO_JEV_ENABLED=true` (with `TYPESAFE_API_KEY`). Zalo also disables typed slash commands and defaults to exact match-word mode (`poll`, `1`/`0`, `dempoll`, `bench`, `team`, `team 3`, `qr`, `subscribe`, `unsubscribe`, `help`, plus Vietnamese aliases and plain-text QR follow-up replies), replying with the help menu on unmatched private messages (including disallowed `/slash` commands and free text).
 
 - Each adapter (the code that connects one messaging platform to the bot) is standalone. A change to one adapter does not mean another adapter must change.
 - Search related adapters to understand the impact, but keep edits within the requested adapter. If another adapter needs a change, tell the user first. Explain which adapter needs to change and why before editing it.

@@ -73,9 +73,9 @@ falls back to text details. See [payment setup](PAYMENT_QR_AND_WEBHOOK.md).
 
 ## Integration keys
 
-- `TYPESAFE_API_KEY` enables Telegram Jev actions and Zalo natural poll replies.
-  Set `TELEGRAM_JEV_ENABLED=false` or `ZALO_JEV_ENABLED=false` to disable one
-  platform without removing the key.
+- `TYPESAFE_API_KEY` provides credentials for TypeSafe Jev. Both platforms
+  default to off in `config/jev-toggle.js`; set `TELEGRAM_JEV_ENABLED=true` or
+  `ZALO_JEV_ENABLED=true` (alongside `TYPESAFE_API_KEY`) to opt in per platform.
 - `TELEGRAM_JEV_SANDBOX=true` adds readable Jev decision logs.
 - `GEMINI_API_KEY` is optional and only enables match commentary. There are no
   standalone AI commands.

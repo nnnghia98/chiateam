@@ -52,7 +52,7 @@ function fixture(t) {
   };
   const naturalLanguage = createJevIntentRouter({
     identity: { id: botId++, username: 'ChiaBot' },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', TELEGRAM_JEV_ENABLED: 'true' },
     stateRepository,
     fetchImpl: async (url, options) => {
       requests.push({

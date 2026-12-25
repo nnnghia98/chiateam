@@ -31,8 +31,8 @@ tables automatically. Existing IDs and subscription choices are preserved.
    create the three tables below on their first request. The existing database
    initialization script also ensures them. Do not run the reference schema
    file against an existing database; it is not a migration script.
-2. Deploy the Zalo webhook so it handles natural-language subscribe and
-   unsubscribe requests (such as `"Đăng ký nhận thông báo"` and
+2. Deploy the Zalo webhook so it handles subscribe and unsubscribe requests
+   (`subscribe` / `"Đăng ký nhận thông báo"` and `unsubscribe` /
    `"Ngừng nhận thông báo"`).
 3. Deploy the Telegram bot, which executes confirmed broadcasts using its
    existing `ZALO_BOT_TOKEN`. It no longer needs `ZALO_BOT_OWNER_ID` as a
@@ -149,10 +149,11 @@ Each page shows up to 10 people with their latest saved Zalo display name,
 user ID, and chat ID. Missing names appear as `Chưa có tên`. Display names are
 labels, not verified player identities; names can repeat or change.
 
-`/subscribe` and `/unsubscribe` save `message.from.display_name` when available.
-Later private messages, including plain text and unknown commands, refresh
-the name for an existing matching user/chat. They do not create subscriptions,
-change chat IDs, or turn notifications back on. Group messages do not refresh
+`subscribe` (or `đăng ký nhận thông báo`) and `unsubscribe` (or
+`ngừng nhận thông báo`) save `message.from.display_name` when available. Later
+private messages, including plain text and unmatched messages, refresh the name
+for an existing matching user/chat. They do not create subscriptions, change
+chat IDs, or turn notifications back on. Group messages do not refresh
 subscriber records. Empty names keep the previous value.
 
 Existing subscribers get names when they next send a private message; they

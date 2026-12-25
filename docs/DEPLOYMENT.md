@@ -58,9 +58,9 @@ Route HTTPS requests for `/webhook/zalo` to
 2. Restore the previous release and run `yarn install --frozen-lockfile`.
 3. Restart the API, check `/healthz`, then restart the bot.
 4. Restore affected webhook handlers at their existing URLs. Verify the health
-   responses and a private Zalo `"Hướng dẫn"` reply. If subscription handling
-   changed, test `"Đăng ký nhận thông báo"` and `"Ngừng nhận thông báo"` with a
-   test account.
+   responses and a private Zalo `help` (or `"Hướng dẫn"`) reply. If
+   subscription handling changed, test `subscribe` (`"Đăng ký nhận thông báo"`)
+   and `unsubscribe` (`"Ngừng nhận thông báo"`) with a test account.
 5. Repeat the smoke checks. Keep the backup until the release is verified.
 
 ## Database backup
@@ -78,7 +78,9 @@ See [DATABASE_SETUP.md](DATABASE_SETUP.md).
 1. `GET /healthz` returns `ok`.
 2. Telegram `/start` returns the current help and menu.
 3. Read-only `/bench`, `/team`, and `/thanhtoan` return current data.
-4. A Zalo private `"Hướng dẫn"` message receives a reply.
+4. A Zalo private `help` (or `"Hướng dẫn"`) message receives the keyword help
+   reply (and an unmatched private message like `Hi` also returns the help menu
+   when Jev is OFF).
 5. If payments changed, test a QR and a synthetic transfer in an isolated
    environment with test accounts.
 6. Check the API and bot logs for startup errors, authentication failures, or

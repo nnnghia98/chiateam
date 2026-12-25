@@ -1,4 +1,5 @@
 const { isOnCooldown } = require('../../bot/utils/cooldown');
+const { isTelegramJevEnabled } = require('../../config/jev-toggle');
 
 const ACTIONS = Object.freeze({
   vote_yes: { command: 'vote', args: ['1'] },
@@ -43,8 +44,7 @@ function createJevIntentRouter({
   fetchImpl = globalThis.fetch,
   now = Date.now,
 } = {}) {
-  if (!env.TYPESAFE_API_KEY || env.TELEGRAM_JEV_ENABLED === 'false')
-    return null;
+  if (!isTelegramJevEnabled(env)) return null;
   if (!identity?.id || typeof stateRepository?.load !== 'function') {
     throw new TypeError('Jev requires Telegram identity and state repository.');
   }

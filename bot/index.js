@@ -1,4 +1,5 @@
 require('../config/load-env').loadEnv();
+const { isTelegramJevEnabled } = require('../config/jev-toggle');
 const { safeError } = require('../runtime/safe-error');
 
 const { callbackQueryCommand, taoVoteCommand } = require('./commands');
@@ -92,9 +93,7 @@ logEvent('bot', 'starting chiateam bot');
 
 const botIdentityReady = bot.getMe().then(identity => {
   registerMentionLogger(bot, identity, {
-    replyToMentions:
-      !process.env.TYPESAFE_API_KEY ||
-      process.env.TELEGRAM_JEV_ENABLED === 'false',
+    replyToMentions: !isTelegramJevEnabled(process.env),
   });
   return identity;
 });

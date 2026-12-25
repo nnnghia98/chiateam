@@ -15,6 +15,39 @@ const OPT_OUT_PHRASES = new Set([
   'tắt thông báo',
   'unsubscribe',
 ]);
+const MATCH_WORD_COMMANDS = new Map([
+  ['help', { command: 'start', args: [], rawArgs: '' }],
+  ['hướng dẫn', { command: 'start', args: [], rawArgs: '' }],
+  ['poll', { command: 'poll', args: [], rawArgs: '' }],
+  ['xem bình chọn', { command: 'poll', args: [], rawArgs: '' }],
+  ['1', { command: 'vote', args: ['1'], rawArgs: '1' }],
+  ['đá', { command: 'vote', args: ['1'], rawArgs: '1' }],
+  ['0', { command: 'vote', args: ['0'], rawArgs: '0' }],
+  ['không đá', { command: 'vote', args: ['0'], rawArgs: '0' }],
+  ['dempoll', { command: 'dempoll', args: [], rawArgs: '' }],
+  ['kết quả', { command: 'dempoll', args: [], rawArgs: '' }],
+  ['kết quả bình chọn', { command: 'dempoll', args: [], rawArgs: '' }],
+  ['bench', { command: 'bench', args: [], rawArgs: '' }],
+  ['danh sách', { command: 'bench', args: [], rawArgs: '' }],
+  ['xem danh sách', { command: 'bench', args: [], rawArgs: '' }],
+  ['team', { command: 'team', args: [], rawArgs: '' }],
+  ['xem đội hình', { command: 'team', args: [], rawArgs: '' }],
+  ['team 3', { command: 'team', args: ['3'], rawArgs: '3' }],
+  ['team3', { command: 'team', args: ['3'], rawArgs: '3' }],
+  ['xem đội hình 3 đội', { command: 'team', args: ['3'], rawArgs: '3' }],
+  ['qr', { command: 'qr', args: [], rawArgs: '' }],
+  ['lấy mã qr', { command: 'qr', args: [], rawArgs: '' }],
+  ['subscribe', { command: 'subscribe', args: [], rawArgs: '' }],
+  ['đăng ký nhận thông báo', { command: 'subscribe', args: [], rawArgs: '' }],
+  ['bật thông báo', { command: 'subscribe', args: [], rawArgs: '' }],
+]);
+
+function normalizeMatchWord(text) {
+  return String(text ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
 
 const ZALO_CAPABILITIES = Object.freeze({
   buttons: false,
@@ -288,16 +321,18 @@ function createZaloAdapter({
   async function handleEvent(event) {
     const message = extractZaloMessage(event, { textOnly: false });
     const choice = extractZaloMessage(event)?.text?.trim();
+    const normalized = normalizeMatchWord(choice);
     const explicitContext = toCommandContext(event);
-    if (!explicitContext && choice?.startsWith('/')) {
-      return false;
-    }
     const privateUserMessage =
       String(message?.chat?.chat_type).toLowerCase() === 'private' &&
       message.from?.is_bot !== true;
+    const disallowedSlash =
+      !explicitContext && Boolean(choice?.startsWith('/'));
+    if (disallowedSlash && (!privateUserMessage || naturalLanguage)) {
+      return false;
+    }
     // Opting out must not depend on a pending prompt, bot controls or Jev.
-    const optOut =
-      privateUserMessage && OPT_OUT_PHRASES.has(choice?.toLowerCase());
+    const optOut = privateUserMessage && OPT_OUT_PHRASES.has(normalized);
     let context = optOut
       ? createContext(event, { command: 'unsubscribe', args: [], rawArgs: '' })
       : explicitContext;
@@ -324,7 +359,7 @@ function createZaloAdapter({
         }
       }
     }
-    const pending = context ? null : takeInput(event);
+    const pending = context || disallowedSlash ? null : takeInput(event);
     context ||= pending?.context;
     if (!context && privateUserMessage && (choice === '1' || choice === '0')) {
       context = createContext(event, {
@@ -332,6 +367,14 @@ function createZaloAdapter({
         args: [choice],
         rawArgs: choice,
       });
+    }
+    if (!context && privateUserMessage && !naturalLanguage) {
+      const matched =
+        disallowedSlash || !choice ? null : MATCH_WORD_COMMANDS.get(normalized);
+      context = createContext(
+        event,
+        matched || { command: 'start', args: [], rawArgs: '' }
+      );
     }
 
     let clarification;

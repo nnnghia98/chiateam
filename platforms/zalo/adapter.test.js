@@ -282,29 +282,145 @@ test('only exact private human opt-outs bypass a pending action or pause', async
   for (const event of [
     createUpdate('unsubscribe please'),
     createUpdate('/unsubscribe'),
+    createUpdate('unsubscribe', { event_name: 'message.image.received' }),
+  ]) {
+    assert.equal(await adapter.handleEvent(event), true);
+  }
+  for (const event of [
     createUpdate('unsubscribe', { chat: { chat_type: 'GROUP' } }),
     createUpdate('unsubscribe', { from: { is_bot: true } }),
-    createUpdate('unsubscribe', { event_name: 'message.image.received' }),
   ]) {
     assert.equal(await adapter.handleEvent(event), false);
   }
   assert.equal(contexts.length, 5);
 });
 
-test('first private chat greets once with Jev disabled', async () => {
+test('Zalo Jev-off routes exact match words, media/blank fallback to help, and preserves pending QR', async () => {
   const client = new MockZaloClient();
+  const routed = [];
   let claims = 0;
+  let requestPendingQr = false;
   const adapter = createZaloAdapter({
     client,
     naturalLanguage: null,
+    allowedSlashCommands: [],
     greetingEnabled: true,
     greetingRepository: { claim: async () => ++claims === 1 },
-    router: { run: async () => assert.fail('Unexpected command') },
+    router: {
+      run: async context => {
+        routed.push({
+          command: context.command,
+          args: context.args,
+          rawArgs: context.rawArgs,
+        });
+        if (context.command === 'qr' && requestPendingQr) {
+          requestPendingQr = false;
+          return {
+            handled: true,
+            result: createTextResult('Pick slot', [], {
+              input: { command: 'qr', args: [] },
+            }),
+          };
+        }
+        return {
+          handled: true,
+          result: createTextResult(`reply:${context.command}`),
+        };
+      },
+    },
   });
-  assert.equal(await adapter.handleEvent(createUpdate('hi')), true);
-  assert.equal(await adapter.handleEvent(createUpdate('hello')), false);
-  assert.equal(client.sentMessages.length, 1);
-  assert.match(client.sentMessages[0].text, /Chào Nghia/);
+
+  for (const [event, expected] of [
+    [createUpdate('Hi'), { command: 'start', args: [], rawArgs: '' }],
+    [createUpdate('   '), { command: 'start', args: [], rawArgs: '' }],
+    [
+      createUpdate('', { event_name: 'message.image.received' }),
+      { command: 'start', args: [], rawArgs: '' },
+    ],
+    [createUpdate('/poll'), { command: 'start', args: [], rawArgs: '' }],
+    [createUpdate('Poll'), { command: 'poll', args: [], rawArgs: '' }],
+    [createUpdate('Xem bình chọn'), { command: 'poll', args: [], rawArgs: '' }],
+    [createUpdate('đá'), { command: 'vote', args: ['1'], rawArgs: '1' }],
+    [createUpdate('Không đá'), { command: 'vote', args: ['0'], rawArgs: '0' }],
+    [createUpdate('dempoll'), { command: 'dempoll', args: [], rawArgs: '' }],
+    [createUpdate('Kết quả'), { command: 'dempoll', args: [], rawArgs: '' }],
+    [
+      createUpdate('Kết quả bình chọn'),
+      { command: 'dempoll', args: [], rawArgs: '' },
+    ],
+    [createUpdate('bench'), { command: 'bench', args: [], rawArgs: '' }],
+    [createUpdate('Danh sách'), { command: 'bench', args: [], rawArgs: '' }],
+    [
+      createUpdate('Xem danh sách'),
+      { command: 'bench', args: [], rawArgs: '' },
+    ],
+    [createUpdate('team'), { command: 'team', args: [], rawArgs: '' }],
+    [createUpdate('Xem đội hình'), { command: 'team', args: [], rawArgs: '' }],
+    [createUpdate('team 3'), { command: 'team', args: ['3'], rawArgs: '3' }],
+    [createUpdate('team3'), { command: 'team', args: ['3'], rawArgs: '3' }],
+    [
+      createUpdate('Xem đội hình 3 đội'),
+      { command: 'team', args: ['3'], rawArgs: '3' },
+    ],
+    [createUpdate('qr'), { command: 'qr', args: [], rawArgs: '' }],
+    [createUpdate('Lấy mã QR'), { command: 'qr', args: [], rawArgs: '' }],
+    [
+      createUpdate('subscribe'),
+      { command: 'subscribe', args: [], rawArgs: '' },
+    ],
+    [
+      createUpdate('Đăng ký nhận thông báo'),
+      { command: 'subscribe', args: [], rawArgs: '' },
+    ],
+    [
+      createUpdate('Bật thông báo'),
+      { command: 'subscribe', args: [], rawArgs: '' },
+    ],
+    [createUpdate('help'), { command: 'start', args: [], rawArgs: '' }],
+    [createUpdate('Hướng dẫn'), { command: 'start', args: [], rawArgs: '' }],
+  ]) {
+    assert.equal(await adapter.handleEvent(event), true);
+    assert.deepEqual(routed.at(-1), expected);
+  }
+
+  assert.equal(client.sentMessages[0].text, 'reply:start');
+
+  requestPendingQr = true;
+  assert.equal(await adapter.handleEvent(createUpdate('qr')), true);
+  assert.equal(await adapter.handleEvent(createUpdate('/poll')), true);
+  assert.deepEqual(routed.at(-1), { command: 'start', args: [], rawArgs: '' });
+  assert.equal(await adapter.handleEvent(createUpdate('1')), true);
+  assert.deepEqual(routed.at(-1), {
+    command: 'qr',
+    args: ['1'],
+    rawArgs: undefined,
+  });
+
+  requestPendingQr = true;
+  assert.equal(await adapter.handleEvent(createUpdate('qr')), true);
+  assert.equal(await adapter.handleEvent(createUpdate('unsubscribe')), true);
+  assert.deepEqual(routed.at(-1), {
+    command: 'unsubscribe',
+    args: [],
+    rawArgs: '',
+  });
+  assert.equal(await adapter.handleEvent(createUpdate('1')), true);
+  assert.deepEqual(routed.at(-1), {
+    command: 'vote',
+    args: ['1'],
+    rawArgs: '1',
+  });
+
+  assert.equal(
+    await adapter.handleEvent(
+      createUpdate('hi', { chat: { chat_type: 'GROUP' } })
+    ),
+    false
+  );
+  assert.equal(
+    await adapter.handleEvent(createUpdate('hi', { from: { is_bot: true } })),
+    false
+  );
 });
 
 test('Zalo unsubscribe stays available when controls API is down', async () => {
@@ -474,7 +590,8 @@ test('a failed automatic greeting does not stop the first command', async () => 
   assert.equal(client.sentMessages[0].text, 'Command reply');
   assert.deepEqual(errors, ['Zalo greeting failed.']);
   await adapter.handleUpdate(createUpdate('hello', { messageId: 'later' }));
-  assert.equal(attempts, 2);
+  assert.equal(attempts, 3);
+  assert.deepEqual(errors, ['Zalo greeting failed.']);
 });
 
 test('Zalo adapter sends a QR photo with caption and falls back to text', async () => {

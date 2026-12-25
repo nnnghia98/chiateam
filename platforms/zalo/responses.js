@@ -1,3 +1,4 @@
+const { isZaloJevEnabled } = require('../../config/jev-toggle');
 const { createTextResult } = require('../../core/contracts/command-result');
 const {
   buildZaloGreeting,
@@ -10,7 +11,7 @@ const voteInstructions =
   'Tham gia: trả lời "Đá" hoặc gửi 1\nKhông tham gia: trả lời "Không đá" hoặc gửi 0';
 
 function greeting(actor, env) {
-  if (String(env.ZALO_GREETING_TEXT || '').trim())
+  if (String(env?.ZALO_GREETING_TEXT || '').trim())
     return buildZaloGreeting(actor, env);
   const name =
     String(actor?.displayName || 'bạn')
@@ -21,12 +22,17 @@ function greeting(actor, env) {
 }
 
 function createZaloGreetingResult(actor, env = process.env) {
+  if (isZaloJevEnabled(env)) {
+    return createTextResult(
+      `${greeting(actor, env)}\n\nBạn có thể xem bình chọn, đội hình, lấy mã QR và nhận thông báo của đội bằng tin nhắn tự nhiên.\n\nNhắn "Xem bình chọn" để xem bình chọn đang mở.\nNhắn "Hướng dẫn" để xem các cách dùng.`
+    );
+  }
   return createTextResult(
-    `${greeting(actor, env)}\n\nBạn có thể xem bình chọn, đội hình, lấy mã QR và nhận thông báo của đội bằng tin nhắn tự nhiên.\n\nNhắn "Xem bình chọn" để xem bình chọn đang mở.\nNhắn "Hướng dẫn" để xem các cách dùng.`
+    `${greeting(actor, env)}\n\nVui lòng gửi đúng từ khóa để dùng bot (không hỗ trợ chat tự do).\n\nGửi "poll" (hoặc "xem bình chọn") để xem bình chọn đang mở.\nGửi "1" / "0" (hoặc "đá" / "không đá") để trả lời tham gia.\nGửi "qr" để lấy mã QR đóng tiền.\nGửi "subscribe" / "unsubscribe" để bật hoặc tắt thông báo.\nGửi "help" (hoặc "hướng dẫn") để xem đầy đủ từ khóa.`
   );
 }
 
-const helpGroups = [
+const naturalHelpGroups = [
   [
     'Bình chọn',
     [
@@ -55,7 +61,40 @@ const helpGroups = [
   ],
 ];
 
-const errors = {
+const exactHelpGroups = [
+  [
+    'Bình chọn',
+    [
+      ['poll', '"poll" (hoặc "xem bình chọn") — Xem bình chọn đang mở'],
+      ['vote', '"1" / "0" (hoặc "đá" / "không đá") — Trả lời tham gia'],
+      ['dempoll', '"dempoll" (hoặc "kết quả") — Xem kết quả bình chọn'],
+    ],
+  ],
+  [
+    'Danh sách và đội hình',
+    [
+      ['bench', '"bench" (hoặc "danh sách") — Xem danh sách cầu thủ'],
+      ['team', '"team" — Xem đội hình 2 đội\n"team 3" — Xem đội hình 3 đội'],
+    ],
+  ],
+  ['Thanh toán', [['qr', '"qr" — Lấy mã QR đóng tiền của bạn']]],
+  [
+    'Thông báo',
+    [
+      [
+        'subscribe',
+        '"subscribe" (hoặc "đăng ký nhận thông báo") — Đăng ký nhận thông báo',
+      ],
+      [
+        'unsubscribe',
+        '"unsubscribe" (hoặc "ngừng nhận thông báo") — Ngừng nhận thông báo',
+      ],
+    ],
+  ],
+  ['Hướng dẫn', [['start', '"help" (hoặc "hướng dẫn") — Xem hướng dẫn này']]],
+];
+
+const naturalErrors = {
   poll: {
     INVALID_ARGUMENTS: 'Nhắn "Xem bình chọn" để xem bình chọn đang mở.',
     NO_ACTIVE_VOTE:
@@ -108,9 +147,64 @@ const errors = {
   },
 };
 
+const exactErrors = {
+  poll: {
+    INVALID_ARGUMENTS:
+      'Gửi "poll" (hoặc "xem bình chọn") để xem bình chọn đang mở.',
+    NO_ACTIVE_VOTE:
+      'Chưa có bình chọn đang mở.\nGửi "poll" để kiểm tra lại sau.',
+    STATE_LOAD_FAILED:
+      'Chưa tải được bình chọn.\nVui lòng gửi "poll" lại sau ít phút.',
+    INVALID_VOTE_STATE:
+      'Chưa tải được bình chọn.\nVui lòng gửi "poll" lại sau ít phút.',
+  },
+  vote: {
+    INVALID_ARGUMENTS:
+      'Gửi "1" (hoặc "đá") để tham gia, "0" (hoặc "không đá") để không tham gia.',
+    NO_ACTIVE_VOTE:
+      'Chưa có bình chọn đang mở.\nGửi "poll" để kiểm tra lại sau.',
+    VOTE_CHANGED: 'Bình chọn vừa thay đổi. Bạn trả lời lại giúp mình nhé.',
+    STATE_CONFLICT: 'Bình chọn vừa thay đổi. Bạn trả lời lại giúp mình nhé.',
+    STATE_LOAD_FAILED:
+      'Chưa tải được bình chọn.\nVui lòng trả lời lại sau ít phút.',
+    INVALID_VOTE_STATE:
+      'Chưa tải được bình chọn.\nVui lòng trả lời lại sau ít phút.',
+    STATE_SAVE_FAILED: 'Chưa lưu được lựa chọn của bạn.\nVui lòng thử lại nhé.',
+  },
+  dempoll: {
+    INVALID_ARGUMENTS:
+      'Gửi "dempoll" (hoặc "kết quả") để xem kết quả hiện tại.',
+    NO_ACTIVE_VOTE:
+      'Chưa có bình chọn đang mở.\nGửi "poll" để kiểm tra lại sau.',
+    STATE_LOAD_FAILED:
+      'Chưa tải được kết quả bình chọn.\nVui lòng gửi "dempoll" lại sau ít phút.',
+    INVALID_VOTE_STATE:
+      'Chưa tải được kết quả bình chọn.\nVui lòng gửi "dempoll" lại sau ít phút.',
+  },
+  bench: {
+    EMPTY_BENCH: 'Danh sách cầu thủ đang trống.',
+    STATE_LOAD_FAILED:
+      'Chưa tải được danh sách cầu thủ.\nVui lòng gửi "bench" lại sau ít phút.',
+    INVALID_BENCH_STATE:
+      'Chưa tải được danh sách cầu thủ.\nVui lòng gửi "bench" lại sau ít phút.',
+  },
+  team: {
+    INVALID_MODE: 'Gửi "team" để xem 2 đội hoặc "team 3" để xem 3 đội.',
+    STATE_LOAD_FAILED: 'Chưa tải được đội hình.\nVui lòng thử lại sau ít phút.',
+    INVALID_TEAM_STATE:
+      'Chưa tải được đội hình.\nVui lòng thử lại sau ít phút.',
+  },
+  zalosay: {
+    MISSING_ANNOUNCEMENT: 'Nội dung thông báo đang trống.',
+    INVALID_ANNOUNCEMENT: 'Nội dung tin nhắn cần có từ 1 đến 2000 ký tự.',
+    PERMISSION_DENIED: 'Chỉ admin mới có quyền gửi thông báo.',
+  },
+};
+
 function withZaloResponses(definition, { env, commandRules }) {
-  const naturalPollReplies =
-    Boolean(env?.TYPESAFE_API_KEY) && env?.ZALO_JEV_ENABLED !== 'false';
+  const naturalPollReplies = isZaloJevEnabled(env);
+  const helpGroups = naturalPollReplies ? naturalHelpGroups : exactHelpGroups;
+  const errors = naturalPollReplies ? naturalErrors : exactErrors;
 
   return Object.freeze({
     ...definition,
@@ -136,35 +230,54 @@ function withZaloResponses(definition, { env, commandRules }) {
               : '';
           })
           .filter(Boolean);
+        const intro = naturalPollReplies
+          ? 'Nhắn tự nhiên theo các gợi ý bên dưới.'
+          : 'Vui lòng gửi đúng từ khóa bên dưới (không hỗ trợ chat tự do).';
+        const footer = naturalPollReplies
+          ? 'Nhắn "Hướng dẫn" để xem lại.'
+          : 'Gửi "help" (hoặc "hướng dẫn") để xem lại.';
         return respond(
-          `${greeting(context.actor, env)}\n\nHướng dẫn chiateam\n\nNhắn tự nhiên theo các gợi ý bên dưới.\n\n${sections.join('\n\n') || 'Hiện chưa có tính năng nào khả dụng.'}\n\nNhắn "Hướng dẫn" để xem lại.`
+          `${greeting(context.actor, env)}\n\nHướng dẫn chiateam\n\n${intro}\n\n${sections.join('\n\n') || 'Hiện chưa có tính năng nào khả dụng.'}\n\n${footer}`
         );
       }
       if (name === 'subscribe' || name === 'unsubscribe') {
         const phrase =
           name === 'subscribe'
-            ? 'Đăng ký nhận thông báo'
-            : 'Ngừng nhận thông báo';
+            ? naturalPollReplies
+              ? '"Đăng ký nhận thông báo"'
+              : '"subscribe" (hoặc "đăng ký nhận thông báo")'
+            : naturalPollReplies
+              ? '"Ngừng nhận thông báo"'
+              : '"unsubscribe" (hoặc "ngừng nhận thông báo")';
+        const oppositePhrase =
+          name === 'subscribe'
+            ? naturalPollReplies
+              ? '"Ngừng nhận thông báo"'
+              : '"unsubscribe" (hoặc "ngừng nhận thông báo")'
+            : naturalPollReplies
+              ? '"Đăng ký nhận thông báo"'
+              : '"subscribe" (hoặc "đăng ký nhận thông báo")';
+        const verb = naturalPollReplies ? 'nhắn' : 'gửi';
         if (code === 'PRIVATE_CHAT_REQUIRED')
-          return respond(`Mở chat riêng với bot và nhắn "${phrase}".`);
+          return respond(`Mở chat riêng với bot và ${verb} ${phrase}.`);
         if (code !== 'SAVED')
           return respond(
-            `Chưa lưu được lựa chọn nhận thông báo.\nVui lòng nhắn "${phrase}" lại.`
+            `Chưa lưu được lựa chọn nhận thông báo.\nVui lòng ${verb} ${phrase} lại.`
           );
         return respond(
           name === 'subscribe'
-            ? 'Đã bật thông báo của đội.\n\nNhắn "Ngừng nhận thông báo" để tắt.'
-            : 'Đã tắt thông báo của đội.\n\nNhắn "Đăng ký nhận thông báo" để bật lại.'
+            ? `Đã bật thông báo của đội.\n\n${naturalPollReplies ? 'Nhắn' : 'Gửi'} ${oppositePhrase} để tắt.`
+            : `Đã tắt thông báo của đội.\n\n${naturalPollReplies ? 'Nhắn' : 'Gửi'} ${oppositePhrase} để bật lại.`
         );
       }
       if (name === 'poll')
         return respond(
-          `Bình chọn tham gia\n\n${outcome.vote.question}\n\n${naturalPollReplies ? 'Trả lời "Đá" (hoặc 1) nếu bạn tham gia.\nTrả lời "Không đá" (hoặc 0) nếu bạn không tham gia.' : 'Gửi 1 nếu bạn tham gia.\nGửi 0 nếu bạn không tham gia.'}\n\nBạn có thể gửi lại để đổi lựa chọn.`
+          `Bình chọn tham gia\n\n${outcome.vote.question}\n\n${naturalPollReplies ? 'Trả lời "Đá" (hoặc 1) nếu bạn tham gia.\nTrả lời "Không đá" (hoặc 0) nếu bạn không tham gia.' : 'Gửi "1" (hoặc "đá") nếu bạn tham gia.\nGửi "0" (hoặc "không đá") nếu bạn không tham gia.'}\n\nBạn có thể gửi lại để đổi lựa chọn.`
         );
       if (name === 'vote') {
         if (code === 'VOTE_PROMPTED')
           return respond(
-            `Bạn có tham gia không?\n\n${outcome.vote.question}\n\n${naturalPollReplies ? voteInstructions : 'Tham gia: gửi 1\nKhông tham gia: gửi 0'}`
+            `Bạn có tham gia không?\n\n${outcome.vote.question}\n\n${naturalPollReplies ? voteInstructions : 'Tham gia: gửi "1" (hoặc "đá")\nKhông tham gia: gửi "0" (hoặc "không đá")'}`
           );
         return respond(
           code === 'VOTE_UNCHANGED'
@@ -179,8 +292,11 @@ function withZaloResponses(definition, { env, commandRules }) {
             choice =>
               `${choice.value === '1' ? 'Tham gia' : 'Không tham gia'}: ${choice.count} người\n${numbered(choice.voterNames) || 'Chưa có ai.'}`
           );
+        const voteHint = naturalPollReplies
+          ? 'Trả lời "Đá" (hoặc 1) để tham gia, "Không đá" (hoặc 0) để không tham gia.'
+          : 'Gửi "1" (hoặc "đá") để tham gia, "0" (hoặc "không đá") để không tham gia.';
         return respond(
-          `Kết quả bình chọn\n\n${outcome.summary.question}\n\n${groups.join('\n\n')}\n\nTrả lời "Đá" (hoặc 1) để tham gia, "Không đá" (hoặc 0) để không tham gia.`
+          `Kết quả bình chọn\n\n${outcome.summary.question}\n\n${groups.join('\n\n')}\n\n${voteHint}`
         );
       }
       if (name === 'bench')

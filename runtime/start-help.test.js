@@ -132,6 +132,8 @@ for (const mode of ['polling', 'webhook']) {
     const client = new FakeZaloClient();
     let claims = 0;
     const env = {
+      TYPESAFE_API_KEY: 'test-key',
+      ZALO_JEV_ENABLED: 'true',
       ZALO_GREETING_TEXT: 'Xin chào {name}! *welcome*',
       ZALO_COMMAND_RULES: JSON.stringify({
         team: { enabled: false },

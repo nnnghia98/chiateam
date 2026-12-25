@@ -104,13 +104,13 @@ test('Zalo runtime ignores typed commands and routes private player requests', a
         args: [],
       }),
     },
-    env: { TYPESAFE_API_KEY: 'test-key' },
+    env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     stateRepository: repository,
     permissionPolicy: createZaloPermissionPolicy({
       env: { ZALO_BOT_OWNER_ID: 'owner' },
     }),
     definitions: createZaloCommandDefinitions({
-      env: { TYPESAFE_API_KEY: 'test-key' },
+      env: { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' },
     }),
   });
 

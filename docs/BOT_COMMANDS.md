@@ -77,26 +77,34 @@ confirmation; the buttons do not bypass permissions or paused-command checks.
 | 4   | ⚙️ Quản trị                    |
 
 On Telegram, only `/start` is accepted as a typed slash command; it opens the
-reply keyboard. All other actions are used via the reply keyboard, inline
-hubs, and Jev natural language. The internal command manifest still backs hub
-actions. Group results use their configured destination and topic; private
-replies stay in the sender's chat.
+reply keyboard. All other actions are used via the reply keyboard and inline
+hubs, plus Jev natural language when `TELEGRAM_JEV_ENABLED=true` (with
+`TYPESAFE_API_KEY`). Jev defaults to **OFF** on both platforms in
+`config/jev-toggle.js` (`JEV_DEFAULTS = { telegram: false, zalo: false }`). The
+internal command manifest still backs hub actions. Group results use their
+configured destination and topic; private replies stay in the sender's chat.
 
 ## Supported platforms
 
-| Platform  | Commands                                                                                        | Delivery                 |
-| --------- | ----------------------------------------------------------------------------------------------- | ------------------------ |
-| Telegram  | `/start` typed only; manifest actions via reply keyboard, inline hubs, and Jev natural language | Polling                  |
-| Zalo      | Jev natural language (no typed slash commands), `1`/`0` short votes, plain-text QR follow-up    | Webhook or local polling |
-| Messenger | `/start`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`                                       | Local webhook MVP only   |
+| Platform  | Commands                                                                                                                                                                                | Delivery                 |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| Telegram  | `/start` typed only; manifest actions via reply keyboard and inline hubs (plus Jev natural language when `TELEGRAM_JEV_ENABLED=true`)                                                   | Polling                  |
+| Zalo      | Exact match words (`poll`, `1`/`0`, `dempoll`, `bench`, `team`, `team 3`, `qr`, `subscribe`, `unsubscribe`, `help`) and QR follow-up; Jev natural language when `ZALO_JEV_ENABLED=true` | Webhook or local polling |
+| Messenger | `/start`, `/poll`, `/vote`, `/dempoll`, `/bench`, `/team`                                                                                                                               | Local webhook MVP only   |
 
-Zalo disables typed slash commands and routes messages through Jev natural
-human language (backed by the shared actions for help, subscribe/unsubscribe,
-poll, vote, poll results, bench, team 2/3, and QR; admin actions and broadcasts are excluded and sent from Telegram's admin menu), plus
-`1`/`0` short votes and plain-text QR follow-up replies. It omits actions that
-change the roster or teams. In private chat, asking for a QR code (e.g. "Lấy mã
-QR") looks up the linked player; when unmatched or ambiguous, players can reply
-with a roster number or name. See [Payments](PAYMENT_QR_AND_WEBHOOK.md).
+Zalo disables typed slash commands. By default (Jev OFF), Zalo accepts exact
+match words (`poll`/`xem bình chọn`, `1`/`0`/`đá`/`không đá`, `dempoll`/`kết
+quả`, `bench`/`danh sách`, `team`, `team 3`, `qr`, `subscribe`/`đăng ký nhận
+thông báo`, `unsubscribe`/`ngừng nhận thông báo`, `help`/`hướng dẫn`) and
+plain-text QR follow-up replies. Unmatched private messages (including
+disallowed `/slash` commands and free text like `Hi`) automatically reply with
+the help menu. When `ZALO_JEV_ENABLED=true` and `TYPESAFE_API_KEY` is set, Jev
+natural human language maps player-facing intents (admin actions and broadcasts
+are excluded and sent from Telegram's admin menu). Zalo omits actions that
+change the roster or teams. In private chat, sending `qr` (or asking for a QR
+code when Jev is ON) looks up the linked player; when unmatched or ambiguous,
+players can reply with a roster number or name. See
+[Payments](PAYMENT_QR_AND_WEBHOOK.md).
 
 ## Reply templates and formatting
 

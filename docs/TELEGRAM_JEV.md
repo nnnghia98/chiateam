@@ -20,12 +20,14 @@ enabled, it only logs mentions; the Telegram adapter owns greetings and actions.
 
 ## chiateam text actions with Jev
 
-Set `TYPESAFE_API_KEY` in the root `.env` to enable TypeSafe Jev for Telegram.
-`TYPESAFE_MODEL` defaults to `jev-latest`. Set `TELEGRAM_JEV_ENABLED=false` to
-disable it. Keep these settings in the bot environment and out of source control.
-The same key can enable natural Zalo poll replies when `ZALO_JEV_ENABLED` is not
-`false`; see [the Zalo adapter guide](ZALO_ADAPTER.md).
-Keep the key private.
+TypeSafe Jev is off by default for both Telegram and Zalo in
+`config/jev-toggle.js`. Set `TYPESAFE_API_KEY` and `TELEGRAM_JEV_ENABLED=true`
+in the root `.env` to enable TypeSafe Jev for Telegram (`TYPESAFE_MODEL`
+defaults to `jev-latest`). Set `TELEGRAM_JEV_ENABLED=false` (or omit it) to
+keep it off without removing the key. Keep these settings in the bot
+environment and out of source control. The same key can enable natural Zalo
+replies when `ZALO_JEV_ENABLED=true`; see
+[the Zalo adapter guide](ZALO_ADAPTER.md). Keep the key private.
 
 In groups, tag this bot, for example `@YourBot vote` or
 `@YourBot hôm nay tôi không đá`. In private chats, send plain text. The adapter
