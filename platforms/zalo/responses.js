@@ -32,6 +32,29 @@ function createZaloGreetingResult(actor, env = process.env) {
   );
 }
 
+const pollReplyInstructions = naturalReplies =>
+  naturalReplies
+    ? 'Trả lời "Đá" (hoặc 1) nếu bạn tham gia.\nTrả lời "Không đá" (hoặc 0) nếu bạn không tham gia.'
+    : 'Gửi "1" (hoặc "đá") nếu bạn tham gia.\nGửi "0" (hoặc "không đá") nếu bạn không tham gia.';
+const chiatienQrHint = naturalReplies =>
+  naturalReplies
+    ? 'Nhắn "Lấy mã QR" để lấy mã QR đóng tiền.'
+    : 'Gửi "qr" để lấy mã QR đóng tiền.';
+
+// One template for the poll message, shared by the Zalo "poll" reply and by
+// the automatic post sent to subscribers when a poll is created.
+function formatZaloPollMessage(question, { env = process.env } = {}) {
+  return `Bình chọn tham gia\n\n${question}\n\n${pollReplyInstructions(isZaloJevEnabled(env))}\n\nBạn có thể gửi lại để đổi lựa chọn.`;
+}
+
+// Fee breakdown from chiatien, followed by the Zalo payment QR hint.
+// Returns an empty string when there is no fee text to send.
+function formatZaloChiatienMessage(feeText, { env = process.env } = {}) {
+  const text = String(feeText ?? '').trim();
+  if (!text) return '';
+  return `${text}\n\n${chiatienQrHint(isZaloJevEnabled(env))}`.trim();
+}
+
 const naturalHelpGroups = [
   [
     'Bình chọn',
@@ -271,9 +294,7 @@ function withZaloResponses(definition, { env, commandRules }) {
         );
       }
       if (name === 'poll')
-        return respond(
-          `Bình chọn tham gia\n\n${outcome.vote.question}\n\n${naturalPollReplies ? 'Trả lời "Đá" (hoặc 1) nếu bạn tham gia.\nTrả lời "Không đá" (hoặc 0) nếu bạn không tham gia.' : 'Gửi "1" (hoặc "đá") nếu bạn tham gia.\nGửi "0" (hoặc "không đá") nếu bạn không tham gia.'}\n\nBạn có thể gửi lại để đổi lựa chọn.`
-        );
+        return respond(formatZaloPollMessage(outcome.vote.question, { env }));
       if (name === 'vote') {
         if (code === 'VOTE_PROMPTED')
           return respond(
@@ -322,4 +343,9 @@ function withZaloResponses(definition, { env, commandRules }) {
   });
 }
 
-module.exports = { createZaloGreetingResult, withZaloResponses };
+module.exports = {
+  createZaloGreetingResult,
+  formatZaloChiatienMessage,
+  formatZaloPollMessage,
+  withZaloResponses,
+};

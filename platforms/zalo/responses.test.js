@@ -2,10 +2,18 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createTextResult } = require('../../core/contracts/command-result');
-const { createZaloGreetingResult, withZaloResponses } = require('./responses');
+const {
+  createZaloGreetingResult,
+  formatZaloChiatienMessage,
+  formatZaloPollMessage,
+  withZaloResponses,
+} = require('./responses');
 
 const SLASH_COMMAND_PATTERN =
   /\/(start|poll|vote|dempoll|bench|team|qr|subscribe|unsubscribe|zalosay|say|thanhtoan|tiensan)\b/;
+
+const jevOff = { TYPESAFE_API_KEY: 'test-key' };
+const jevOn = { TYPESAFE_API_KEY: 'test-key', ZALO_JEV_ENABLED: 'true' };
 
 const context = {
   conversation: { type: 'private' },
@@ -237,4 +245,74 @@ test('Zalo Jev ON keeps natural-language help, greeting, subscribe, and error re
   assert.match(startText, /"Đăng ký nhận thông báo"/);
   assert.match(startText, /"Ngừng nhận thông báo"/);
   assert.match(startText, /"Hướng dẫn"/);
+});
+
+test('Zalo poll message is identical to the poll reply with Jev off and on', async () => {
+  const outcome = { code: 'POLL_SHOWN', vote: { question: 'Sân A 20h' } };
+
+  for (const env of [jevOff, jevOn, { ZALO_JEV_ENABLED: 'true' }]) {
+    const reply = (await wrap('poll', env).reply(outcome, context)).messages[0]
+      .text;
+    assert.equal(formatZaloPollMessage('Sân A 20h', { env }), reply);
+    assert.doesNotMatch(reply, SLASH_COMMAND_PATTERN);
+  }
+
+  assert.equal(
+    formatZaloPollMessage('Sân A 20h', { env: jevOff }),
+    'Bình chọn tham gia\n\nSân A 20h\n\nGửi "1" (hoặc "đá") nếu bạn tham gia.\nGửi "0" (hoặc "không đá") nếu bạn không tham gia.\n\nBạn có thể gửi lại để đổi lựa chọn.'
+  );
+  assert.equal(
+    formatZaloPollMessage('Sân A 20h', { env: jevOn }),
+    'Bình chọn tham gia\n\nSân A 20h\n\nTrả lời "Đá" (hoặc 1) nếu bạn tham gia.\nTrả lời "Không đá" (hoặc 0) nếu bạn không tham gia.\n\nBạn có thể gửi lại để đổi lựa chọn.'
+  );
+});
+
+test('Zalo chiatien message keeps the fee text and adds the QR hint for the reply mode', () => {
+  const feeText = '💸 Xem trước chia tiền\nTiền sân: 300.000 VND\nSố người: 2';
+
+  const off = formatZaloChiatienMessage(`  ${feeText}\n`, { env: jevOff });
+  assert.equal(off, `${feeText}\n\nGửi "qr" để lấy mã QR đóng tiền.`);
+
+  const on = formatZaloChiatienMessage(feeText, { env: jevOn });
+  assert.equal(on, `${feeText}\n\nNhắn "Lấy mã QR" để lấy mã QR đóng tiền.`);
+
+  // The Zalo switch alone is not enough: the TypeSafe key is required too.
+  const missingKey = formatZaloChiatienMessage(feeText, {
+    env: { ZALO_JEV_ENABLED: 'true' },
+  });
+  assert.equal(missingKey, off);
+
+  for (const text of [off, on, missingKey]) {
+    assert.doesNotMatch(text, SLASH_COMMAND_PATTERN);
+  }
+});
+
+test('Zalo chiatien message is empty when there is no fee text', () => {
+  for (const env of [jevOff, jevOn]) {
+    for (const feeText of ['', '  \n\t ', null, undefined]) {
+      assert.equal(formatZaloChiatienMessage(feeText, { env }), '');
+    }
+  }
+});
+
+test('Zalo message formatters read process.env when no env is given', () => {
+  const before = { ...process.env };
+  const restore = key => {
+    if (before[key] === undefined) delete process.env[key];
+    else process.env[key] = before[key];
+  };
+
+  try {
+    process.env.TYPESAFE_API_KEY = 'test-key';
+    process.env.ZALO_JEV_ENABLED = 'true';
+    assert.match(formatZaloPollMessage('Sân A 20h'), /Trả lời "Đá"/);
+    assert.match(formatZaloChiatienMessage('fee'), /Nhắn "Lấy mã QR"/);
+
+    delete process.env.ZALO_JEV_ENABLED;
+    assert.match(formatZaloPollMessage('Sân A 20h'), /Gửi "1"/);
+    assert.match(formatZaloChiatienMessage('fee'), /Gửi "qr"/);
+  } finally {
+    restore('TYPESAFE_API_KEY');
+    restore('ZALO_JEV_ENABLED');
+  }
 });

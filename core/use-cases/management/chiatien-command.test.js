@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const { createCommandRegistry } = require('../../commands/command-registry');
 const { createCommandRouter } = require('../../commands/command-router');
+const { createPermissionPolicy } = require('../../ports/permission-policy');
 const { createStateRepository } = require('../../ports/state-repository');
 const {
   CHIATIEN_MESSAGES,
@@ -20,12 +21,12 @@ const EMPTY_FEE_STATE = Object.freeze({
   team3C: [],
 });
 
-function createContext(args = []) {
+function createContext(args = [], platform = 'telegram') {
   return {
     command: 'chiatien',
     args,
     actor: {
-      platform: 'telegram',
+      platform,
       externalId: '123',
       displayName: 'Nghia',
       username: 'nghia',
@@ -37,9 +38,15 @@ function createContext(args = []) {
   };
 }
 
-function createChiatienRouter(load) {
+function createChiatienRouter(load, { onFeeCalculated, isAdmin = false } = {}) {
   return createCommandRouter({
-    registry: createCommandRegistry([createChiatienCommand()]),
+    registry: createCommandRegistry([
+      createChiatienCommand({ onFeeCalculated }),
+    ]),
+    permissionPolicy: createPermissionPolicy({
+      isAllowed: async (_context, permission) =>
+        permission !== 'admin' || isAdmin,
+    }),
     stateRepository: createStateRepository({
       load,
       async save() {
@@ -173,4 +180,137 @@ test('/chiatien links players to payment tracking', async () => {
     routed.result.messages[0].actions[0].label,
     '💳 Ghi nhận thanh toán'
   );
+});
+
+test('/chiatien validates onFeeCalculated callback type', () => {
+  assert.throws(
+    () => createChiatienCommand({ onFeeCalculated: 'invalid' }),
+    TypeError
+  );
+});
+
+test('/chiatien notifies onFeeCalculated for Telegram admin on splits', async () => {
+  const calls = [];
+  const detailedState = {
+    ...EMPTY_FEE_STATE,
+    tiensan: 300000,
+    tiennuoc: 60000,
+    teamThua: 'AWAY',
+    teamA: [[1, { name: 'Alice' }]],
+    teamB: [[2, { name: 'Bob' }]],
+  };
+  const simpleState = {
+    ...EMPTY_FEE_STATE,
+    tiensan: 300000,
+    teamA: [[1, { name: 'Alice' }]],
+    teamB: [[2, { name: 'Bob' }]],
+  };
+
+  const detailedRouter = createChiatienRouter(async () => detailedState, {
+    isAdmin: true,
+    onFeeCalculated: async payload => {
+      calls.push(payload);
+      return {
+        code: 'FINISHED',
+        stopReason: null,
+        summary: {
+          total: 3,
+          sent: 3,
+          failed: 0,
+          uncertain: 0,
+          pending: 0,
+          skipped: 0,
+        },
+      };
+    },
+  });
+  const simpleRouter = createChiatienRouter(async () => simpleState, {
+    isAdmin: true,
+    onFeeCalculated: async payload => {
+      calls.push(payload);
+      return { code: 'NO_SUBSCRIBERS', total: 0 };
+    },
+  });
+
+  const detailedResult = await detailedRouter.run(createContext());
+  const simpleResult = await simpleRouter.run(createContext());
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].outcome.code, 'DETAILED_SPLIT');
+  assert.equal(calls[1].outcome.code, 'SIMPLE_SPLIT');
+  assert.match(calls[0].message, /Xem trước chia tiền/);
+  assert.match(
+    detailedResult.result.messages[0].text,
+    /📣 Zalo: đã tự động gửi đến 3\/3 người đăng ký\.$/
+  );
+  assert.match(
+    simpleResult.result.messages[0].text,
+    /ℹ️ Zalo: chưa có người đăng ký nhận thông báo\.$/
+  );
+});
+
+test('/chiatien stays resilient when onFeeCalculated throws', async () => {
+  const router = createChiatienRouter(
+    async () => ({
+      ...EMPTY_FEE_STATE,
+      tiensan: 300000,
+      teamA: [[1, { name: 'Alice' }]],
+      teamB: [[2, { name: 'Bob' }]],
+    }),
+    {
+      isAdmin: true,
+      onFeeCalculated: async () => {
+        throw new Error('Zalo unavailable');
+      },
+    }
+  );
+
+  const routed = await router.run(createContext());
+
+  assert.match(routed.result.messages[0].text, /Xem trước chia tiền/);
+  assert.match(
+    routed.result.messages[0].text,
+    /⚠️ Zalo: chưa tự động gửi được thông báo\.$/
+  );
+});
+
+test('/chiatien skips onFeeCalculated for non-admins, non-telegram, and errors', async () => {
+  let called = 0;
+  const onFeeCalculated = async () => {
+    called += 1;
+    return { code: 'NO_SUBSCRIBERS', total: 0 };
+  };
+  const validState = {
+    ...EMPTY_FEE_STATE,
+    tiensan: 300000,
+    teamA: [[1, { name: 'Alice' }]],
+    teamB: [[2, { name: 'Bob' }]],
+  };
+
+  await createChiatienRouter(async () => validState, {
+    isAdmin: false,
+    onFeeCalculated,
+  }).run(createContext());
+  await createChiatienRouter(async () => validState, {
+    isAdmin: true,
+    onFeeCalculated,
+  }).run(createContext([], 'zalo'));
+  await createChiatienRouter(async () => ({ ...EMPTY_FEE_STATE }), {
+    isAdmin: true,
+    onFeeCalculated,
+  }).run(createContext());
+  await createChiatienRouter(
+    async () => ({ ...EMPTY_FEE_STATE, tiensan: 300000 }),
+    { isAdmin: true, onFeeCalculated }
+  ).run(createContext());
+  await createChiatienRouter(
+    async () => ({
+      ...EMPTY_FEE_STATE,
+      tiensan: 300000,
+      team3A: [[1, { name: 'Extra' }]],
+    }),
+    { isAdmin: true, onFeeCalculated }
+  ).run(createContext());
+
+  assert.equal(called, 0);
 });

@@ -142,3 +142,73 @@ test('production Telegram wiring uses subscriber broadcasts without an owner rec
   assert.deepEqual(calls, ['Hello team']);
   assert.equal(result.operation, 'prepare');
 });
+
+test('Telegram taopoll and admin chiatien auto-post through broadcastNow', async () => {
+  const dependencies = createDependencies();
+  delete dependencies.announcementPublisher;
+  const broadcasts = [];
+  const definitions = createCommandDefinitions({
+    ...dependencies,
+    env: { ZALO_JEV_ENABLED: 'true' },
+    broadcastService: {
+      prepare: async () => ({ id: 'draft', total: 2 }),
+      confirm: async () => ({}),
+      cancel: async () => true,
+      status: async () => null,
+      broadcastNow: async (message, context) => {
+        broadcasts.push({ message, platform: context.actor.platform });
+        return {
+          code: 'FINISHED',
+          stopReason: null,
+          summary: {
+            total: 2,
+            sent: 2,
+            failed: 0,
+            uncertain: 0,
+            pending: 0,
+            skipped: 0,
+          },
+        };
+      },
+    },
+  });
+
+  const taopoll = definitions.find(d => d.name === 'taopoll');
+  const chiatien = definitions.find(d => d.name === 'chiatien');
+  const pollResult = await taopoll.reply(
+    {
+      code: 'VOTE_CREATED',
+      question: 'Sân A 20h',
+      changes: { activeVote: { id: 'poll-1' } },
+    },
+    { actor: { platform: 'telegram' } }
+  );
+  const feeResult = await chiatien.reply(
+    {
+      code: 'SIMPLE_SPLIT',
+      tiensan: 300000,
+      tiennuoc: 0,
+      totalMembers: 2,
+      feeRows: [
+        { team: 'HOME', name: 'Alice', amount: 150000 },
+        { team: 'AWAY', name: 'Bob', amount: 150000 },
+      ],
+    },
+    { actor: { platform: 'telegram' } },
+    {},
+    { isAdmin: true }
+  );
+
+  assert.equal(broadcasts.length, 2);
+  assert.match(broadcasts[0].message, /Bình chọn tham gia/);
+  assert.match(broadcasts[0].message, /Sân A 20h/);
+  assert.match(broadcasts[1].message, /Xem trước chia tiền/);
+  assert.match(
+    pollResult.messages[0].text,
+    /📣 Zalo: đã tự động gửi đến 2\/2 người đăng ký\./
+  );
+  assert.match(
+    feeResult.messages[0].text,
+    /📣 Zalo: đã tự động gửi đến 2\/2 người đăng ký\./
+  );
+});

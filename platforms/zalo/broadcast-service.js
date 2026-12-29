@@ -1,4 +1,5 @@
 const { createZaloBotClient } = require('./client');
+const { ZALO_MESSAGE_MAX_LENGTH } = require('./formatter');
 
 function classifySendError(error) {
   const http = Number(error?.statusCode);
@@ -22,6 +23,20 @@ function sourceIdentity(context) {
     sourceChatId: context.conversation.externalId,
     sourceThreadId: context.conversation.threadId || '',
   };
+}
+
+// Zalo and the database each accept at most 2000 characters. A longer message
+// is cut and ends with an ellipsis. The cut never splits the two UTF-16 units
+// that together form one character, such as an emoji.
+function fitZaloMessage(text) {
+  if (text.length <= ZALO_MESSAGE_MAX_LENGTH) return text;
+  let cut = ZALO_MESSAGE_MAX_LENGTH - 1; // One unit is kept for the ellipsis.
+  if (
+    /[\uD800-\uDBFF]/.test(text[cut - 1]) &&
+    /[\uDC00-\uDFFF]/.test(text[cut])
+  )
+    cut -= 1;
+  return `${text.slice(0, cut)}…`;
 }
 
 function createZaloBroadcastService({
@@ -61,7 +76,7 @@ function createZaloBroadcastService({
     }
   }
 
-  return Object.freeze({
+  const service = {
     async subscribers(page) {
       return repository.subscribers({ page });
     },
@@ -160,7 +175,57 @@ function createZaloBroadcastService({
         return { code: 'PROGRESS_UNAVAILABLE', id };
       }
     },
-  });
+    // Sends one message to every subscriber right away, with no preview step.
+    // This serves automatic posts. It never throws: callers only read the code.
+    async broadcastNow(message, context) {
+      const text = typeof message === 'string' ? message.trim() : '';
+      if (!text) return { code: 'EMPTY_MESSAGE' };
+      const cancelDraft = async draftId => {
+        if (!draftId) return;
+        try {
+          await repository.cancel({
+            id: draftId,
+            ...sourceIdentity(context),
+          });
+        } catch {
+          /* Best effort: unused drafts also expire on their own. */
+        }
+      };
+      let prepared;
+      try {
+        prepared = await repository.prepare({
+          ...sourceIdentity(context),
+          message: fitZaloMessage(text),
+        });
+      } catch {
+        // Never log raw errors, URLs, tokens, recipient IDs, or message content.
+        diagnostic('autopost_prepare', 'STORAGE_ERROR');
+        return { code: 'STORAGE_ERROR' };
+      }
+      if (!prepared || prepared.total === 0) {
+        // Leave no empty draft behind. Cancelling it is best effort.
+        await cancelDraft(prepared?.id);
+        return { code: 'NO_SUBSCRIBERS', total: 0 };
+      }
+      try {
+        const result = await service.confirm(prepared.id, context);
+        if (
+          result &&
+          !['FINISHED', 'PROGRESS_UNAVAILABLE', 'UNAVAILABLE'].includes(
+            result.code
+          )
+        ) {
+          // Preflight failed before claim; cancel the unused auto-draft.
+          await cancelDraft(prepared.id);
+        }
+        return result;
+      } catch {
+        diagnostic('autopost_confirm', 'STORAGE_ERROR');
+        return { code: 'STORAGE_ERROR' };
+      }
+    },
+  };
+  return Object.freeze(service);
 }
 
 module.exports = {

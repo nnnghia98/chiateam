@@ -100,6 +100,10 @@ const {
 const {
   createMatchesCommand,
 } = require('../core/use-cases/matches/matches-command');
+const {
+  formatZaloChiatienMessage,
+  formatZaloPollMessage,
+} = require('../platforms/zalo/responses');
 
 function createCommandDefinitions({
   env = process.env,
@@ -118,6 +122,32 @@ function createCommandDefinitions({
     : createAnnouncementCommand({
         publisher: assertAnnouncementPublisher(announcementPublisher),
       });
+  const hasAutoBroadcast =
+    broadcastService && typeof broadcastService.broadcastNow === 'function';
+  const onVoteCreated = hasAutoBroadcast
+    ? async ({ question, context }) => {
+        if (context?.actor?.platform !== 'telegram') {
+          return null;
+        }
+
+        return broadcastService.broadcastNow(
+          formatZaloPollMessage(question, { env }),
+          context
+        );
+      }
+    : undefined;
+  const onFeeCalculated = hasAutoBroadcast
+    ? async ({ message, context }) => {
+        if (context?.actor?.platform !== 'telegram') {
+          return null;
+        }
+
+        return broadcastService.broadcastNow(
+          formatZaloChiatienMessage(message, { env }),
+          context
+        );
+      }
+    : undefined;
 
   return Object.freeze([
     createStartCommand({
@@ -146,8 +176,8 @@ function createCommandDefinitions({
     createTiennuocCommand(),
     createWinnerCommand(),
     createLoserCommand(),
-    createChiatienCommand(),
-    createTaovoteCommand({ votePublisher }),
+    createChiatienCommand({ onFeeCalculated }),
+    createTaovoteCommand({ votePublisher, onVoteCreated }),
     createVoteCommand(),
     createDemvoteCommand(),
     createSyncCommand(),

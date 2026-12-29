@@ -112,6 +112,22 @@ admin-only behavior of replying in the current conversation; it does not
 start a broadcast from a serverless webhook. Zalo's `/start` help hides
 `/zalosay` and its `/say` alias.
 
+## Automatic Zalo posts
+
+When `broadcastService.broadcastNow` is available, chiateam automatically sends
+two Telegram events to all opted-in private Zalo subscribers:
+
+- **`/taopoll` (after publish and save succeed):** sends the poll using the same
+  Zalo `poll` template that Zalo users receive when asking for the active poll.
+  If publishing or saving state fails, nothing is sent to Zalo.
+- **Admin `/chiatien` (detailed or simple split):** sends the fee breakdown
+  along with a hint to request a payment QR code on Zalo. Non-admin players can
+  still run `/chiatien` to preview fees, and their runs do not auto-post to Zalo.
+
+Each Telegram reply appends a short 1-line Zalo delivery status note. If there
+are no subscribers or Zalo delivery fails, the Telegram `/taopoll` and
+`/chiatien` commands still succeed.
+
 ## Delivery and failure behavior
 
 - Preview snapshots the subscribers. People who subscribe afterward are not

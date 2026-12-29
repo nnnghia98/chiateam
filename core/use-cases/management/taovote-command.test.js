@@ -38,6 +38,7 @@ function createTaovoteRouter({
   loadError,
   saveError,
   publishError,
+  onVoteCreated,
 } = {}) {
   const saves = [];
   const published = [];
@@ -59,6 +60,7 @@ function createTaovoteRouter({
       createTaovoteCommand({
         votePublisher,
         now: () => new Date('2026-08-10T10:00:00.000Z'),
+        onVoteCreated,
       }),
     ]),
     permissionPolicy: createPermissionPolicy({
@@ -213,4 +215,125 @@ test('independent /taopoll handles invalid state and external failures', async (
     TAOVOTE_MESSAGES.publishError
   );
   assert.equal(saveResult.result.messages[0].text, TAOVOTE_MESSAGES.saveError);
+});
+
+test('independent /taopoll validates onVoteCreated callback type', () => {
+  assert.throws(
+    () =>
+      createTaovoteCommand({
+        votePublisher: createAttendanceVotePublisher({
+          async publish() {
+            return { id: 'poll-1', platform: 'telegram' };
+          },
+        }),
+        onVoteCreated: 'not-a-function',
+      }),
+    TypeError
+  );
+});
+
+test('independent /taopoll notifies onVoteCreated and formats Zalo status notes', async () => {
+  const calls = [];
+  const cases = [
+    {
+      result: {
+        code: 'FINISHED',
+        stopReason: null,
+        summary: {
+          total: 5,
+          sent: 5,
+          failed: 0,
+          uncertain: 0,
+          pending: 0,
+          skipped: 0,
+        },
+      },
+      expectedNote: '📣 Zalo: đã tự động gửi đến 5/5 người đăng ký.',
+    },
+    {
+      result: {
+        code: 'FINISHED',
+        stopReason: 'RATE_LIMITED',
+        summary: {
+          total: 5,
+          sent: 2,
+          failed: 1,
+          uncertain: 0,
+          pending: 2,
+          skipped: 0,
+        },
+      },
+      expectedNote:
+        '⚠️ Zalo: đã gửi 2/5 người đăng ký (một phần chưa gửi được).',
+    },
+    {
+      result: { code: 'NO_SUBSCRIBERS', total: 0 },
+      expectedNote: 'ℹ️ Zalo: chưa có người đăng ký nhận thông báo.',
+    },
+    {
+      result: { code: 'MISSING_TOKEN' },
+      expectedNote: '⚠️ Zalo: chưa tự động gửi được thông báo.',
+    },
+  ];
+
+  for (const testCase of cases) {
+    const { router } = createTaovoteRouter({
+      onVoteCreated: async payload => {
+        calls.push(payload);
+        return testCase.result;
+      },
+    });
+    const routed = await router.run(createContext(['Sân', 'A', '20h']));
+    assert.equal(
+      routed.result.messages[0].text,
+      `✅ Đã tạo vote: Sân A 20h\n\n${testCase.expectedNote}`
+    );
+  }
+
+  assert.equal(calls.length, cases.length);
+  assert.equal(calls[0].question, 'Sân A 20h');
+  assert.equal(calls[0].activeVote.id, 'poll-123');
+  assert.equal(calls[0].context.actor.platform, 'telegram');
+});
+
+test('independent /taopoll stays resilient when onVoteCreated throws', async () => {
+  const { router } = createTaovoteRouter({
+    onVoteCreated: async () => {
+      throw new Error('Zalo down');
+    },
+  });
+
+  const routed = await router.run(createContext(['Sân', 'B']));
+
+  assert.equal(
+    routed.result.messages[0].text,
+    '✅ Đã tạo vote: Sân B\n\n⚠️ Zalo: chưa tự động gửi được thông báo.'
+  );
+});
+
+test('independent /taopoll skips onVoteCreated when vote is not created', async () => {
+  let called = 0;
+  const onVoteCreated = async () => {
+    called += 1;
+    return { code: 'NO_SUBSCRIBERS', total: 0 };
+  };
+
+  await createTaovoteRouter({
+    onVoteCreated,
+    publishError: new Error('fail'),
+  }).router.run(createContext(['Sân', 'A']));
+  await createTaovoteRouter({
+    onVoteCreated,
+    saveError: new Error('fail'),
+  }).router.run(createContext(['Sân', 'A']));
+  await createTaovoteRouter({
+    onVoteCreated,
+    state: { activeVote: { id: 'existing' } },
+  }).router.run(createContext(['Sân', 'A']));
+  await createTaovoteRouter({ onVoteCreated, isAdmin: false }).router.run(
+    createContext(['Sân', 'A'])
+  );
+  await createTaovoteRouter({ onVoteCreated }).router.run(createContext([]));
+
+  assert.equal(called, 0);
 });

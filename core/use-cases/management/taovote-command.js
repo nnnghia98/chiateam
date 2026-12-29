@@ -65,11 +65,43 @@ function getCreatorName(actor) {
 const createDefaultResult = text =>
   createTextResult(text, [], { channel: 'default' });
 
-function createTaovoteCommand({ votePublisher, now = () => new Date() } = {}) {
+const ZALO_SEND_ERROR_NOTE = '⚠️ Zalo: chưa tự động gửi được thông báo.';
+
+function formatZaloStatusNote(result) {
+  if (!result) {
+    return null;
+  }
+
+  if (result.code === 'NO_SUBSCRIBERS') {
+    return 'ℹ️ Zalo: chưa có người đăng ký nhận thông báo.';
+  }
+
+  if (result.code === 'FINISHED' && result.summary) {
+    const { sent, total, failed, uncertain } = result.summary;
+
+    if (failed === 0 && uncertain === 0 && !result.stopReason) {
+      return `📣 Zalo: đã tự động gửi đến ${sent}/${total} người đăng ký.`;
+    }
+
+    return `⚠️ Zalo: đã gửi ${sent}/${total} người đăng ký (một phần chưa gửi được).`;
+  }
+
+  return ZALO_SEND_ERROR_NOTE;
+}
+
+function createTaovoteCommand({
+  votePublisher,
+  now = () => new Date(),
+  onVoteCreated,
+} = {}) {
   const publisher = assertAttendanceVotePublisher(votePublisher);
 
   if (typeof now !== 'function') {
     throw new TypeError('Taovote clock must be a function.');
+  }
+
+  if (onVoteCreated !== undefined && typeof onVoteCreated !== 'function') {
+    throw new TypeError('Taovote created handler must be a function.');
   }
 
   return createCommandDefinition({
@@ -151,7 +183,7 @@ function createTaovoteCommand({ votePublisher, now = () => new Date() } = {}) {
         question: draft.question,
       };
     },
-    reply: async outcome => {
+    reply: async (outcome, context) => {
       if (outcome.code === 'PERMISSION_DENIED') {
         return createDefaultResult(TAOVOTE_MESSAGES.permissionDenied);
       }
@@ -189,9 +221,32 @@ function createTaovoteCommand({ votePublisher, now = () => new Date() } = {}) {
         return createDefaultResult(TAOVOTE_MESSAGES.saveError);
       }
 
-      return createDefaultResult(
-        TAOVOTE_MESSAGES.success.replace('{question}', outcome.question)
+      const baseText = TAOVOTE_MESSAGES.success.replace(
+        '{question}',
+        outcome.question
       );
+
+      if (
+        outcome.code !== 'VOTE_CREATED' ||
+        typeof onVoteCreated !== 'function'
+      ) {
+        return createDefaultResult(baseText);
+      }
+
+      let note = null;
+
+      try {
+        const result = await onVoteCreated({
+          question: outcome.question,
+          activeVote: outcome.changes?.activeVote,
+          context,
+        });
+        note = formatZaloStatusNote(result);
+      } catch (_error) {
+        note = ZALO_SEND_ERROR_NOTE;
+      }
+
+      return createDefaultResult(note ? `${baseText}\n\n${note}` : baseText);
     },
   });
 }
