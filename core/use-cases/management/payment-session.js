@@ -425,6 +425,55 @@ function ensurePaymentCodes(session) {
     : session;
 }
 
+function extractTeamRosterIdentities(entries) {
+  if (!Array.isArray(entries)) return [];
+  const identities = [];
+
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    const [rawKey, member] = entry;
+    const name =
+      typeof member === 'string'
+        ? member
+        : typeof member?.name === 'string'
+          ? member.name
+          : '';
+    if (!name) continue;
+    const obj = member && typeof member === 'object' ? member : null;
+    const rawMemberId = obj?.memberId ?? rawKey;
+    const memberId =
+      rawMemberId == null || String(rawMemberId).trim() === ''
+        ? null
+        : String(rawMemberId).trim();
+    const userId =
+      obj?.userId == null || String(obj.userId).trim() === ''
+        ? null
+        : String(obj.userId).trim();
+    const zaloUserId =
+      obj?.zaloUserId == null || String(obj.zaloUserId).trim() === ''
+        ? null
+        : String(obj.zaloUserId).trim();
+    const username =
+      obj?.username == null || String(obj.username).trim() === ''
+        ? null
+        : String(obj.username).trim().replace(/^@/, '') || null;
+    const parsedPlayerId = obj?.playerId == null ? NaN : Number(obj.playerId);
+    const playerId = Number.isSafeInteger(parsedPlayerId)
+      ? parsedPlayerId
+      : null;
+
+    identities.push({
+      memberId,
+      userId,
+      zaloUserId,
+      username,
+      playerId,
+    });
+  }
+
+  return identities;
+}
+
 function buildFeeRowsFromState(state) {
   const feeState = normalizeFeeState(state);
 
@@ -441,8 +490,29 @@ function buildFeeRowsFromState(state) {
   const feeRows = buildTwoTeamFeeRows(feeState, {
     amountKey: 'expectedAmount',
   });
+  const identitiesByTeam = {
+    HOME: extractTeamRosterIdentities(state?.teamA),
+    AWAY: extractTeamRosterIdentities(state?.teamB),
+  };
+  const teamOffsets = { HOME: 0, AWAY: 0 };
 
-  return feeRows.length > 0 ? feeRows : null;
+  const enrichedRows = feeRows.map(row => {
+    const team = row.team === 'AWAY' ? 'AWAY' : 'HOME';
+    const identity = identitiesByTeam[team]?.[teamOffsets[team]++] || null;
+    if (!identity) return row;
+    return {
+      ...row,
+      ...(identity.memberId != null ? { memberId: identity.memberId } : {}),
+      ...(identity.playerId != null ? { playerId: identity.playerId } : {}),
+      ...(identity.userId != null ? { userId: identity.userId } : {}),
+      ...(identity.zaloUserId != null
+        ? { zaloUserId: identity.zaloUserId }
+        : {}),
+      ...(identity.username != null ? { username: identity.username } : {}),
+    };
+  });
+
+  return enrichedRows.length > 0 ? enrichedRows : null;
 }
 
 function createPaymentSession({
@@ -486,6 +556,7 @@ function createPaymentSession({
     players: feeRows.map((row, index) => ({
       key: createShortId('p'),
       paymentCode: formatPaymentCode(paymentCodePrefix, index + 1),
+      ...(row.memberId == null ? {} : { memberId: String(row.memberId) }),
       name: String(row.name).trim(),
       team: row.team,
       number: Number.isSafeInteger(row.number) ? row.number : null,

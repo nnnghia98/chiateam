@@ -69,10 +69,14 @@ function createClearsanCommand() {
       }
 
       if (outcome.code === 'SAN_MISSING') {
-        return createDefaultResult(CLEARSAN_MESSAGES.empty);
+        return createTextResult(CLEARSAN_MESSAGES.empty, [], {
+          replaceSource: true,
+        });
       }
 
-      return createDefaultResult(CLEARSAN_MESSAGES.success);
+      return createTextResult(CLEARSAN_MESSAGES.success, [], {
+        replaceSource: true,
+      });
     },
   });
 }

@@ -46,6 +46,8 @@ test('independent /bench returns its empty state', async () => {
   const routed = await router.run(createContext());
 
   assert.equal(routed.result.messages[0].text, BENCH_MESSAGES.empty);
+  assert.equal(routed.result.messages[0].channel, 'source');
+  assert.equal(routed.result.messages[0].replaceSource, true);
 });
 
 test('independent /bench returns a numbered roster without state changes', async () => {
@@ -62,6 +64,8 @@ test('independent /bench returns a numbered roster without state changes', async
     routed.result.messages[0].text,
     '👥 Danh sách hiện tại:\n1. Nghia\n2. Minh (@minh)\n\nTổng: 2 player(s)'
   );
+  assert.equal(routed.result.messages[0].channel, 'source');
+  assert.equal(routed.result.messages[0].replaceSource, true);
   assert.deepEqual(bench, originalBench);
 });
 
@@ -73,6 +77,8 @@ test('independent /bench returns its repository error reply', async () => {
   const routed = await router.run(createContext());
 
   assert.equal(routed.result.messages[0].text, BENCH_MESSAGES.loadError);
+  assert.equal(routed.result.messages[0].channel, 'source');
+  assert.equal(routed.result.messages[0].replaceSource, undefined);
 });
 
 test('independent /bench does not depend on an earlier command', async () => {

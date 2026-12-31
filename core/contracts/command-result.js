@@ -137,6 +137,7 @@ function normalizeMessage(message, index) {
       : {}),
     ...(message.photoFallback === true ? { photoFallback: true } : {}),
     ...(message.dismissSource === true ? { dismissSource: true } : {}),
+    ...(message.replaceSource === true ? { replaceSource: true } : {}),
   });
 }
 
@@ -157,10 +158,15 @@ function createCommandResult(input = {}) {
 function createTextResult(
   text,
   actions = [],
-  { channel = 'source', input = null, dismissSource = false } = {}
+  {
+    channel = 'source',
+    input = null,
+    dismissSource = false,
+    replaceSource = false,
+  } = {}
 ) {
   return createCommandResult({
-    messages: [{ text, actions, channel, input, dismissSource }],
+    messages: [{ text, actions, channel, input, dismissSource, replaceSource }],
   });
 }
 
@@ -197,10 +203,17 @@ function createPhotoResult(
 function createRichTextResult(
   segments,
   actions = [],
-  { channel = 'source', input = null, dismissSource = false } = {}
+  {
+    channel = 'source',
+    input = null,
+    dismissSource = false,
+    replaceSource = false,
+  } = {}
 ) {
   return createCommandResult({
-    messages: [{ segments, actions, channel, input, dismissSource }],
+    messages: [
+      { segments, actions, channel, input, dismissSource, replaceSource },
+    ],
   });
 }
 

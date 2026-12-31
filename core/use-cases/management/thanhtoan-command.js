@@ -24,7 +24,11 @@ const FEE_STATE_KEYS = Object.freeze([
   'team3B',
   'team3C',
 ]);
-const QR_STATE_KEYS = Object.freeze([...FEE_STATE_KEYS, 'paymentSession']);
+const QR_STATE_KEYS = Object.freeze([
+  ...FEE_STATE_KEYS,
+  'paymentSession',
+  'completedPaymentMarker',
+]);
 const THANHTOAN_MESSAGES = Object.freeze({
   usage:
     '⚠️ Dùng /thanhtoan, /thanhtoan done, /thanhtoan --page N hoặc thao tác admin trên menu.',

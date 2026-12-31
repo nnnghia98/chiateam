@@ -61,18 +61,23 @@ function createManifestListResult(manifests, showAliasNotice) {
     : [];
 
   if (manifests.length === 0) {
-    return createRichTextResult([
-      ...notice,
-      { text: MANIFESTS_MESSAGES.empty },
-    ]);
+    return createRichTextResult(
+      [...notice, { text: MANIFESTS_MESSAGES.empty }],
+      [],
+      { replaceSource: true }
+    );
   }
 
-  return createRichTextResult([
-    ...notice,
-    { text: '📋 ' },
-    { text: 'Danh sách manifest:', bold: true },
-    { text: `\n\n${buildManifestLines(manifests).join('\n')}` },
-  ]);
+  return createRichTextResult(
+    [
+      ...notice,
+      { text: '📋 ' },
+      { text: 'Danh sách manifest:', bold: true },
+      { text: `\n\n${buildManifestLines(manifests).join('\n')}` },
+    ],
+    [],
+    { replaceSource: true }
+  );
 }
 
 function createManifestsCommand() {

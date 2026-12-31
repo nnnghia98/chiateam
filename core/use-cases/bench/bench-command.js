@@ -9,8 +9,8 @@ const BENCH_MESSAGES = Object.freeze({
   loadError: '❌ Không thể tải bench hiện tại từ API.',
 });
 
-const createBenchResult = text =>
-  createTextResult(text, [], { channel: 'default' });
+const createBenchResult = (text, options) =>
+  createTextResult(text, [], options);
 
 function getDisplayName(member) {
   if (typeof member === 'string') {
@@ -63,7 +63,7 @@ function createBenchCommand() {
       }
 
       if (outcome.code === 'EMPTY_BENCH') {
-        return createBenchResult(BENCH_MESSAGES.empty);
+        return createBenchResult(BENCH_MESSAGES.empty, { replaceSource: true });
       }
 
       const names = outcome.names.map((name, index) => `${index + 1}. ${name}`);
@@ -71,7 +71,8 @@ function createBenchCommand() {
       return createBenchResult(
         BENCH_MESSAGES.success
           .replace('{count}', names.length)
-          .replace('{names}', names.join('\n'))
+          .replace('{names}', names.join('\n')),
+        { replaceSource: true }
       );
     },
   });

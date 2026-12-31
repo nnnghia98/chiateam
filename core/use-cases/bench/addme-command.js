@@ -32,7 +32,7 @@ function formatMemberName(actor, name) {
 const createDefaultResult = text =>
   createTextResult(text, [], { channel: 'default' });
 const createSuccessResult = text =>
-  createTextResult(text, [], { channel: 'main' });
+  createTextResult(text, [], { channel: 'main', replaceSource: true });
 
 function createAddmeCommand({ identityPolicy } = {}) {
   const activeIdentityPolicy = assertBenchIdentityPolicy(

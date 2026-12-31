@@ -120,10 +120,12 @@ function createCommandRouter({
       }
 
       let state = {};
+      let loadedState = {};
 
       try {
         const stateKeys = await definition.resolveStateKeys(context);
         state = stateKeys.length > 0 ? await repository.load(stateKeys) : {};
+        loadedState = stateKeys.length > 0 ? structuredClone(state) : {};
       } catch (error) {
         const outcome = {
           ok: false,
@@ -161,9 +163,32 @@ function createCommandRouter({
         );
 
         if (action.changed === true) {
+          const explicitGuard = action.guard;
+          let saveOptions = explicitGuard;
+
+          if (!explicitGuard?.expectedActiveVoteId) {
+            const expectedState = {};
+            for (const key of Object.keys(action.changes)) {
+              if (Object.hasOwn(loadedState, key)) {
+                expectedState[key] = loadedState[key];
+              }
+            }
+
+            if (Object.keys(expectedState).length > 0) {
+              saveOptions = {
+                ...(explicitGuard || {}),
+                expectedState: {
+                  ...expectedState,
+                  ...(explicitGuard?.expectedState || {}),
+                },
+              };
+            }
+          }
+
           try {
-            await repository.save(action.changes, action.guard);
+            await repository.save(action.changes, saveOptions);
           } catch (error) {
+            const isConflict = error?.code === 'STATE_CONFLICT';
             const result = createCommandResult(
               await definition.reply(
                 {
@@ -172,9 +197,10 @@ function createCommandRouter({
                   changed: false,
                   phase: 'state',
                   code:
-                    error?.code === 'STATE_CONFLICT'
+                    isConflict && explicitGuard?.expectedActiveVoteId != null
                       ? 'STATE_CONFLICT'
                       : 'STATE_SAVE_FAILED',
+                  ...(isConflict ? { conflict: true } : {}),
                   condition,
                   error,
                 },

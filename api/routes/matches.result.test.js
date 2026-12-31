@@ -1,9 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const { db } = require('../db/config');
 const {
   buildMatchOutcomePlan,
   buildMatchPlayerLinkPlan,
+  createOrUpdateMatch,
 } = require('./matches');
 
 test('match player link plan uses user_id after a registered name changes', () => {
@@ -180,5 +182,240 @@ test('match outcome plan rejects one registered player on both sides', () => {
         'HOME'
       ),
     /both match sides/
+  );
+});
+
+function createTransactionalMatchDb({
+  initialMatch = null,
+  initialPlayers = [],
+  failOnInsertName = null,
+  delayOnInsertName = null,
+} = {}) {
+  const committed = {
+    matches: initialMatch ? [structuredClone(initialMatch)] : [],
+    players: structuredClone(initialPlayers),
+    nextMatchId: initialMatch ? initialMatch.id + 1 : 1,
+    nextPlayerRowId: initialPlayers.length + 1,
+  };
+  let lockChain = Promise.resolve();
+
+  async function connect() {
+    let working = null;
+    let releaseLock = null;
+
+    return {
+      async query(statement, values = []) {
+        const sql = String(statement);
+
+        if (sql === 'BEGIN') {
+          let unlock;
+          const prev = lockChain;
+          lockChain = new Promise(resolve => {
+            unlock = resolve;
+          });
+          await prev;
+          releaseLock = unlock;
+          working = structuredClone(committed);
+          return { rows: [] };
+        }
+
+        if (sql === 'COMMIT') {
+          committed.matches = working.matches;
+          committed.players = working.players;
+          committed.nextMatchId = working.nextMatchId;
+          committed.nextPlayerRowId = working.nextPlayerRowId;
+          working = null;
+          releaseLock?.();
+          releaseLock = null;
+          return { rows: [] };
+        }
+
+        if (sql === 'ROLLBACK') {
+          working = null;
+          releaseLock?.();
+          releaseLock = null;
+          return { rows: [] };
+        }
+
+        if (sql.includes('INSERT INTO matches')) {
+          const [matchDate, san, tiensan] = values;
+          let existing = working.matches.find(
+            row => row.match_date === matchDate
+          );
+          if (existing) {
+            existing.san = san;
+            existing.tiensan = tiensan;
+          } else {
+            existing = {
+              id: working.nextMatchId++,
+              match_date: matchDate,
+              san,
+              tiensan,
+            };
+            working.matches.push(existing);
+          }
+          return { rows: [{ id: existing.id }] };
+        }
+
+        if (sql.includes('DELETE FROM match_players')) {
+          const [matchId] = values;
+          working.players = working.players.filter(
+            row => row.match_id !== matchId
+          );
+          return { rows: [] };
+        }
+
+        if (sql.includes('INSERT INTO match_players')) {
+          const [matchId, playerId, userId, side, displayName] = values;
+          if (delayOnInsertName && displayName === delayOnInsertName) {
+            await new Promise(resolve => setTimeout(resolve, 15));
+          }
+          if (failOnInsertName && displayName === failOnInsertName) {
+            throw new Error(`insert failed for ${displayName}`);
+          }
+          working.players.push({
+            id: working.nextPlayerRowId++,
+            match_id: matchId,
+            player_id: playerId,
+            user_id: userId,
+            side,
+            display_name: displayName,
+            name: null,
+            number: null,
+          });
+          return { rows: [] };
+        }
+
+        if (sql.includes('SELECT * FROM matches WHERE match_date = $1')) {
+          const row = (working ?? committed).matches.find(
+            m => m.match_date === values[0]
+          );
+          return { rows: row ? [structuredClone(row)] : [] };
+        }
+
+        if (sql.includes('FROM match_players mp')) {
+          const rows = (working ?? committed).players.filter(
+            p => p.match_id === values[0]
+          );
+          return { rows: structuredClone(rows) };
+        }
+
+        if (sql.includes('FROM match_player_stats')) {
+          return { rows: [] };
+        }
+
+        return { rows: [] };
+      },
+      release() {
+        releaseLock?.();
+        releaseLock = null;
+      },
+    };
+  }
+
+  return { committed, connect };
+}
+
+test('createOrUpdateMatch rolls back and preserves the old lineup when a player insert fails', async t => {
+  const originalQuery = db.query;
+  const originalConnect = db.connect;
+  const harness = createTransactionalMatchDb({
+    initialMatch: {
+      id: 7,
+      match_date: '2026-12-31',
+      san: 'Sân Cũ',
+      tiensan: 400000,
+    },
+    initialPlayers: [
+      {
+        id: 1,
+        match_id: 7,
+        player_id: null,
+        user_id: null,
+        side: 'HOME',
+        display_name: 'Old Home',
+        name: null,
+        number: null,
+      },
+      {
+        id: 2,
+        match_id: 7,
+        player_id: null,
+        user_id: null,
+        side: 'AWAY',
+        display_name: 'Old Away',
+        name: null,
+        number: null,
+      },
+    ],
+    failOnInsertName: 'Broken Away',
+  });
+  db.query = async () => ({ rows: [] });
+  db.connect = harness.connect;
+  t.after(() => {
+    db.query = originalQuery;
+    db.connect = originalConnect;
+  });
+
+  await assert.rejects(
+    createOrUpdateMatch({
+      matchDate: '2026-12-31',
+      san: 'Sân Mới',
+      tiensan: 500000,
+      homePlayers: [{ displayName: 'New Home' }],
+      awayPlayers: [{ displayName: 'Broken Away' }],
+    }),
+    /insert failed for Broken Away/
+  );
+
+  assert.equal(harness.committed.matches[0].san, 'Sân Cũ');
+  assert.equal(harness.committed.matches[0].tiensan, 400000);
+  assert.deepEqual(
+    harness.committed.players.map(row => [row.side, row.display_name]),
+    [
+      ['HOME', 'Old Home'],
+      ['AWAY', 'Old Away'],
+    ]
+  );
+});
+
+test('concurrent createOrUpdateMatch calls keep one complete lineup instead of interleaving', async t => {
+  const originalQuery = db.query;
+  const originalConnect = db.connect;
+  const harness = createTransactionalMatchDb({
+    delayOnInsertName: 'A-Home-1',
+  });
+  db.query = async () => ({ rows: [] });
+  db.connect = harness.connect;
+  t.after(() => {
+    db.query = originalQuery;
+    db.connect = originalConnect;
+  });
+
+  const saveA = createOrUpdateMatch({
+    matchDate: '2026-12-31',
+    san: 'Sân A',
+    tiensan: 400000,
+    homePlayers: [{ displayName: 'A-Home-1' }, { displayName: 'A-Home-2' }],
+    awayPlayers: [{ displayName: 'A-Away-1' }],
+  });
+  const saveB = createOrUpdateMatch({
+    matchDate: '2026-12-31',
+    san: 'Sân B',
+    tiensan: 500000,
+    homePlayers: [{ displayName: 'B-Home-1' }],
+    awayPlayers: [{ displayName: 'B-Away-1' }, { displayName: 'B-Away-2' }],
+  });
+
+  await Promise.all([saveA, saveB]);
+
+  const savedNames = harness.committed.players.map(row => row.display_name);
+  const allFromA =
+    savedNames.length === 3 && savedNames.every(name => name.startsWith('A-'));
+  const allFromB =
+    savedNames.length === 3 && savedNames.every(name => name.startsWith('B-'));
+  assert.ok(
+    allFromA || allFromB,
+    `Expected one complete lineup, got: ${JSON.stringify(savedNames)}`
   );
 });

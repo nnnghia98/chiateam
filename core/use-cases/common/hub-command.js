@@ -158,6 +158,12 @@ function createHubActions(category, isAdmin) {
       ...(isAdmin
         ? [
             {
+              id: 'hub_bench_sync',
+              label: '🔄 Đồng bộ bench',
+              command: '/sync',
+              row: 'b',
+            },
+            {
               id: 'hub_bench_edit',
               label: '✏️ Sửa bench',
               command: '/editbench',
@@ -168,12 +174,6 @@ function createHubActions(category, isAdmin) {
               label: '🗑️ Xóa khỏi bench',
               command: '/clearbench',
               row: 'c',
-            },
-            {
-              id: 'hub_bench_sync',
-              label: '🔄 Đồng bộ bench',
-              command: '/sync',
-              row: 'd',
             },
           ]
         : []),

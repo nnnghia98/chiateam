@@ -770,3 +770,352 @@ test('payment session update commits the marker and clear together', async t => 
   assert.equal(updates[0][4], '7K4');
   assert.equal(updates[0][5], true);
 });
+
+function createTransactionalStorageDb(initialRow = {}) {
+  const state = {
+    bench: [],
+    teamA: [],
+    teamB: [],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    manifest: null,
+    san: null,
+    tiensan: 0,
+    tiennuoc: 0,
+    teamThua: null,
+    activeVote: null,
+    paymentSession: null,
+    completedPaymentMarker: null,
+    lastPaymentCodePrefix: null,
+    lastUpdated: null,
+    ...structuredClone(initialRow),
+  };
+  let lockChain = Promise.resolve();
+  const operations = [];
+
+  async function connect() {
+    let releaseLock = null;
+    let working = null;
+
+    return {
+      async query(statement, values = []) {
+        const sql = String(statement);
+        operations.push({ sql, values });
+
+        if (sql === 'BEGIN') {
+          let unlock;
+          const prev = lockChain;
+          lockChain = new Promise(resolve => {
+            unlock = resolve;
+          });
+          await prev;
+          releaseLock = unlock;
+          working = structuredClone(state);
+          return { rows: [] };
+        }
+
+        if (sql === 'COMMIT') {
+          Object.assign(state, working);
+          working = null;
+          releaseLock?.();
+          releaseLock = null;
+          return { rows: [] };
+        }
+
+        if (sql === 'ROLLBACK') {
+          working = null;
+          releaseLock?.();
+          releaseLock = null;
+          return { rows: [] };
+        }
+
+        if (sql.includes('INSERT INTO storage (id)')) {
+          return { rows: [] };
+        }
+
+        if (sql.includes('SELECT') && sql.includes('FROM storage')) {
+          return { rows: [structuredClone(working ?? state)] };
+        }
+
+        if (sql.includes('UPDATE storage')) {
+          const setClause = sql.slice(
+            sql.indexOf('SET') + 3,
+            sql.indexOf('WHERE')
+          );
+          const assignments = setClause.split(',').map(part => part.trim());
+          for (const assignment of assignments) {
+            const match = assignment.match(/^"?([A-Za-z0-9_]+)"?\s*=\s*(.+)$/);
+            if (!match) continue;
+            const [, column, rhs] = match;
+            if (rhs === 'NULL') {
+              working[column] = null;
+              continue;
+            }
+            const paramMatch = rhs.match(/^\$(\d+)(::jsonb)?$/);
+            if (!paramMatch) continue;
+            const value = values[Number(paramMatch[1]) - 1];
+            working[column] =
+              paramMatch[2] && value != null ? JSON.parse(value) : value;
+          }
+          return { rows: [structuredClone(working)] };
+        }
+
+        return { rows: [] };
+      },
+      release() {
+        releaseLock?.();
+        releaseLock = null;
+      },
+    };
+  }
+
+  return { state, connect, operations };
+}
+
+test('partial storage patches preserve concurrent unrelated updates', async t => {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const harness = createTransactionalStorageDb({
+    bench: [],
+    san: null,
+    tiensan: 100000,
+    paymentSession: { sessionId: 'keep-me', active: true },
+  });
+  db.query = async () => ({ rows: [] });
+  db.connect = harness.connect;
+  t.after(() => {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await Promise.all([
+    writeBotStorage({
+      patch: true,
+      san: 'Sân số 9',
+      expectedState: { san: null },
+    }),
+    writeBotStorage({
+      patch: true,
+      bench: [['1', { name: 'Alice' }]],
+      expectedState: { bench: [] },
+    }),
+  ]);
+
+  assert.equal(harness.state.san, 'Sân số 9');
+  assert.deepEqual(harness.state.bench, [['1', { name: 'Alice' }]]);
+  assert.equal(harness.state.tiensan, 100000);
+  assert.deepEqual(harness.state.paymentSession, {
+    sessionId: 'keep-me',
+    active: true,
+  });
+});
+
+test('partial storage patch rejects a stale read-modify-write on the same field', async t => {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const harness = createTransactionalStorageDb({
+    bench: [['1', { name: 'Alice' }]],
+  });
+  db.query = async () => ({ rows: [] });
+  db.connect = harness.connect;
+  t.after(() => {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await assert.rejects(
+    writeBotStorage({
+      patch: true,
+      bench: [['2', { name: 'Bob' }]],
+      expectedState: { bench: [] },
+    }),
+    error => error.code === 'STATE_CONFLICT' && error.statusCode === 409
+  );
+
+  assert.deepEqual(harness.state.bench, [['1', { name: 'Alice' }]]);
+});
+
+test('concurrent guarded votes survive under row locking', async t => {
+  const originalConnect = db.connect;
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const harness = createTransactionalStorageDb({
+    activeVote: {
+      id: 'poll-1',
+      question: 'Sân A 20h',
+      options: ['0', '1'],
+      totalVoters: 0,
+      votes: {},
+    },
+  });
+  db.query = async () => ({ rows: [] });
+  db.connect = harness.connect;
+  t.after(() => {
+    db.connect = originalConnect;
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  await Promise.all([
+    writeBotStorage({
+      expectedActiveVoteId: 'poll-1',
+      vote: {
+        key: 'zalo:1',
+        value: {
+          id: '1',
+          platform: 'zalo',
+          name: 'Alice',
+          choice: '1',
+          optionIndex: 1,
+          options: [1],
+        },
+      },
+    }),
+    writeBotStorage({
+      expectedActiveVoteId: 'poll-1',
+      vote: {
+        key: 'telegram:2',
+        value: {
+          id: '2',
+          platform: 'telegram',
+          name: 'Bob',
+          choice: '1',
+          optionIndex: 1,
+          options: [1],
+        },
+      },
+    }),
+  ]);
+
+  assert.deepEqual(Object.keys(harness.state.activeVote.votes).sort(), [
+    'telegram:2',
+    'zalo:1',
+  ]);
+  assert.equal(harness.state.activeVote.totalVoters, 2);
+});
+
+test('resetBotStorage preserves an unfinished payment session and its history', async t => {
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const unfinishedSession = {
+    sessionId: 'sess-unfinished',
+    active: true,
+    players: [
+      { key: 'p1', name: 'Alice', paidAmount: 50000, status: 'unpaid' },
+    ],
+    processed: [{ eventId: 'evt-1', amount: 50000 }],
+    review: [{ eventId: 'evt-2', amount: 30000 }],
+  };
+  let savedRow = {
+    bench: [['1', { name: 'Alice' }]],
+    san: 'Sân 8',
+    tiensan: 500000,
+    activeVote: { id: 'poll-1', votes: {} },
+    paymentSession: unfinishedSession,
+    completedPaymentMarker: null,
+    lastPaymentCodePrefix: '7K4',
+  };
+  let writePaymentFlag = null;
+  let writeMarkerFlag = null;
+
+  db.query = async (statement, values = []) => {
+    const sql = String(statement);
+    if (sql.includes('INSERT INTO storage')) {
+      writePaymentFlag = values[17];
+      writeMarkerFlag = values[18];
+      savedRow = {
+        ...savedRow,
+        bench: JSON.parse(values[1]),
+        teamA: JSON.parse(values[2]),
+        teamB: JSON.parse(values[3]),
+        team3A: JSON.parse(values[4]),
+        team3B: JSON.parse(values[5]),
+        team3C: JSON.parse(values[6]),
+        manifest: values[7] ? JSON.parse(values[7]) : null,
+        san: values[8],
+        tiensan: values[9],
+        tiennuoc: values[10],
+        teamThua: values[11],
+        activeVote: values[12] ? JSON.parse(values[12]) : null,
+        paymentSession: writePaymentFlag
+          ? values[13]
+            ? JSON.parse(values[13])
+            : null
+          : savedRow.paymentSession,
+        completedPaymentMarker: writeMarkerFlag
+          ? values[14]
+            ? JSON.parse(values[14])
+            : null
+          : savedRow.completedPaymentMarker,
+      };
+      return { rows: [savedRow] };
+    }
+    return { rows: [] };
+  };
+  t.after(() => {
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  const reset = await resetBotStorage();
+
+  assert.equal(writePaymentFlag, false);
+  assert.equal(writeMarkerFlag, true);
+  assert.deepEqual(reset.bench, []);
+  assert.equal(reset.san, null);
+  assert.equal(reset.activeVote, null);
+  assert.deepEqual(reset.paymentSession, unfinishedSession);
+  assert.equal(reset.lastPaymentCodePrefix, '7K4');
+});
+
+test('resetBotStorage clears completedPaymentMarker after a completed session while keeping paymentSession null', async t => {
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  let savedRow = {
+    bench: [['1', { name: 'Alice' }]],
+    san: 'Sân 8',
+    paymentSession: null,
+    completedPaymentMarker: {
+      sessionId: 'sess-done',
+      rosterFingerprint: 'abcd1234',
+      completedAt: '2026-12-31T00:00:00.000Z',
+    },
+    lastPaymentCodePrefix: '9M2',
+  };
+
+  db.query = async (statement, values = []) => {
+    const sql = String(statement);
+    if (sql.includes('INSERT INTO storage')) {
+      const writePaymentFlag = values[17];
+      const writeMarkerFlag = values[18];
+      savedRow = {
+        ...savedRow,
+        bench: JSON.parse(values[1]),
+        san: values[8],
+        paymentSession: writePaymentFlag ? null : savedRow.paymentSession,
+        completedPaymentMarker: writeMarkerFlag
+          ? null
+          : savedRow.completedPaymentMarker,
+      };
+      return { rows: [savedRow] };
+    }
+    return { rows: [] };
+  };
+  t.after(() => {
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+
+  const reset = await resetBotStorage();
+
+  assert.equal(reset.paymentSession, null);
+  assert.equal(reset.completedPaymentMarker, null);
+  assert.equal(reset.lastPaymentCodePrefix, '9M2');
+  assert.deepEqual(reset.bench, []);
+  assert.equal(reset.san, null);
+});

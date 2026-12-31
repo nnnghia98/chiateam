@@ -77,8 +77,6 @@ function normalizeStoredLoser(value) {
 
 const createDefaultResult = text =>
   createTextResult(text, [], { channel: 'default' });
-const createRichDefaultResult = segments =>
-  createRichTextResult(segments, [], { channel: 'default' });
 
 function createTeamResultSegments(prefix, team) {
   return [{ text: prefix }, { text: team, bold: true }];
@@ -184,7 +182,9 @@ function createWinnerCommand() {
       }
 
       if (outcome.code === 'THREE_TEAM_UNSUPPORTED') {
-        return createDefaultResult(WINNER_MESSAGES.threeTeamUnsupported);
+        return createTextResult(WINNER_MESSAGES.threeTeamUnsupported, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.code === 'WINNER_MISSING') {
@@ -193,13 +193,17 @@ function createWinnerCommand() {
               `${WINNER_MESSAGES.noWinner}\n\n${WINNER_MESSAGES.chooseWinner}`,
               pickActions
             )
-          : createDefaultResult(WINNER_MESSAGES.noWinner);
+          : createTextResult(WINNER_MESSAGES.noWinner, [], {
+              replaceSource: true,
+            });
       }
 
       if (outcome.code === 'WINNER_CURRENT') {
         if (!isAdmin) {
-          return createRichDefaultResult(
-            createTeamResultSegments(WINNER_MESSAGES.current, outcome.winner)
+          return createRichTextResult(
+            createTeamResultSegments(WINNER_MESSAGES.current, outcome.winner),
+            [],
+            { replaceSource: true }
           );
         }
 
@@ -209,8 +213,10 @@ function createWinnerCommand() {
         );
       }
 
-      return createRichDefaultResult(
-        createTeamResultSegments(WINNER_MESSAGES.success, outcome.winner)
+      return createRichTextResult(
+        createTeamResultSegments(WINNER_MESSAGES.success, outcome.winner),
+        [],
+        { replaceSource: true }
       );
     },
   });

@@ -109,7 +109,9 @@ function createMatchesCommand({ matchRepository } = {}) {
       }
 
       if (outcome.code === 'MATCHES_EMPTY') {
-        return createTextResult(MATCHES_MESSAGES.empty);
+        return createTextResult(MATCHES_MESSAGES.empty, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.code === 'MATCHES_LOAD_FAILED') {
@@ -117,7 +119,9 @@ function createMatchesCommand({ matchRepository } = {}) {
       }
 
       return createRichTextResult(
-        buildMatchesSegments(outcome.matches, outcome.page)
+        buildMatchesSegments(outcome.matches, outcome.page),
+        [],
+        { replaceSource: true }
       );
     },
   });

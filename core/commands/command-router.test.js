@@ -435,3 +435,64 @@ test('router resolves the admin role for opt-in read commands', async () => {
   ]);
   assert.deepEqual(checked, ['player', 'admin', 'player', 'admin']);
 });
+
+test('router passes loaded expectedState for read-modify-write commands and maps conflicts safely', async () => {
+  const receivedOptions = [];
+  const registry = createCommandRegistry([
+    {
+      name: 'add',
+      aliases: [],
+      instruction: {
+        usage: '/add NAME',
+        description: 'Add a player to bench',
+        permission: 'admin',
+      },
+      stateKeys: ['bench'],
+      condition: async () => ({ ok: true }),
+      action: async (context, state) => ({
+        changed: true,
+        changes: { bench: [...state.bench, context.args[0]] },
+      }),
+      reply: async outcome => ({
+        messages: [
+          {
+            text:
+              outcome.code === 'STATE_SAVE_FAILED'
+                ? 'Save failed; retry.'
+                : 'Added.',
+          },
+        ],
+      }),
+    },
+  ]);
+
+  let conflict = false;
+  const router = createCommandRouter({
+    registry,
+    stateRepository: createStateRepository({
+      async load() {
+        return { bench: ['Minh'] };
+      },
+      async save(changes, options) {
+        receivedOptions.push(options);
+        if (conflict) {
+          throw Object.assign(new Error('conflict'), {
+            code: 'STATE_CONFLICT',
+          });
+        }
+        return changes;
+      },
+    }),
+  });
+
+  const ok = await router.run(createContext('add', ['Alice']));
+  conflict = true;
+  const rejected = await router.run(createContext('add', ['Bob']));
+
+  assert.equal(ok.result.messages[0].text, 'Added.');
+  assert.equal(rejected.result.messages[0].text, 'Save failed; retry.');
+  assert.deepEqual(receivedOptions, [
+    { expectedState: { bench: ['Minh'] } },
+    { expectedState: { bench: ['Minh'] } },
+  ]);
+});

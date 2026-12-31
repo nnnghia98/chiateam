@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 
 const {
   createPaymentRepository,
+  ensurePaymentAccountTables,
   ensurePaymentSessionTable,
+  ensurePaymentTransferEventTable,
 } = require('./payments');
 
 test('findActiveAccount prefers an active VietQR row over an earlier other provider', async () => {
@@ -262,4 +264,187 @@ test('archive repository uses the supplied transaction client without pool DDL',
       query.sql.includes('INSERT INTO public.payment_sessions')
     )
   );
+});
+
+test('rejected table-init promises are evicted and retried on next call', async () => {
+  for (const [label, ensureFn] of [
+    ['account', ensurePaymentAccountTables],
+    ['session', ensurePaymentSessionTable],
+    ['transfer-event', ensurePaymentTransferEventTable],
+  ]) {
+    let calls = 0;
+    const database = {
+      async query() {
+        calls += 1;
+        if (calls === 1) throw new Error(`${label} outage`);
+        return { rows: [] };
+      },
+    };
+
+    await assert.rejects(ensureFn(database), new RegExp(`${label} outage`));
+    await ensureFn(database);
+    assert.equal(calls, 3, `expected ${label} init to retry after rejection`);
+  }
+});
+
+test('payment_transfer_events table enables RLS and revokes API roles', async () => {
+  const queries = [];
+  const database = {
+    async query(sql) {
+      queries.push(sql);
+      return { rows: [] };
+    },
+  };
+
+  await ensurePaymentTransferEventTable(database);
+
+  assert.match(
+    queries[0],
+    /CREATE TABLE IF NOT EXISTS public\.payment_transfer_events/
+  );
+  assert.match(queries[0], /UNIQUE \(event_id\)/);
+  assert.match(queries[0], /ENABLE ROW LEVEL SECURITY/);
+  assert.match(
+    queries[1],
+    /REVOKE ALL PRIVILEGES ON TABLE public\.payment_transfer_events/
+  );
+  assert.match(
+    queries[1],
+    /REVOKE ALL PRIVILEGES ON SEQUENCE public\.payment_transfer_events_id_seq/
+  );
+});
+
+test('claimTransferEvent deduplicates by event_id and content window', async () => {
+  const eventIds = new Set();
+  const rows = [];
+  let nextId = 1;
+  const queries = [];
+
+  const handleQuery = async (sql, params = []) => {
+    queries.push({ sql, params });
+    if (sql.includes('pg_advisory_xact_lock')) return { rows: [] };
+    if (sql.includes('FROM public.payment_transfer_events')) {
+      const [fp, ts, win] = params;
+      const hit = rows.find(
+        row =>
+          row.content_fingerprint === fp &&
+          Math.abs(row.received_at_ms - ts) < win
+      );
+      return {
+        rows: hit ? [{ id: hit.id, received_at_ms: hit.received_at_ms }] : [],
+      };
+    }
+    if (sql.includes('INSERT INTO public.payment_transfer_events')) {
+      const [eventId, fp, ts, amount, memo] = params;
+      if (eventId != null && eventIds.has(eventId)) return { rows: [] };
+      const row = {
+        id: nextId++,
+        event_id: eventId,
+        content_fingerprint: fp,
+        received_at_ms: ts,
+        amount,
+        memo,
+      };
+      if (eventId != null) eventIds.add(eventId);
+      rows.push(row);
+      return { rows: [{ id: row.id }] };
+    }
+    return { rows: [] };
+  };
+
+  const poolQueries = [];
+  const database = {
+    async query(sql, params) {
+      poolQueries.push(sql);
+      return handleQuery(sql, params);
+    },
+  };
+  const client = { query: handleQuery };
+  const repository = createPaymentRepository({ database });
+
+  const first = await repository.claimTransferEvent(
+    {
+      eventId: 'bank-1',
+      contentFingerprint: 'hash:abc',
+      receivedAtMs: 1000,
+      duplicateWindowMs: 600000,
+      amount: 100000,
+      memo: 'CHIATEAM Alice',
+    },
+    { client }
+  );
+  assert.deepEqual(first, { claimed: true, duplicate: false, id: 1 });
+  assert.equal(
+    poolQueries.some(sql => sql.includes('CREATE TABLE')),
+    false
+  );
+
+  const sameEvent = await repository.claimTransferEvent(
+    {
+      eventId: 'bank-1',
+      contentFingerprint: 'hash:other',
+      receivedAtMs: 9999999,
+      duplicateWindowMs: 600000,
+      amount: 100000,
+      memo: 'CHIATEAM Alice',
+    },
+    { client }
+  );
+  assert.deepEqual(sameEvent, { claimed: false, duplicate: true });
+
+  const sameContentNullEvent = await repository.claimTransferEvent(
+    {
+      eventId: null,
+      contentFingerprint: 'hash:abc',
+      receivedAtMs: 2000,
+      duplicateWindowMs: 600000,
+      amount: 100000,
+      memo: 'CHIATEAM Alice',
+    },
+    { client }
+  );
+  assert.deepEqual(sameContentNullEvent, { claimed: false, duplicate: true });
+  assert.ok(queries.some(q => q.sql.includes('pg_advisory_xact_lock')));
+
+  const afterWindow = await repository.claimTransferEvent(
+    {
+      eventId: null,
+      contentFingerprint: 'hash:abc',
+      receivedAtMs: 700000,
+      duplicateWindowMs: 600000,
+      amount: 100000,
+      memo: 'CHIATEAM Alice',
+    },
+    { client }
+  );
+  assert.deepEqual(afterWindow, { claimed: true, duplicate: false, id: 2 });
+
+  const suppressedId = await repository.claimTransferEvent(
+    {
+      eventId: 'bank-suppressed',
+      contentFingerprint: 'hash:abc',
+      receivedAtMs: 705000,
+      duplicateWindowMs: 600000,
+      amount: 100000,
+      memo: 'CHIATEAM Alice',
+    },
+    { client }
+  );
+  assert.deepEqual(suppressedId, { claimed: false, duplicate: true });
+
+  const replayedSuppressedAfterWindow = await repository.claimTransferEvent(
+    {
+      eventId: 'bank-suppressed',
+      contentFingerprint: 'hash:abc',
+      receivedAtMs: 2000000,
+      duplicateWindowMs: 600000,
+      amount: 100000,
+      memo: 'CHIATEAM Alice',
+    },
+    { client }
+  );
+  assert.deepEqual(replayedSuppressedAfterWindow, {
+    claimed: false,
+    duplicate: true,
+  });
 });

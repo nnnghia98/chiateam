@@ -817,12 +817,28 @@ function createTelegramAdapter({
     };
   }
 
+  function resolveMessageDestination(
+    context,
+    channel,
+    { preserveSource = false } = {}
+  ) {
+    if (preserveSource && channel === 'source') {
+      return {
+        chatId: context.conversation.externalId,
+        threadId: context.conversation.threadId ?? null,
+      };
+    }
+
+    return resolveTelegramDestination(channelConfig, context, channel);
+  }
+
   async function sendResult(
     context,
     result,
     version,
     isSuperseded = () => false,
-    promptMenu = null
+    promptMenu = null,
+    { preserveSource = false } = {}
   ) {
     let replyKeyboardAttached = false;
     for (const message of result.messages) {
@@ -847,10 +863,10 @@ function createTelegramAdapter({
         options.reply_markup = createReplyKeyboard();
         replyKeyboardAttached = true;
       }
-      const { chatId, threadId } = resolveTelegramDestination(
-        channelConfig,
+      const { chatId, threadId } = resolveMessageDestination(
         context,
-        message.channel
+        message.channel,
+        { preserveSource }
       );
       delete options.message_thread_id;
       if (threadId != null) options.message_thread_id = threadId;
@@ -1002,16 +1018,20 @@ function createTelegramAdapter({
       return true;
     }
 
+    if (message.input != null) {
+      return false;
+    }
+
     if (
-      (context.command === 'dempoll' || context.command === 'demvote') &&
-      message.input == null
+      message.replaceSource === true ||
+      context.command === 'dempoll' ||
+      context.command === 'demvote'
     ) {
       return true;
     }
 
-    // A group menu is shared by everyone in the chat, so only menu navigation
-    // may replace it. Prompts, confirmations and errors stay separate messages.
-    return message.actions.length > 0 && message.input == null;
+    // Group menus are shared; unmarked plain replies stay separate.
+    return message.actions.length > 0;
   }
 
   async function editSingleMessage(
@@ -1108,8 +1128,13 @@ function createTelegramAdapter({
     const sourceMessage = query?.message;
     const messageId = Number(sourceMessage?.message_id);
 
+    const isComposeMenuStep =
+      result.messages.length === 1 &&
+      result.messages[0]?.input == null &&
+      result.messages[0]?.actions?.length > 0;
+
     if (
-      usesComposeDelivery(context) ||
+      (usesComposeDelivery(context) && !isComposeMenuStep) ||
       result.messages.length !== 1 ||
       !Number.isSafeInteger(messageId) ||
       messageId <= 0 ||
@@ -1120,11 +1145,9 @@ function createTelegramAdapter({
     }
 
     const [message] = result.messages;
-    const destination = resolveTelegramDestination(
-      channelConfig,
-      context,
-      message.channel
-    );
+    const destination = resolveMessageDestination(context, message.channel, {
+      preserveSource: true,
+    });
 
     if (
       !isSameDestination(destination, {
@@ -1143,6 +1166,71 @@ function createTelegramAdapter({
       context,
       message,
       destination,
+      messageId,
+      version,
+      isSuperseded,
+      true
+    );
+  }
+
+  async function replaceCrossThreadTappedMessage(
+    query,
+    context,
+    result,
+    version,
+    isSuperseded
+  ) {
+    const sourceMessage = query?.message;
+    const messageId = Number(sourceMessage?.message_id);
+
+    const isComposeMenuStep =
+      result.messages.length === 1 &&
+      result.messages[0]?.input == null &&
+      result.messages[0]?.actions?.length > 0;
+
+    if (
+      (usesComposeDelivery(context) && !isComposeMenuStep) ||
+      result.messages.length !== 1 ||
+      !Number.isSafeInteger(messageId) ||
+      messageId <= 0 ||
+      sourceMessage.date === 0 ||
+      sourceMessage.chat?.id == null
+    ) {
+      return false;
+    }
+
+    const [message] = result.messages;
+
+    if (
+      message.replaceSource !== true ||
+      message.input != null ||
+      (message.channel === 'private' && context.conversation.type !== 'private')
+    ) {
+      return false;
+    }
+
+    const source = {
+      chatId: String(sourceMessage.chat.id),
+      threadId:
+        sourceMessage.message_thread_id == null
+          ? null
+          : String(sourceMessage.message_thread_id),
+    };
+    const destination = resolveMessageDestination(context, message.channel, {
+      preserveSource: true,
+    });
+
+    if (
+      String(destination.chatId) !== String(source.chatId) ||
+      isSameDestination(destination, source)
+    ) {
+      return false;
+    }
+
+    return editSingleMessage(
+      context,
+      message,
+      source,
       messageId,
       version,
       isSuperseded,
@@ -1258,11 +1346,9 @@ function createTelegramAdapter({
     }
 
     const [message] = result.messages;
-    const destination = resolveTelegramDestination(
-      channelConfig,
-      context,
-      message.channel
-    );
+    const destination = resolveMessageDestination(context, message.channel, {
+      preserveSource: true,
+    });
     const source = query?.message;
     const sameDestination =
       source?.chat?.id != null &&
@@ -1280,7 +1366,8 @@ function createTelegramAdapter({
       withoutPromptActions(result),
       version,
       isSuperseded,
-      menu
+      menu,
+      { preserveSource: true }
     );
 
     if (!menu) {
@@ -1600,11 +1687,21 @@ function createTelegramAdapter({
     );
 
     if (!edited) {
-      await sendResult(context, routed.result, version, isSuperseded);
+      await sendResult(context, routed.result, version, isSuperseded, null, {
+        preserveSource: true,
+      });
+      const replaced = await replaceCrossThreadTappedMessage(
+        query,
+        context,
+        routed.result,
+        version,
+        isSuperseded
+      );
       const shouldDismissSource = routed.result.messages.some(
         message => message.dismissSource === true
       );
       if (
+        !replaced &&
         query?.message?.chat?.id != null &&
         query?.message?.message_id != null
       ) {

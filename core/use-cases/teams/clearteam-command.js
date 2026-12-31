@@ -366,13 +366,17 @@ function createClearteamCommand() {
         return createTextResult(
           outcome.mode === 3
             ? CLEARTEAM_MESSAGES.stack3Empty
-            : CLEARTEAM_MESSAGES.stack2Empty
+            : CLEARTEAM_MESSAGES.stack2Empty,
+          [],
+          { replaceSource: true }
         );
       }
 
       if (outcome.code === 'EMPTY_TEAM') {
         return createTextResult(
-          CLEARTEAM_MESSAGES.emptyTeam.replace('{team}', outcome.teamLabel)
+          CLEARTEAM_MESSAGES.emptyTeam.replace('{team}', outcome.teamLabel),
+          [],
+          { replaceSource: true }
         );
       }
 
@@ -390,6 +394,7 @@ function createClearteamCommand() {
       if (outcome.code === 'STACK_CLEAR_CANCELLED') {
         return createTextResult(CLEARTEAM_MESSAGES.cancelled, [], {
           dismissSource: true,
+          replaceSource: true,
         });
       }
 
@@ -408,7 +413,7 @@ function createClearteamCommand() {
             ? CLEARTEAM_MESSAGES.stack3Success
             : CLEARTEAM_MESSAGES.stack2Success,
           [],
-          { dismissSource: true }
+          { dismissSource: true, replaceSource: true }
         );
       }
 
@@ -434,7 +439,9 @@ function createClearteamCommand() {
         CLEARTEAM_MESSAGES.removeSuccess
           .replace('{count}', outcome.removedNames.length)
           .replace('{team}', outcome.teamLabel)
-          .replace('{names}', outcome.removedNames.join('\n'))
+          .replace('{names}', outcome.removedNames.join('\n')),
+        [],
+        { replaceSource: true }
       );
     },
   });

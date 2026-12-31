@@ -14,10 +14,10 @@ const TEAM_MESSAGES = Object.freeze({
     '⚠️ Chưa có 3 team nào được chia. Dùng /chiateam 3 để chia 3 team',
 });
 
-const createTeamTextResult = text =>
-  createTextResult(text, [], { channel: 'default' });
-const createTeamRichTextResult = segments =>
-  createRichTextResult(segments, [], { channel: 'default' });
+const createTeamTextResult = (text, options) =>
+  createTextResult(text, [], options);
+const createTeamRichTextResult = (segments, options) =>
+  createRichTextResult(segments, [], options);
 
 function getDisplayName(member) {
   if (typeof member === 'string') {
@@ -163,7 +163,8 @@ function createTeamCommand() {
         return createTeamTextResult(
           outcome.mode === 3
             ? TEAM_MESSAGES.noThreeTeam
-            : TEAM_MESSAGES.noTwoTeam
+            : TEAM_MESSAGES.noTwoTeam,
+          { replaceSource: true }
         );
       }
 
@@ -174,7 +175,8 @@ function createTeamCommand() {
               outcome.teams.away,
               outcome.teams.extra
             )
-          : buildTwoTeamSegments(outcome.teams.home, outcome.teams.away)
+          : buildTwoTeamSegments(outcome.teams.home, outcome.teams.away),
+        { replaceSource: true }
       );
     },
   });

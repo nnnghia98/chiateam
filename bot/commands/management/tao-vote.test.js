@@ -155,3 +155,52 @@ test('poll answers load the latest API vote instead of stale memory', async () =
   assert.equal(savedVote.totalVoters, 2);
   assert.equal(latestVote.votes['5550000007'], undefined);
 });
+
+test('poll answers pass per-voter guard metadata to persistActiveVote', async () => {
+  const mock = createMockBot();
+  const voteCommand = loadCommand(mock.bot);
+  const latestVote = {
+    id: 'poll-789',
+    question: 'Sân C 20h',
+    options: ['0', '+1', '+2', '+3', '+4'],
+    totalVoters: 0,
+    votes: {},
+  };
+  let receivedGuard = null;
+
+  voteCommand({
+    members: new Map(),
+    getActiveVote: () => null,
+    setActiveVote: () => {},
+    getLatestActiveVote: async () => latestVote,
+    persistActiveVote: async (_value, guard) => {
+      receivedGuard = guard;
+    },
+    registerCreateCommand: false,
+    registerCountCommand: false,
+    registerClearCommand: false,
+    registerSyncCommand: false,
+  });
+
+  const pollAnswerHandler = mock.eventHandlers.find(
+    ({ event }) => event === 'poll_answer'
+  );
+
+  await pollAnswerHandler.handler({
+    poll_id: 'poll-789',
+    user: { id: 888, first_name: 'Linh' },
+    option_ids: [1],
+  });
+
+  assert.deepEqual(receivedGuard, {
+    expectedActiveVoteId: 'poll-789',
+    vote: {
+      key: '888',
+      value: {
+        id: 888,
+        name: 'Linh',
+        options: [1],
+      },
+    },
+  });
+});

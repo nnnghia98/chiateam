@@ -60,3 +60,19 @@ test('photo result keeps the image URL, caption, and actions', () => {
     { id: 'back', label: 'Back', command: '/start' },
   ]);
 });
+
+test('command result preserves explicit replaceSource and dismissSource flags', () => {
+  const textResult = createTextResult('Done.', [], {
+    replaceSource: true,
+    dismissSource: true,
+  });
+  const richResult = createRichTextResult([{ text: 'List' }], [], {
+    replaceSource: true,
+  });
+  const plainResult = createTextResult('Plain.');
+
+  assert.equal(textResult.messages[0].replaceSource, true);
+  assert.equal(textResult.messages[0].dismissSource, true);
+  assert.equal(richResult.messages[0].replaceSource, true);
+  assert.equal(plainResult.messages[0].replaceSource, undefined);
+});

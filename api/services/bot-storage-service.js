@@ -25,6 +25,29 @@ const STORAGE_SELECT_COLUMNS = `
   "lastUpdated"
 `;
 
+const STORAGE_PATCH_FIELDS = Object.freeze({
+  bench: Object.freeze({ column: 'bench', json: true }),
+  teamA: Object.freeze({ column: '"teamA"', json: true }),
+  teamB: Object.freeze({ column: '"teamB"', json: true }),
+  team3A: Object.freeze({ column: '"team3A"', json: true }),
+  team3B: Object.freeze({ column: '"team3B"', json: true }),
+  team3C: Object.freeze({ column: '"team3C"', json: true }),
+  manifest: Object.freeze({ column: 'manifest', json: true }),
+  san: Object.freeze({ column: 'san', json: false }),
+  tiensan: Object.freeze({ column: 'tiensan', json: false }),
+  tiennuoc: Object.freeze({ column: 'tiennuoc', json: false }),
+  teamThua: Object.freeze({ column: '"teamThua"', json: false }),
+  activeVote: Object.freeze({ column: '"activeVote"', json: true }),
+  completedPaymentMarker: Object.freeze({
+    column: '"completedPaymentMarker"',
+    json: true,
+  }),
+  lastPaymentCodePrefix: Object.freeze({
+    column: '"lastPaymentCodePrefix"',
+    json: false,
+  }),
+});
+
 function createDefaultBotStorage() {
   return {
     bench: [],
@@ -184,6 +207,157 @@ function createStateConflict() {
     code: 'STATE_CONFLICT',
     statusCode: 409,
   });
+}
+
+function stableSerialize(value) {
+  if (value === undefined || value === null) {
+    return 'null';
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map(item => stableSerialize(item)).join(',')}]`;
+  }
+
+  if (typeof value === 'object') {
+    const keys = Object.keys(value)
+      .filter(key => value[key] !== undefined)
+      .sort();
+    return `{${keys
+      .map(key => `${JSON.stringify(key)}:${stableSerialize(value[key])}`)
+      .join(',')}}`;
+  }
+
+  return JSON.stringify(value);
+}
+
+function assertExpectedStorageState(current, payload) {
+  if (
+    Object.hasOwn(payload, 'expectedLastUpdated') &&
+    payload.expectedLastUpdated !== undefined &&
+    (current.lastUpdated ?? null) !== (payload.expectedLastUpdated ?? null)
+  ) {
+    throw createStateConflict();
+  }
+
+  const expectedState = payload?.expectedState;
+  if (
+    expectedState &&
+    typeof expectedState === 'object' &&
+    !Array.isArray(expectedState)
+  ) {
+    for (const [key, expectedValue] of Object.entries(expectedState)) {
+      if (
+        !Object.hasOwn(STORAGE_PATCH_FIELDS, key) &&
+        key !== 'paymentSession'
+      ) {
+        continue;
+      }
+
+      if (
+        stableSerialize(current[key] ?? null) !==
+        stableSerialize(expectedValue ?? null)
+      ) {
+        throw createStateConflict();
+      }
+    }
+  }
+}
+
+async function patchBotStorageInDb(payload) {
+  const clearPaymentSession = payload?.clearPaymentSession === true;
+  const hasActiveVote = Object.hasOwn(payload || {}, 'activeVote');
+
+  await ensureStorageTable();
+  if (hasActiveVote) {
+    await ensureCurrentMatchTable();
+  }
+
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `
+        INSERT INTO storage (id)
+        VALUES ($1)
+        ON CONFLICT (id) DO NOTHING
+      `,
+      [STORAGE_ROW_ID]
+    );
+    const result = await client.query(
+      `
+        SELECT ${STORAGE_SELECT_COLUMNS}
+        FROM storage
+        WHERE id = $1
+        FOR UPDATE
+      `,
+      [STORAGE_ROW_ID]
+    );
+    const current =
+      storageRowToPayload(result.rows[0]) ?? createDefaultBotStorage();
+
+    assertExpectedStorageState(current, payload || {});
+
+    const setClauses = [];
+    const values = [STORAGE_ROW_ID];
+    let paramIndex = 2;
+
+    for (const [key, meta] of Object.entries(STORAGE_PATCH_FIELDS)) {
+      if (!Object.hasOwn(payload || {}, key)) {
+        continue;
+      }
+
+      const rawValue = payload[key];
+      if (meta.json) {
+        setClauses.push(`${meta.column} = $${paramIndex}::jsonb`);
+        values.push(serializeJsonColumn(rawValue));
+      } else {
+        setClauses.push(`${meta.column} = $${paramIndex}`);
+        values.push(rawValue ?? null);
+      }
+      paramIndex += 1;
+    }
+
+    if (clearPaymentSession) {
+      setClauses.push('"paymentSession" = NULL');
+    }
+
+    const lastUpdated = getCurrentVietnamTimestamp();
+    setClauses.push(`"lastUpdated" = $${paramIndex}`);
+    values.push(lastUpdated);
+
+    const updated = await client.query(
+      `
+        UPDATE storage
+        SET ${setClauses.join(', ')}
+        WHERE id = $1
+        RETURNING ${STORAGE_SELECT_COLUMNS}
+      `,
+      values
+    );
+    const saved =
+      storageRowToPayload(updated.rows[0]) ??
+      buildStoragePayload(
+        { ...current, ...payload, lastUpdated },
+        { touch: false }
+      );
+
+    if (hasActiveVote) {
+      await writeActiveVoteToDb(saved.activeVote ?? null, client);
+    }
+
+    await client.query('COMMIT');
+    return saved;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* Keep the original storage error. */
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 function countComingVotes(votes) {
@@ -439,6 +613,12 @@ async function readBotStorage() {
 
 async function writeBotStorage(payload) {
   requireStorageDatabase();
+  const expectedActiveVoteId = payload?.expectedActiveVoteId;
+
+  if (expectedActiveVoteId == null && payload?.patch === true) {
+    return patchBotStorageInDb(payload);
+  }
+
   const storagePayload = { ...payload };
   const clearPaymentSession = storagePayload.clearPaymentSession === true;
   const writeCompletedPaymentMarker = Object.hasOwn(
@@ -451,9 +631,11 @@ async function writeBotStorage(payload) {
   );
   delete storagePayload.clearPaymentSession;
   delete storagePayload.expectedActiveVoteId;
+  delete storagePayload.expectedLastUpdated;
+  delete storagePayload.expectedState;
+  delete storagePayload.patch;
   delete storagePayload.vote;
   delete storagePayload.question;
-  const expectedActiveVoteId = payload?.expectedActiveVoteId;
 
   if (expectedActiveVoteId == null) {
     const toSave = buildStoragePayload(storagePayload);
@@ -488,7 +670,8 @@ async function writeBotStorage(payload) {
     const current = storageRowToPayload(result.rows[0]);
 
     if (
-      String(current?.activeVote?.id ?? '') !== String(expectedActiveVoteId)
+      !current?.activeVote ||
+      String(current.activeVote.id ?? '') !== String(expectedActiveVoteId)
     ) {
       throw createStateConflict();
     }
@@ -615,8 +798,8 @@ async function writePaymentSession(session) {
 async function resetBotStorage() {
   requireStorageDatabase();
   const defaultStorage = createDefaultBotStorage();
-  await writeBotStorageToDb(defaultStorage, db, {
-    writePaymentSession: true,
+  const saved = await writeBotStorageToDb(defaultStorage, db, {
+    writePaymentSession: false,
     writeCompletedPaymentMarker: true,
   });
   try {
@@ -624,77 +807,121 @@ async function resetBotStorage() {
   } catch (error) {
     console.error('❌ Failed to clear activeVote in current_match:', error);
   }
-  return defaultStorage;
+  return saved ?? defaultStorage;
 }
 
 async function syncBotStorageFromVote() {
-  const storage = await readBotStorage();
-  const activeVote = storage.activeVote;
+  requireStorageDatabase();
+  await ensureStorageTable();
+  const client = await db.connect();
 
-  if (!activeVote) {
-    return {
-      ok: false,
-      statusCode: 400,
-      body: { error: 'NO_ACTIVE_VOTE' },
-    };
-  }
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `
+        SELECT ${STORAGE_SELECT_COLUMNS}
+        FROM storage
+        WHERE id = $1
+        FOR UPDATE
+      `,
+      [STORAGE_ROW_ID]
+    );
+    const storage =
+      storageRowToPayload(result.rows[0]) ?? createDefaultBotStorage();
+    const activeVote = storage.activeVote;
 
-  const benchMap = new Map(storage.bench || []);
-  const voters = Object.values(activeVote.votes || {});
-  let addedCount = 0;
-  let skippedCount = 0;
-  const addedNames = [];
-  const skippedNames = [];
-
-  voters.forEach(voter => {
-    const userId = voter.id;
-    const userName = voter.name;
-    const voteOption = getSelectedVoteOption(voter);
-
-    if (!isComingVoteOption(voteOption)) return;
-
-    if (benchMap.has(userId)) {
-      skippedCount++;
-      skippedNames.push(userName);
-    } else {
-      benchMap.set(userId, { name: userName, userId });
-      addedCount++;
-      addedNames.push(userName);
+    if (!activeVote) {
+      await client.query('COMMIT');
+      return {
+        ok: false,
+        statusCode: 400,
+        body: { error: 'NO_ACTIVE_VOTE' },
+      };
     }
 
-    if (voteOption >= 2) {
-      const friendsCount = voteOption - 1;
-      for (let i = 1; i <= friendsCount; i++) {
-        const friendName = `${userName} ${i}`;
-        const friendId = `${userId}_friend_${i}`;
-        if (benchMap.has(friendId)) {
-          skippedCount++;
-          skippedNames.push(friendName);
-        } else {
-          benchMap.set(friendId, { name: friendName });
-          addedCount++;
-          addedNames.push(friendName);
+    const benchMap = new Map(storage.bench || []);
+    const voters = Object.values(activeVote.votes || {});
+    let addedCount = 0;
+    let skippedCount = 0;
+    const addedNames = [];
+    const skippedNames = [];
+
+    voters.forEach(voter => {
+      const userId = voter.id;
+      const userName = voter.name;
+      const voteOption = getSelectedVoteOption(voter);
+
+      if (!isComingVoteOption(voteOption)) return;
+
+      if (benchMap.has(userId)) {
+        skippedCount++;
+        skippedNames.push(userName);
+      } else {
+        benchMap.set(userId, { name: userName, userId });
+        addedCount++;
+        addedNames.push(userName);
+      }
+
+      if (voteOption >= 2) {
+        const friendsCount = voteOption - 1;
+        for (let i = 1; i <= friendsCount; i++) {
+          const friendName = `${userName} ${i}`;
+          const friendId = `${userId}_friend_${i}`;
+          if (benchMap.has(friendId)) {
+            skippedCount++;
+            skippedNames.push(friendName);
+          } else {
+            benchMap.set(friendId, { name: friendName });
+            addedCount++;
+            addedNames.push(friendName);
+          }
         }
       }
-    }
-  });
+    });
 
-  storage.bench = Array.from(benchMap.entries());
-  storage.lastUpdated = getCurrentVietnamTimestamp();
-  await writeBotStorage(storage);
+    const nextBench = Array.from(benchMap.entries());
+    const lastUpdated = getCurrentVietnamTimestamp();
+    const updated = await client.query(
+      `
+        UPDATE storage
+        SET
+          bench = $2::jsonb,
+          "lastUpdated" = $3
+        WHERE id = $1
+        RETURNING ${STORAGE_SELECT_COLUMNS}
+      `,
+      [STORAGE_ROW_ID, serializeJsonColumn(nextBench), lastUpdated]
+    );
+    await client.query('COMMIT');
 
-  return {
-    ok: true,
-    statusCode: 200,
-    body: {
+    const savedStorage = storageRowToPayload(updated.rows[0]) ?? {
+      ...storage,
+      bench: nextBench,
+      lastUpdated,
+    };
+
+    return {
       ok: true,
-      addedCount,
-      skippedCount,
-      addedNames,
-      skippedNames,
-      storage,
-    },
-  };
+      statusCode: 200,
+      body: {
+        ok: true,
+        addedCount,
+        skippedCount,
+        addedNames,
+        skippedNames,
+        storage: savedStorage,
+      },
+    };
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* Keep the original storage error. */
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 module.exports = {

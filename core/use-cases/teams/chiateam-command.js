@@ -102,7 +102,10 @@ function buildThreeTeamSegments(home, away, extra) {
 const createDefaultResult = text =>
   createTextResult(text, [], { channel: 'default' });
 const createAnnouncementResult = segments =>
-  createRichTextResult(segments, [], { channel: 'announcement' });
+  createRichTextResult(segments, [], {
+    channel: 'announcement',
+    replaceSource: true,
+  });
 
 function createChiateamCommand({ random = Math.random } = {}) {
   if (typeof random !== 'function') {

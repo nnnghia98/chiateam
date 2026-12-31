@@ -50,6 +50,8 @@ test('independent /team and /team 2 return the two-team empty state', async () =
   const explicitResult = await router.run(createContext(['2']));
 
   assert.equal(defaultResult.result.messages[0].text, TEAM_MESSAGES.noTwoTeam);
+  assert.equal(defaultResult.result.messages[0].channel, 'source');
+  assert.equal(defaultResult.result.messages[0].replaceSource, true);
   assert.equal(explicitResult.result.messages[0].text, TEAM_MESSAGES.noTwoTeam);
 });
 
@@ -70,6 +72,8 @@ test('independent /team returns the current two-team roster', async () => {
       '⚪ HOME (1):\nHome_player\n\n' +
       '⚫ AWAY (1):\nAway *player*'
   );
+  assert.equal(routed.result.messages[0].channel, 'source');
+  assert.equal(routed.result.messages[0].replaceSource, true);
   assert.deepEqual(state, originalState);
 });
 
@@ -113,4 +117,6 @@ test('independent /team returns its repository error reply', async () => {
   const routed = await router.run(createContext());
 
   assert.equal(routed.result.messages[0].text, TEAM_MESSAGES.loadError);
+  assert.equal(routed.result.messages[0].channel, 'source');
+  assert.equal(routed.result.messages[0].replaceSource, undefined);
 });

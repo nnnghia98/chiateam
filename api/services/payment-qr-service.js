@@ -48,6 +48,14 @@ function buildCaption({ player, amount, bank, note, partial }) {
   ].join('\n');
 }
 
+function isCompletedForStorage(storage) {
+  return isCompletedPaymentRoster(
+    storage?.paymentSession?.active === false
+      ? { ...storage, paymentSession: null }
+      : storage
+  );
+}
+
 function createPaymentQrService({
   readBotStorage,
   paymentSessions = null,
@@ -195,8 +203,9 @@ function createPaymentQrService({
       return { ok: false, code: 'THREE_TEAM_UNSUPPORTED' };
     }
     if (
-      !initialStorage.paymentSession &&
-      isCompletedPaymentRoster(initialStorage)
+      (!initialStorage.paymentSession ||
+        initialStorage.paymentSession.active === false) &&
+      isCompletedForStorage(initialStorage)
     ) {
       return { ok: false, code: 'SESSION_COMPLETED' };
     }
@@ -249,18 +258,23 @@ function createPaymentQrService({
     }
 
     let currentSession = storage.paymentSession;
+    const isInactiveReviewSession =
+      !currentSession || currentSession.active === false;
 
-    if (!currentSession && isCompletedPaymentRoster(storage)) {
+    if (isInactiveReviewSession && isCompletedForStorage(storage)) {
       return { ok: false, code: 'SESSION_COMPLETED' };
     }
-    if (currentSession && !isPaymentSessionCurrent(currentSession, storage)) {
+    if (
+      !isInactiveReviewSession &&
+      !isPaymentSessionCurrent(currentSession, storage)
+    ) {
       return { ok: false, code: 'SESSION_OUTDATED' };
     }
 
     let roster;
     let player;
 
-    if (currentSession && dbPlayers.length > 0) {
+    if (!isInactiveReviewSession && dbPlayers.length > 0) {
       currentSession = {
         ...currentSession,
         players: enrichPlayerRows(currentSession.players, dbPlayers, {
@@ -270,7 +284,7 @@ function createPaymentQrService({
       };
     }
 
-    if (!currentSession) {
+    if (isInactiveReviewSession) {
       if (
         initialRoster.fingerprint !== rosterFingerprint ||
         buildQrRosterFromState(storage).fingerprint !== rosterFingerprint
@@ -453,15 +467,19 @@ function createPaymentQrService({
     const dbPlayers = await loadPlayers();
     const zaloUsers = await loadZaloUsers();
     let session = initialStorage.paymentSession;
+    const isInactiveReviewSession = !session || session.active === false;
 
-    if (!session && isCompletedPaymentRoster(initialStorage)) {
+    if (isInactiveReviewSession && isCompletedForStorage(initialStorage)) {
       return { ok: false, code: 'SESSION_COMPLETED' };
     }
-    if (session && !isPaymentSessionCurrent(session, initialStorage)) {
+    if (
+      !isInactiveReviewSession &&
+      !isPaymentSessionCurrent(session, initialStorage)
+    ) {
       return { ok: false, code: 'SESSION_OUTDATED' };
     }
 
-    if (!session) {
+    if (isInactiveReviewSession) {
       if (
         !paymentSessions ||
         typeof paymentSessions.ensureSessionForQr !== 'function'

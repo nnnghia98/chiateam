@@ -1228,3 +1228,131 @@ test('Zalo QR resolves cross-bot players via players.zalo_user_id and supports /
   assert.equal(ambiguous.data.matches.length, 2);
   assert.deepEqual(linkedCalls, []);
 });
+
+test('early transfer review session initializes cleanly for Telegram and Zalo QR', async () => {
+  const zaloUsers = [
+    {
+      userId: 'zalo-alice',
+      chatId: 'zalo-chat-alice',
+      displayName: 'Alice',
+    },
+  ];
+  const makeState = () => ({
+    ...BASE_STATE,
+    paymentSession: null,
+    activeVote: {
+      question: 'Đá không?',
+      options: ['0', '1'],
+      votes: {
+        'zalo-alice': {
+          name: 'Alice',
+          platform: 'zalo',
+          choice: '1',
+        },
+      },
+    },
+  });
+  const bank = {
+    bankBin: '970406',
+    bankName: 'TPBank',
+    accountNumber: '0123456789',
+    accountName: 'CHIATEAM',
+  };
+
+  // Telegram QR path (resolveQrTarget)
+  const tgState = makeState();
+  const tgSessions = createInMemorySessions(
+    tgState,
+    [],
+    zaloUsers
+  ).paymentSessions;
+  await tgSessions.recordTransfer(
+    { memo: 'CHIATEAM early tg', amount: 50000, rawText: 'early-tg' },
+    { eventId: 'evt-early-tg' }
+  );
+  assert.equal(tgState.paymentSession.active, false);
+
+  const tgService = createPaymentQrService({
+    readBotStorage: async () => tgState,
+    paymentSessions: tgSessions,
+    getZaloUsers: async () => zaloUsers,
+    findActiveAccount: async () => bank,
+  });
+  const tgRoster = buildQrRosterFromState(tgState);
+  const tgResult = await tgService.resolveQrTarget({
+    rosterFingerprint: tgRoster.fingerprint,
+    playerKey: 'q1',
+  });
+  assert.equal(tgResult.ok, true);
+  assert.equal(tgState.paymentSession.active, true);
+  assert.equal(tgState.paymentSession.review.length, 1);
+
+  // Zalo QR path (resolveZaloQr)
+  const zaloState = makeState();
+  const zaloSessions = createInMemorySessions(
+    zaloState,
+    [],
+    zaloUsers
+  ).paymentSessions;
+  await zaloSessions.recordTransfer(
+    { memo: 'CHIATEAM early zalo', amount: 50000, rawText: 'early-zalo' },
+    { eventId: 'evt-early-zalo' }
+  );
+  assert.equal(zaloState.paymentSession.active, false);
+
+  const zaloService = createPaymentQrService({
+    readBotStorage: async () => zaloState,
+    paymentSessions: zaloSessions,
+    getZaloUsers: async () => zaloUsers,
+    findActiveAccount: async () => bank,
+  });
+  const zaloResult = await zaloService.resolveZaloQr({
+    zaloUserId: 'zalo-alice',
+    zaloDisplayName: 'Alice',
+  });
+  assert.equal(zaloResult.ok, true);
+  assert.equal(zaloState.paymentSession.active, true);
+  assert.equal(zaloState.paymentSession.review.length, 1);
+});
+
+test('completed roster blocks Telegram and Zalo QR even with an inactive review session', async () => {
+  const state = {
+    ...BASE_STATE,
+    completedPaymentMarker: {
+      sessionId: 'done123',
+      rosterFingerprint: buildRosterFingerprint(BASE_STATE),
+      completedAt: '2026-08-06T12:00:00.000Z',
+    },
+    paymentSession: null,
+  };
+  const { paymentSessions } = createInMemorySessions(state);
+  await paymentSessions.recordTransfer(
+    { memo: 'CHIATEAM after complete', amount: 50000, rawText: 'late' },
+    { eventId: 'evt-late-qr' }
+  );
+  assert.equal(state.paymentSession.active, false);
+
+  const service = createPaymentQrService({
+    readBotStorage: async () => state,
+    paymentSessions,
+    findActiveAccount: async () => ({
+      bankBin: '970406',
+      bankName: 'TPBank',
+      accountNumber: '0123456789',
+      accountName: 'CHIATEAM',
+    }),
+  });
+  const roster = buildQrRosterFromState(state);
+
+  const tgResult = await service.resolveQrTarget({
+    rosterFingerprint: roster.fingerprint,
+    playerKey: 'q1',
+  });
+  const zaloResult = await service.resolveZaloQr({
+    zaloUserId: 'zalo-alice',
+    zaloDisplayName: 'Alice',
+  });
+
+  assert.equal(tgResult.code, 'SESSION_COMPLETED');
+  assert.equal(zaloResult.code, 'SESSION_COMPLETED');
+});

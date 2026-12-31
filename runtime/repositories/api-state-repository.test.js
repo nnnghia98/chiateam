@@ -22,20 +22,28 @@ test('API repository loads only requested state', async () => {
   assert.equal('teamA' in state, false);
 });
 
-test('API repository merges changes into the latest storage snapshot', async () => {
-  const current = {
-    bench: [],
-    teamA: [['1', { name: 'Minh' }]],
-    tiensan: 100000,
-    lastUpdated: 'old-value',
-  };
+test('API repository sends only changed fields as a patch without overwriting untouched state', async () => {
+  let readCount = 0;
   let written = null;
   let synchronized = null;
   const repository = createApiStateRepository({
-    read: async () => current,
+    read: async () => {
+      readCount += 1;
+      return {
+        bench: [],
+        teamA: [['1', { name: 'Minh' }]],
+        tiensan: 100000,
+        lastUpdated: 'old-value',
+      };
+    },
     write: async state => {
       written = state;
-      return { ...state, lastUpdated: 'new-value' };
+      return {
+        teamA: [['1', { name: 'Minh' }]],
+        tiensan: 100000,
+        ...state,
+        lastUpdated: 'new-value',
+      };
     },
     afterSave: async saved => {
       synchronized = saved;
@@ -46,10 +54,13 @@ test('API repository merges changes into the latest storage snapshot', async () 
     bench: [['2', { name: 'Nghia' }]],
   });
 
+  assert.equal(readCount, 0);
   assert.deepEqual(written, {
-    ...current,
     bench: [['2', { name: 'Nghia' }]],
+    patch: true,
   });
+  assert.equal('teamA' in written, false);
+  assert.equal('tiensan' in written, false);
   assert.equal(saved.lastUpdated, 'new-value');
   assert.deepEqual(synchronized, saved);
 });
@@ -159,6 +170,68 @@ test('API repository preserves payment sessions on ordinary saves and clears onl
 
   assert.equal('paymentSession' in writes[0], false);
   assert.equal(writes[0].clearPaymentSession, undefined);
+  assert.equal(writes[0].patch, true);
   assert.equal(writes[1].clearPaymentSession, true);
+  assert.equal(writes[1].patch, true);
   assert.equal('paymentSession' in writes[1], false);
+});
+
+test('API repository forwards expectedState and maps HTTP 409 conflicts on patch saves', async () => {
+  let written = null;
+  const repository = createApiStateRepository({
+    read: async () => ({ bench: [] }),
+    write: async body => {
+      written = body;
+      throw Object.assign(new Error('conflict'), { statusCode: 409 });
+    },
+  });
+
+  await assert.rejects(
+    repository.save(
+      { bench: [['1', { name: 'Alice' }]] },
+      { expectedState: { bench: [] } }
+    ),
+    error => error.code === 'STATE_CONFLICT'
+  );
+
+  assert.deepEqual(written, {
+    bench: [['1', { name: 'Alice' }]],
+    patch: true,
+    expectedState: { bench: [] },
+  });
+});
+
+test('concurrent unrelated saves through API repository preserve both changes', async () => {
+  let store = {
+    bench: [],
+    san: null,
+    tiensan: 0,
+  };
+  let releaseFirst;
+  const firstPending = new Promise(resolve => {
+    releaseFirst = resolve;
+  });
+  const repository = createApiStateRepository({
+    read: async () => structuredClone(store),
+    write: async body => {
+      if (Object.hasOwn(body, 'san')) {
+        await firstPending;
+      }
+      const next = { ...store };
+      for (const [key, value] of Object.entries(body)) {
+        if (key === 'patch' || key === 'expectedState') continue;
+        next[key] = value;
+      }
+      store = next;
+      return structuredClone(store);
+    },
+  });
+
+  const saveSan = repository.save({ san: 'Sân 8' });
+  const saveBench = repository.save({ bench: [['1', { name: 'Alice' }]] });
+  releaseFirst();
+  await Promise.all([saveSan, saveBench]);
+
+  assert.equal(store.san, 'Sân 8');
+  assert.deepEqual(store.bench, [['1', { name: 'Alice' }]]);
 });

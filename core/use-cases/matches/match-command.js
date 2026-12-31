@@ -822,6 +822,7 @@ function createMatchCommand({
       if (outcome.code === 'MATCH_SYNCED') {
         return createTextResult(buildMatchSyncMessage(outcome), [], {
           channel: outcome.resultSynced ? 'statistics' : 'source',
+          replaceSource: true,
         });
       }
 
@@ -845,7 +846,7 @@ function createMatchCommand({
             .replace('{wins}', outcome.wins)
             .replace('{losses}', outcome.losses),
           [],
-          { channel: 'statistics' }
+          { channel: 'statistics', replaceSource: true }
         );
       }
 
@@ -853,7 +854,9 @@ function createMatchCommand({
         return createTextResult(
           MATCH_MESSAGES.resultUnchanged
             .replace('{winner}', outcome.winner)
-            .replace('{loser}', outcome.loser)
+            .replace('{loser}', outcome.loser),
+          [],
+          { replaceSource: true }
         );
       }
 
@@ -878,7 +881,7 @@ function createMatchCommand({
             MATCH_MESSAGES.saved
           ),
           [],
-          { channel: 'announcement' }
+          { channel: 'announcement', replaceSource: true }
         );
       }
 

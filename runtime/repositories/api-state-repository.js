@@ -41,27 +41,28 @@ function createApiStateRepository({
       return pickState(state, keys);
     },
     async save(changes, options) {
-      const currentState = await read();
+      if (options?.expectedActiveVoteId != null) {
+        const currentState = await read();
 
-      if (
-        !currentState ||
-        typeof currentState !== 'object' ||
-        Array.isArray(currentState)
-      ) {
-        throw new TypeError('Bot storage API returned invalid state.');
-      }
+        if (
+          !currentState ||
+          typeof currentState !== 'object' ||
+          Array.isArray(currentState)
+        ) {
+          throw new TypeError('Bot storage API returned invalid state.');
+        }
 
-      if (
-        options?.expectedActiveVoteId != null &&
-        String(currentState.activeVote?.id ?? '') !==
+        if (
+          String(currentState.activeVote?.id ?? '') !==
           String(options.expectedActiveVoteId)
-      ) {
-        throw Object.assign(new Error('Bot storage changed.'), {
-          code: 'STATE_CONFLICT',
-        });
+        ) {
+          throw Object.assign(new Error('Bot storage changed.'), {
+            code: 'STATE_CONFLICT',
+          });
+        }
       }
 
-      const body = { ...currentState, ...changes };
+      const body = { ...changes, patch: true };
       const clearPaymentSession =
         Object.hasOwn(changes, 'paymentSession') &&
         changes.paymentSession == null;
@@ -77,6 +78,16 @@ function createApiStateRepository({
       }
       if (options?.question != null) {
         body.question = options.question;
+      }
+      if (options?.expectedLastUpdated !== undefined) {
+        body.expectedLastUpdated = options.expectedLastUpdated;
+      }
+      if (
+        options?.expectedState &&
+        typeof options.expectedState === 'object' &&
+        !Array.isArray(options.expectedState)
+      ) {
+        body.expectedState = options.expectedState;
       }
 
       let saved;

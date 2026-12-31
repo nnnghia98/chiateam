@@ -697,3 +697,45 @@ test('post-reset active session shows reload but hides fee refresh', async () =>
   assert.ok(commands.includes('/thanhtoan --page 1'));
   assert.equal(commands.includes('/thanhtoan --start abc123'), false);
 });
+
+test('/thanhtoan qr loads completedPaymentMarker under field-filtering repository', async () => {
+  const fullState = {
+    ...QR_STATE,
+    completedPaymentMarker: {
+      sessionId: 'abc123',
+      rosterFingerprint: buildRosterFingerprint(QR_STATE),
+      completedAt: '2026-08-06T12:00:00.000Z',
+    },
+  };
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      createThanhtoanCommand({
+        paymentClient: {
+          async getSession() {
+            return null;
+          },
+          async qr() {
+            throw new Error('qr should not be called');
+          },
+        },
+      }),
+    ]),
+    permissionPolicy: createPermissionPolicy({
+      isAllowed: async () => true,
+    }),
+    stateRepository: createStateRepository({
+      async load(keys = []) {
+        const filtered = {};
+        for (const key of keys) {
+          filtered[key] = fullState[key];
+        }
+        return filtered;
+      },
+      async save() {},
+    }),
+  });
+
+  const routed = await router.run(context(['qr'], '999'));
+
+  assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.qrCompleted);
+});

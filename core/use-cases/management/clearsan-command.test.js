@@ -70,7 +70,8 @@ test('independent /clearsan clears the venue atomically', async () => {
   assert.deepEqual(saves, [{ san: null }]);
   assert.equal(state.san, null);
   assert.equal(routed.result.messages[0].text, CLEARSAN_MESSAGES.success);
-  assert.equal(routed.result.messages[0].channel, 'default');
+  assert.equal(routed.result.messages[0].channel, 'source');
+  assert.equal(routed.result.messages[0].replaceSource, true);
 });
 
 test('independent /clearsan does not save an empty venue', async () => {

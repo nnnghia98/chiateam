@@ -271,7 +271,9 @@ function createRemovemanifestCommand() {
       }
 
       if (outcome.code === 'EMPTY_MANIFESTS') {
-        return createTextResult(REMOVEMANIFEST_MESSAGES.empty);
+        return createTextResult(REMOVEMANIFEST_MESSAGES.empty, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.code === 'INVALID_SELECTION') {
@@ -301,7 +303,9 @@ function createRemovemanifestCommand() {
         REMOVEMANIFEST_MESSAGES.success.replace(
           '{manifest}',
           buildManifestLine(outcome.removedManifest)
-        )
+        ),
+        [],
+        { replaceSource: true }
       );
     },
   });

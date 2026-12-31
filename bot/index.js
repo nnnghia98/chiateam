@@ -227,7 +227,8 @@ async function bootstrapBot() {
       const state = await stateRepository.load(['activeVote']);
       return state.activeVote;
     },
-    persistActiveVote: activeVote => stateRepository.save({ activeVote }),
+    persistActiveVote: (activeVote, guard) =>
+      stateRepository.save({ activeVote }, guard),
     registerCreateCommand: false,
     registerCountCommand: false,
     registerClearCommand: false,

@@ -132,7 +132,8 @@ test('independent /winner saves the inverse loser atomically', async () => {
   assert.deepEqual(saves, [{ teamThua: 'AWAY' }]);
   assert.equal(state.teamThua, 'AWAY');
   assert.equal(routed.result.messages[0].text, '✅ Đã chọn team thắng: HOME');
-  assert.equal(routed.result.messages[0].channel, 'default');
+  assert.equal(routed.result.messages[0].channel, 'source');
+  assert.equal(routed.result.messages[0].replaceSource, true);
 });
 
 test('independent /winner only confirms the winner even when fee and two-team data exist', async () => {
@@ -154,7 +155,8 @@ test('independent /winner only confirms the winner even when fee and two-team da
 
   assert.deepEqual(saves, [{ teamThua: 'AWAY' }]);
   assert.equal(state.teamThua, 'AWAY');
-  assert.equal(message.channel, 'default');
+  assert.equal(message.channel, 'source');
+  assert.equal(message.replaceSource, true);
   assert.equal(message.text, '✅ Đã chọn team thắng: HOME');
   assert.equal(message.segments[1].bold, true);
 });

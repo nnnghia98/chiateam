@@ -251,8 +251,8 @@ function buildMatchPlayerLinkPlan(matchPlayers, registeredPlayers) {
 /**
  * Get match by date (YYYY-MM-DD).
  */
-async function getMatchByDate(matchDate) {
-  const { rows } = await db.query(
+async function getMatchByDate(matchDate, queryable = db) {
+  const { rows } = await queryable.query(
     'SELECT * FROM matches WHERE match_date = $1',
     [matchDate]
   );
@@ -262,8 +262,8 @@ async function getMatchByDate(matchDate) {
 /**
  * Get match_player_stats for a match as map of playerId -> { goals, assists, is_mvp }.
  */
-async function getMatchPlayerStats(matchId) {
-  const { rows } = await db.query(
+async function getMatchPlayerStats(matchId, queryable = db) {
+  const { rows } = await queryable.query(
     'SELECT player_id, goals, assists, is_mvp FROM match_player_stats WHERE match_id = $1',
     [matchId]
   );
@@ -277,11 +277,11 @@ async function getMatchPlayerStats(matchId) {
 /**
  * Get match with its players (joined with players table for name/number).
  */
-async function getMatchWithPlayers(matchDate) {
-  const match = await getMatchByDate(matchDate);
+async function getMatchWithPlayers(matchDate, queryable = db) {
+  const match = await getMatchByDate(matchDate, queryable);
   if (!match) return null;
 
-  const { rows } = await db.query(
+  const { rows } = await queryable.query(
     `SELECT mp.id, mp.player_id, mp.side, mp.display_name,
             p.name, p.number
      FROM match_players mp
@@ -310,7 +310,7 @@ async function getMatchWithPlayers(matchDate) {
     else if (row.side === 'EXTRA') extraPlayers.push(item);
   });
 
-  const statsMap = await getMatchPlayerStats(match.id);
+  const statsMap = await getMatchPlayerStats(match.id, queryable);
   [...homePlayers, ...awayPlayers, ...extraPlayers].forEach(p => {
     if (p.playerId && statsMap[p.playerId]) {
       p.goals = statsMap[p.playerId].goals;
@@ -323,7 +323,7 @@ async function getMatchWithPlayers(matchDate) {
 }
 
 /**
- * Create or update a match and its players.
+ * Create or update a match and its players atomically.
  */
 async function createOrUpdateMatch({
   matchDate,
@@ -335,49 +335,64 @@ async function createOrUpdateMatch({
 }) {
   await ensureMatchPlayerUserIdColumn();
 
-  const existing = await getMatchByDate(matchDate);
-
-  let matchId;
-  if (existing) {
-    await db.query(
-      'UPDATE matches SET san = $1, tiensan = $2, updated_at = NOW() WHERE match_date = $3',
-      [san, tiensan, matchDate]
-    );
-    matchId = existing.id;
-  } else {
-    const { rows } = await db.query(
-      'INSERT INTO matches (match_date, san, tiensan) VALUES ($1, $2, $3) RETURNING id',
-      [matchDate, san, tiensan]
-    );
-    matchId = rows[0].id;
-  }
-
-  // Delete and reinsert match_players
-  await db.query('DELETE FROM match_players WHERE match_id = $1', [matchId]);
-
   const allPlayers = [
-    ...homePlayers.map(p => ({ ...p, side: 'HOME' })),
-    ...awayPlayers.map(p => ({ ...p, side: 'AWAY' })),
-    ...extraPlayers.map(p => ({ ...p, side: 'EXTRA' })),
+    ...(homePlayers || []).map(p => ({ ...p, side: 'HOME' })),
+    ...(awayPlayers || []).map(p => ({ ...p, side: 'AWAY' })),
+    ...(extraPlayers || []).map(p => ({ ...p, side: 'EXTRA' })),
   ];
 
-  for (const p of allPlayers) {
-    await db.query(
-      `INSERT INTO match_players (
-         match_id, player_id, user_id, side, display_name
-       )
-       VALUES ($1, $2, $3, $4, $5)`,
-      [
-        matchId,
-        p.playerId || null,
-        p.userId || null,
-        p.side,
-        p.displayName || null,
-      ]
-    );
-  }
+  const client = await db.connect();
 
-  return getMatchWithPlayers(matchDate);
+  try {
+    await client.query('BEGIN');
+
+    const { rows } = await client.query(
+      `INSERT INTO matches (match_date, san, tiensan)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (match_date)
+       DO UPDATE SET
+         san = EXCLUDED.san,
+         tiensan = EXCLUDED.tiensan,
+         updated_at = NOW()
+       RETURNING id`,
+      [matchDate, san, tiensan]
+    );
+    const matchId = rows[0].id;
+
+    // Delete and reinsert match_players under the match row lock.
+    await client.query('DELETE FROM match_players WHERE match_id = $1', [
+      matchId,
+    ]);
+
+    for (const p of allPlayers) {
+      await client.query(
+        `INSERT INTO match_players (
+           match_id, player_id, user_id, side, display_name
+         )
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          matchId,
+          p.playerId || null,
+          p.userId || null,
+          p.side,
+          p.displayName || null,
+        ]
+      );
+    }
+
+    const saved = await getMatchWithPlayers(matchDate, client);
+    await client.query('COMMIT');
+    return saved;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* Keep the original match-save error. */
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /**

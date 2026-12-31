@@ -207,3 +207,26 @@ test('venue hub shows payment progress and a payment button', async () => {
     '💳 Ghi nhận thanh toán'
   );
 });
+
+test('bench hub arranges actions in a 2x3 grid for admins and 2+1 for non-admins', async () => {
+  const admin = createHubRouter({ isAdmin: true });
+  const player = createHubRouter({ isAdmin: false });
+
+  const adminResult = await admin.router.run(context(['bench']));
+  const playerResult = await player.router.run(context(['bench']));
+  const groupByRow = actions =>
+    actions.reduce((rows, action) => {
+      rows[action.row] = [...(rows[action.row] || []), action.command];
+      return rows;
+    }, {});
+
+  assert.deepEqual(groupByRow(adminResult.result.messages[0].actions), {
+    a: ['/bench', '/addme'],
+    b: ['/add', '/sync'],
+    c: ['/editbench', '/clearbench'],
+  });
+  assert.deepEqual(groupByRow(playerResult.result.messages[0].actions), {
+    a: ['/bench', '/addme'],
+    b: ['/add'],
+  });
+});

@@ -364,12 +364,16 @@ function createManifestCommand() {
         return createTextResult(
           `${MANIFEST_MESSAGES.emptyBench}\n\n${buildCurrentManifestText(
             outcome.manifests
-          )}`
+          )}`,
+          [],
+          { replaceSource: true }
         );
       }
 
       if (outcome.code === 'NOT_ENOUGH_MEMBERS') {
-        return createTextResult(MANIFEST_MESSAGES.notEnough);
+        return createTextResult(MANIFEST_MESSAGES.notEnough, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.code === 'INVALID_SELECTION') {
@@ -433,7 +437,9 @@ function createManifestCommand() {
         template
           .replace('{first}', outcome.firstName)
           .replace('{symbol}', outcome.symbol)
-          .replace('{second}', outcome.secondName)
+          .replace('{second}', outcome.secondName),
+        [],
+        { replaceSource: true }
       );
     },
   });

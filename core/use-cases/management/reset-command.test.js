@@ -173,3 +173,75 @@ test('/reset confirm handles storage errors', async () => {
   assert.equal(loadResult.result.messages[0].text, RESET_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, RESET_MESSAGES.saveError);
 });
+
+test('/reset confirm refuses to wipe a new poll created concurrently while closing', async () => {
+  const state = {
+    bench: [[1, { name: 'Alice' }]],
+    teamA: [],
+    teamB: [],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    manifest: null,
+    san: 'Sân A',
+    tiensan: 0,
+    tiennuoc: 0,
+    teamThua: null,
+    activeVote: {
+      id: 'poll-old',
+      platform: 'telegram',
+      chatId: '456',
+      messageId: 77,
+    },
+    completedPaymentMarker: null,
+  };
+  const newPoll = {
+    id: 'poll-new',
+    platform: 'telegram',
+    chatId: '456',
+    messageId: 99,
+  };
+
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      createResetCommand({
+        voteController: createAttendanceVoteController({
+          async close() {
+            // Simulate a concurrent /taopoll replacing activeVote while close awaits.
+            state.activeVote = newPoll;
+            return { closed: true };
+          },
+        }),
+      }),
+    ]),
+    permissionPolicy: createPermissionPolicy({
+      isAllowed: async () => true,
+    }),
+    stateRepository: createStateRepository({
+      async load(keys) {
+        return keys.reduce((selected, key) => {
+          selected[key] = state[key];
+          return selected;
+        }, {});
+      },
+      async save(changes, options) {
+        assert.ok(options?.expectedState, 'reset must pass expectedState');
+        assert.equal(options.expectedState.activeVote?.id, 'poll-old');
+        for (const [key, expected] of Object.entries(options.expectedState)) {
+          if (JSON.stringify(state[key]) !== JSON.stringify(expected)) {
+            throw Object.assign(new Error('Bot storage changed.'), {
+              code: 'STATE_CONFLICT',
+            });
+          }
+        }
+        Object.assign(state, changes);
+        return state;
+      },
+    }),
+  });
+
+  const routed = await router.run(createContext(['confirm']));
+
+  assert.equal(routed.result.messages[0].text, RESET_MESSAGES.saveError);
+  assert.deepEqual(state.activeVote, newPoll);
+});

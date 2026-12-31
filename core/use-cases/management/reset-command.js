@@ -180,7 +180,7 @@ function createResetCommand({ voteController } = {}) {
           ? RESET_MESSAGES.successCloseFailed
           : RESET_MESSAGES.success,
         [],
-        { channel: 'announcement', dismissSource: true }
+        { channel: 'announcement', replaceSource: true, dismissSource: true }
       );
     },
   });

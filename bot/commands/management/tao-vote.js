@@ -63,17 +63,19 @@ const voteCommand = ({
       }
 
       const userId = pollAnswer.user.id;
+      const voterKey = String(userId);
       const userName =
         pollAnswer.user.first_name || pollAnswer.user.username || 'Unknown';
+      const voterEntry = {
+        id: userId,
+        name: userName,
+        options: pollAnswer.option_ids,
+      };
       const nextActiveVote = {
         ...activeVote,
         votes: {
           ...(activeVote.votes || {}),
-          [userId]: {
-            id: userId,
-            name: userName,
-            options: pollAnswer.option_ids,
-          },
+          [voterKey]: voterEntry,
         },
       };
 
@@ -81,7 +83,10 @@ const voteCommand = ({
         isComingVote
       ).length;
 
-      await persistActiveVote(nextActiveVote);
+      await persistActiveVote(nextActiveVote, {
+        expectedActiveVoteId: activeVote.id,
+        vote: { key: voterKey, value: voterEntry },
+      });
 
       console.log(
         `✅ [taovote] Vote recorded for ${userName}, total voters: ${nextActiveVote.totalVoters}`

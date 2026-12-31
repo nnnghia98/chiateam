@@ -1180,8 +1180,8 @@ test('bot runtime lets only admins clear the persistent venue', async () => {
   assert.equal(saves.length, 1);
   assert.match(bot.sentMessages[2].text, /Chưa lưu sân nào/);
   assert.equal(loadCount, 2);
-  assert.equal(bot.sentMessages[1].chatId, '-100999');
-  assert.equal(bot.sentMessages[1].options.message_thread_id, '7');
+  assert.equal(bot.sentMessages[1].chatId, '456');
+  assert.equal(bot.sentMessages[1].options.message_thread_id, undefined);
 
   runtime.stop();
 });
@@ -1409,8 +1409,8 @@ test('bot runtime migrates /winner and redirects transition /loser', async () =>
     false
   );
   assert.equal(bot.sentMessages.length, 5);
-  assert.equal(bot.sentMessages[0].options.message_thread_id, '7');
-  assert.equal(bot.sentMessages[2].options.message_thread_id, '7');
+  assert.equal(bot.sentMessages[0].options.message_thread_id, undefined);
+  assert.equal(bot.sentMessages[2].options.message_thread_id, undefined);
   assert.equal(bot.sentMessages[4].options.message_thread_id, '7');
 
   runtime.stop();

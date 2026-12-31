@@ -322,7 +322,9 @@ function createAddtoteamCommand() {
       }
 
       if (outcome.code === 'EMPTY_BENCH') {
-        return createTextResult(ADDTOTEAM_MESSAGES.emptyBench);
+        return createTextResult(ADDTOTEAM_MESSAGES.emptyBench, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.code === 'INVALID_SELECTION') {
@@ -362,7 +364,9 @@ function createAddtoteamCommand() {
         );
       }
 
-      return createRichTextResult(buildSuccessSegments(outcome));
+      return createRichTextResult(buildSuccessSegments(outcome), [], {
+        replaceSource: true,
+      });
     },
   });
 }

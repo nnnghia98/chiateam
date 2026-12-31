@@ -150,3 +150,61 @@ test('independent /vote handles invalid, empty, and repository failures', async 
   assert.equal(loadResult.result.messages[0].text, VOTE_MESSAGES.loadError);
   assert.equal(saveResult.result.messages[0].text, VOTE_MESSAGES.saveError);
 });
+
+test('direct /vote without Jev expectedActiveVoteId still uses per-voter guarded patch so concurrent votes survive', async () => {
+  const sharedVote = createVote();
+  const guards = [];
+  let releaseFirst;
+  const firstReadReady = new Promise(resolve => {
+    releaseFirst = resolve;
+  });
+  let loadCount = 0;
+
+  const router = createCommandRouter({
+    registry: createCommandRegistry([createVoteCommand()]),
+    stateRepository: createStateRepository({
+      async load() {
+        loadCount += 1;
+        const snapshot = structuredClone({ activeVote: sharedVote });
+        if (loadCount === 1) {
+          await firstReadReady;
+        } else {
+          releaseFirst();
+        }
+        return snapshot;
+      },
+      async save(changes, options) {
+        guards.push(options);
+        assert.equal(options?.expectedActiveVoteId, 'poll-1');
+        assert.ok(options?.vote?.key);
+        sharedVote.votes[options.vote.key] = options.vote.value;
+        sharedVote.totalVoters = Object.values(sharedVote.votes).filter(
+          v => (v.options?.[0] ?? 0) > 0
+        ).length;
+        return { activeVote: structuredClone(sharedVote) };
+      },
+    }),
+  });
+
+  await Promise.all([
+    router.run(
+      createContext(['1'], {
+        platform: 'zalo',
+        externalId: 'z-1',
+        displayName: 'Alice',
+      })
+    ),
+    router.run(
+      createContext(['1'], {
+        platform: 'zalo',
+        externalId: 'z-2',
+        displayName: 'Bob',
+      })
+    ),
+  ]);
+
+  assert.equal(guards.length, 2);
+  assert.equal(sharedVote.votes['zalo:z-1'].name, 'Alice');
+  assert.equal(sharedVote.votes['zalo:z-2'].name, 'Bob');
+  assert.equal(sharedVote.totalVoters, 3);
+});

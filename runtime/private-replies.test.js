@@ -98,7 +98,7 @@ test('private /bench and /team replies stay with each sender while group routing
     message_thread_id: 30,
   });
   assert.equal(sent[2].chatId, '-100999');
-  assert.equal(sent[2].options.message_thread_id, '7');
+  assert.equal(sent[2].options.message_thread_id, '30');
 });
 
 test('private buttons and text input keep the same chat and admin permissions', async t => {

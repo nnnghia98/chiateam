@@ -79,6 +79,88 @@ function createReviewSession(now) {
   };
 }
 
+function sameIdentityValue(left, right) {
+  return left != null && right != null && String(left) === String(right);
+}
+
+const STABLE_IDENTITY_FIELDS = Object.freeze([
+  'playerId',
+  'userId',
+  'zaloUserId',
+  'memberId',
+]);
+
+function hasConflictingStableIdentity(previous, next) {
+  if (!previous || !next) return false;
+  return STABLE_IDENTITY_FIELDS.some(
+    field =>
+      previous[field] != null &&
+      next[field] != null &&
+      String(previous[field]) !== String(next[field])
+  );
+}
+
+function hasStablePlayerIdentityMatch(previous, next) {
+  if (!previous || !next || hasConflictingStableIdentity(previous, next)) {
+    return false;
+  }
+  return (
+    sameIdentityValue(previous.key, next.key) ||
+    STABLE_IDENTITY_FIELDS.some(field =>
+      sameIdentityValue(previous[field], next[field])
+    )
+  );
+}
+
+function allocateUniquePlayerKey(preferredKey, usedKeys) {
+  let key = preferredKey;
+  while (!key || usedKeys.has(key)) {
+    key = createShortId('p');
+  }
+  usedKeys.add(key);
+  return key;
+}
+
+function matchPreviousPlayers(freshPlayers, oldPlayers) {
+  const matchedOldIndices = new Array(freshPlayers.length).fill(-1);
+  const usedOldIndices = new Set();
+  const passes = [
+    (entry, player) => hasStablePlayerIdentityMatch(entry, player),
+    (entry, player) =>
+      !hasConflictingStableIdentity(entry, player) &&
+      normalizeText(entry.name) === normalizeText(player.name) &&
+      entry.team === player.team,
+    (entry, player) =>
+      !hasConflictingStableIdentity(entry, player) &&
+      normalizeText(entry.name) === normalizeText(player.name),
+  ];
+
+  for (const matches of passes) {
+    for (let i = 0; i < freshPlayers.length; i += 1) {
+      if (matchedOldIndices[i] !== -1) continue;
+      const player = freshPlayers[i];
+      const oldIndex = oldPlayers.findIndex(
+        (entry, entryIndex) =>
+          !usedOldIndices.has(entryIndex) && matches(entry, player)
+      );
+      if (oldIndex !== -1) {
+        matchedOldIndices[i] = oldIndex;
+        usedOldIndices.add(oldIndex);
+      }
+    }
+  }
+
+  return matchedOldIndices;
+}
+
+function isCompletedForStorage(storage) {
+  return isCompletedPaymentRoster(
+    storage?.paymentSession?.active === false
+      ? { ...storage, paymentSession: null }
+      : storage
+  );
+}
+
 function previousPaymentPrefix(storage) {
   return (
     getExistingPaymentCodePrefix(
@@ -396,16 +478,28 @@ function createPaymentSessionService({
       }
 
       const oldPlayers = Array.isArray(latest.players) ? latest.players : [];
-      const players = fresh.players.map(player => {
-        const previous = oldPlayers.find(
-          entry => normalizeText(entry.name) === normalizeText(player.name)
-        );
-        if (!previous) return player;
+      const matchedOldIndices = matchPreviousPlayers(fresh.players, oldPlayers);
+      const usedKeys = new Set();
+      const players = fresh.players.map((player, index) => {
+        const matchIndex = matchedOldIndices[index];
+        if (matchIndex === -1) {
+          return {
+            ...player,
+            key: allocateUniquePlayerKey(player.key, usedKeys),
+          };
+        }
 
+        const previous = oldPlayers[matchIndex];
+        const key = allocateUniquePlayerKey(
+          previous.key && !usedKeys.has(previous.key)
+            ? previous.key
+            : player.key,
+          usedKeys
+        );
         const paidAmount = Number(previous.paidAmount) || 0;
         return {
           ...player,
-          key: previous.key,
+          key,
           number:
             player.number == null ? (previous.number ?? null) : player.number,
           paidAmount,
@@ -422,7 +516,10 @@ function createPaymentSessionService({
 
       const coded = assignPaymentCodes(
         players,
-        latest.players,
+        oldPlayers.map(entry => ({
+          key: entry.key,
+          paymentCode: entry.paymentCode,
+        })),
         fresh.paymentCodePrefix,
         latest.nextPaymentSlot
       );
@@ -464,7 +561,10 @@ function createPaymentSessionService({
         };
       }
 
-      if (!current && isCompletedPaymentRoster(storage)) {
+      if (
+        (!current || current.active === false) &&
+        isCompletedForStorage({ ...storage, paymentSession: current })
+      ) {
         return {
           session: current,
           result: { ok: false, code: 'SESSION_COMPLETED' },
@@ -551,112 +651,162 @@ function createPaymentSessionService({
     const zaloUsers = await loadZaloUsers();
     const receivedAtMs = Date.parse(receivedAt || '') || now().getTime();
 
-    const saved = await updatePaymentSession((current, storage) => {
-      const session = current || createReviewSession(now);
-      if (Array.isArray(session.players) && session.players.length > 0) {
-        session.players = enrichPlayerRows(session.players, dbPlayers, {
-          zaloUsers,
-          activeVote: storage?.activeVote,
-        });
-      }
-      const processed = Array.isArray(session.processed)
-        ? session.processed
-        : [];
-      const duplicate = processed.some(entry => {
-        const entryEvent =
-          entry.eventId ??
-          (entry.fingerprint?.startsWith('event:')
-            ? entry.fingerprint.slice('event:'.length)
-            : null);
-        const entryContent =
-          entry.contentFingerprint ??
-          (entry.fingerprint?.startsWith('hash:')
-            ? entry.fingerprint.slice('hash:'.length)
-            : null);
-        const sameEvent =
-          resolvedEventId != null &&
-          entryEvent != null &&
-          entryEvent === resolvedEventId;
-        const sameContent =
-          entryContent === contentFingerprint &&
-          Math.abs(Number(entry.receivedAtMs) - receivedAtMs) <
-            DUPLICATE_WINDOW_MS;
-        return sameEvent || sameContent;
-      });
+    if (typeof paymentRepository?.ensureTables === 'function') {
+      await paymentRepository.ensureTables();
+    }
 
-      if (duplicate) {
-        return { session, result: { duplicate: true } };
-      }
-
-      const hasPlayers =
-        session.active !== false &&
-        Array.isArray(session.players) &&
-        session.players.length > 0;
-      const matching = hasPlayers
-        ? matchPaymentToPlayer(session, parsed)
-        : { status: 'review', reason: 'NO_ACTIVE_SESSION' };
-      let player = null;
-      let review = null;
-
-      if (matching.status === 'matched') {
-        player = {
-          ...matching.player,
-        };
-        const before = player.paidAmount;
-        const updated = {
-          ...player,
-          paidAmount: before + parsed.amount,
-          status:
-            before + parsed.amount >= player.expectedAmount
-              ? 'paid'
-              : 'partial',
-          paidAt: receivedAt || now().toISOString(),
-          note: parsed.memo || null,
-        };
-        if (updated.paidAmount > updated.expectedAmount) {
-          updated.note = `${parsed.memo} (thừa ${(
-            updated.paidAmount - updated.expectedAmount
-          ).toLocaleString('vi-VN')} VND)`;
+    const saved = await updatePaymentSession(
+      async (current, storage, transaction) => {
+        const session = current || createReviewSession(now);
+        if (Array.isArray(session.players) && session.players.length > 0) {
+          session.players = enrichPlayerRows(session.players, dbPlayers, {
+            zaloUsers,
+            activeVote: storage?.activeVote,
+          });
         }
-        session.players = session.players.map(entry =>
-          entry.key === player.key ? updated : entry
-        );
-        player = updated;
-      } else {
-        review = addReview(session, {
-          amount: parsed.amount,
-          memo: parsed.memo,
-          receivedAt,
-          reason: matching.reason,
+        const processed = Array.isArray(session.processed)
+          ? session.processed
+          : [];
+        const matchedProcessedEntry = processed.find(entry => {
+          const entryEvent =
+            entry.eventId ??
+            (entry.fingerprint?.startsWith('event:')
+              ? entry.fingerprint.slice('event:'.length)
+              : null);
+          const entryContent =
+            entry.contentFingerprint ??
+            (entry.fingerprint?.startsWith('hash:')
+              ? entry.fingerprint.slice('hash:'.length)
+              : null);
+          const sameEvent =
+            resolvedEventId != null &&
+            entryEvent != null &&
+            entryEvent === resolvedEventId;
+          const sameContent =
+            entryContent === contentFingerprint &&
+            Math.abs(Number(entry.receivedAtMs) - receivedAtMs) <
+              DUPLICATE_WINDOW_MS;
+          return sameEvent || sameContent;
         });
-      }
 
-      session.processed = [
-        ...processed.slice(-(MAX_PROCESSED - 1)),
-        {
-          fingerprint: eventFingerprint || contentFingerprint,
-          contentFingerprint,
-          eventId: resolvedEventId || null,
-          amount: parsed.amount,
-          memo: parsed.memo,
-          receivedAtMs,
-          at: now().toISOString(),
-        },
-      ];
-      session.updatedAt = now().toISOString();
+        if (typeof paymentRepository?.claimTransferEvent === 'function') {
+          const claim = await paymentRepository.claimTransferEvent(
+            {
+              eventId: resolvedEventId,
+              contentFingerprint,
+              receivedAtMs,
+              duplicateWindowMs: DUPLICATE_WINDOW_MS,
+              amount: parsed.amount,
+              memo: parsed.memo,
+            },
+            { client: transaction?.client }
+          );
+          if (claim?.duplicate) {
+            return { session, result: { duplicate: true } };
+          }
+        }
 
-      return {
-        session,
-        result: {
-          duplicate: false,
-          matched: Boolean(player),
-          review: Boolean(review),
-          player,
-          reviewEntry: review,
+        if (matchedProcessedEntry) {
+          const matchedEventId =
+            matchedProcessedEntry.eventId ??
+            (matchedProcessedEntry.fingerprint?.startsWith('event:')
+              ? matchedProcessedEntry.fingerprint.slice('event:'.length)
+              : null);
+          if (
+            resolvedEventId != null &&
+            resolvedEventId !== matchedEventId &&
+            typeof paymentRepository?.claimTransferEvent !== 'function'
+          ) {
+            const nextProcessed = [
+              ...processed,
+              {
+                fingerprint: eventFingerprint || contentFingerprint,
+                eventId: resolvedEventId,
+                contentFingerprint,
+                receivedAtMs:
+                  Number(matchedProcessedEntry.receivedAtMs) || receivedAtMs,
+                amount: parsed.amount,
+                memo: parsed.memo,
+              },
+            ].slice(-MAX_PROCESSED);
+            return {
+              session: { ...session, processed: nextProcessed },
+              result: { duplicate: true },
+            };
+          }
+          return { session, result: { duplicate: true } };
+        }
+
+        const hasPlayers =
+          session.active !== false &&
+          Array.isArray(session.players) &&
+          session.players.length > 0;
+        const matching = hasPlayers
+          ? matchPaymentToPlayer(session, parsed)
+          : { status: 'review', reason: 'NO_ACTIVE_SESSION' };
+        let player = null;
+        let review = null;
+
+        if (matching.status === 'matched') {
+          player = {
+            ...matching.player,
+          };
+          const before = player.paidAmount;
+          const updated = {
+            ...player,
+            paidAmount: before + parsed.amount,
+            status:
+              before + parsed.amount >= player.expectedAmount
+                ? 'paid'
+                : 'partial',
+            paidAt: receivedAt || now().toISOString(),
+            note: parsed.memo || null,
+          };
+          if (updated.paidAmount > updated.expectedAmount) {
+            updated.note = `${parsed.memo} (thừa ${(
+              updated.paidAmount - updated.expectedAmount
+            ).toLocaleString('vi-VN')} VND)`;
+          }
+          session.players = session.players.map(entry =>
+            entry.key === player.key ? updated : entry
+          );
+          player = updated;
+        } else {
+          review = addReview(session, {
+            amount: parsed.amount,
+            memo: parsed.memo,
+            receivedAt,
+            reason: matching.reason,
+          });
+        }
+
+        session.processed = [
+          ...processed.slice(-(MAX_PROCESSED - 1)),
+          {
+            fingerprint: eventFingerprint || contentFingerprint,
+            contentFingerprint,
+            eventId: resolvedEventId || null,
+            amount: parsed.amount,
+            memo: parsed.memo,
+            receivedAtMs,
+            at: now().toISOString(),
+          },
+        ];
+        session.updatedAt = now().toISOString();
+
+        return {
           session,
-        },
-      };
-    });
+          result: {
+            duplicate: false,
+            matched: Boolean(player),
+            review: Boolean(review),
+            player,
+            reviewEntry: review,
+            session,
+          },
+        };
+      }
+    );
 
     const result = saved.result || {};
     if (result.duplicate) {

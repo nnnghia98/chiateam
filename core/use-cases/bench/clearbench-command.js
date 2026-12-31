@@ -238,7 +238,9 @@ function createClearbenchCommand() {
       }
 
       if (outcome.code === 'EMPTY_BENCH') {
-        return createTextResult(CLEARBENCH_MESSAGES.empty);
+        return createTextResult(CLEARBENCH_MESSAGES.empty, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.code === 'INVALID_SELECTION') {
@@ -261,7 +263,9 @@ function createClearbenchCommand() {
       }
 
       if (outcome.code === 'ALL_CLEARED') {
-        return createTextResult(CLEARBENCH_MESSAGES.clearAllSuccess);
+        return createTextResult(CLEARBENCH_MESSAGES.clearAllSuccess, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.removedNames.length === 1) {
@@ -269,14 +273,18 @@ function createClearbenchCommand() {
           CLEARBENCH_MESSAGES.singleSuccess.replace(
             '{name}',
             outcome.removedNames[0]
-          )
+          ),
+          [],
+          { replaceSource: true }
         );
       }
 
       return createTextResult(
         CLEARBENCH_MESSAGES.success
           .replace('{count}', outcome.removedNames.length)
-          .replace('{names}', outcome.removedNames.join('\n'))
+          .replace('{names}', outcome.removedNames.join('\n')),
+        [],
+        { replaceSource: true }
       );
     },
   });

@@ -42,7 +42,10 @@ const paymentActions = Object.freeze([
   }),
 ]);
 const createAnnouncementResult = text =>
-  createTextResult(text, paymentActions, { channel: 'announcement' });
+  createTextResult(text, paymentActions, {
+    channel: 'announcement',
+    replaceSource: true,
+  });
 function createDetailedFeeRows(breakdown) {
   return feeRowsFromBreakdown(breakdown, 'amount');
 }

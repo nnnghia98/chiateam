@@ -124,12 +124,15 @@ function createClearmanifestsCommand() {
       }
 
       if (outcome.code === 'EMPTY_MANIFESTS') {
-        return createTextResult(CLEARMANIFESTS_MESSAGES.empty);
+        return createTextResult(CLEARMANIFESTS_MESSAGES.empty, [], {
+          replaceSource: true,
+        });
       }
 
       if (outcome.code === 'CLEAR_CANCELLED') {
         return createTextResult(CLEARMANIFESTS_MESSAGES.cancelled, [], {
           dismissSource: true,
+          replaceSource: true,
         });
       }
 
@@ -142,6 +145,7 @@ function createClearmanifestsCommand() {
 
       return createTextResult(CLEARMANIFESTS_MESSAGES.success, [], {
         dismissSource: true,
+        replaceSource: true,
       });
     },
   });

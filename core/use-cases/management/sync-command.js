@@ -301,6 +301,7 @@ function createSyncCommand() {
       if (outcome.code === 'SYNC_CANCELLED') {
         return createTextResult(SYNC_MESSAGES.cancelled, [], {
           dismissSource: true,
+          replaceSource: true,
         });
       }
 
@@ -328,6 +329,7 @@ function createSyncCommand() {
 
       return createRichTextResult(buildSyncSegments(outcome.result), [], {
         channel: 'announcement',
+        replaceSource: true,
         dismissSource: outcome.fromConfirmation === true,
       });
     },

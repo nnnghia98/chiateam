@@ -19,6 +19,33 @@ const {
 } = require('../../core/use-cases/management/clearvote-command');
 const { createAddCommand } = require('../../core/use-cases/bench/add-command');
 const {
+  createAddmeCommand,
+} = require('../../core/use-cases/bench/addme-command');
+const {
+  createBenchCommand,
+} = require('../../core/use-cases/bench/bench-command');
+const {
+  createClearbenchCommand,
+} = require('../../core/use-cases/bench/clearbench-command');
+const {
+  createChiateamCommand,
+} = require('../../core/use-cases/teams/chiateam-command');
+const {
+  createTeamCommand,
+} = require('../../core/use-cases/teams/team-command');
+const {
+  createChiatienCommand,
+} = require('../../core/use-cases/management/chiatien-command');
+const {
+  createThanhtoanCommand,
+} = require('../../core/use-cases/management/thanhtoan-command');
+const {
+  createWinnerCommand,
+} = require('../../core/use-cases/management/winner-command');
+const {
+  createMatchCommand,
+} = require('../../core/use-cases/matches/match-command');
+const {
   createTaovoteCommand,
 } = require('../../core/use-cases/management/taovote-command');
 const {
@@ -2655,7 +2682,7 @@ test('Telegram private clearpoll cancel edits in place', async () => {
   runtime.stop();
 });
 
-test('Telegram group clearpoll keeps the confirmation result separate', async () => {
+test('Telegram group clearpoll replaces its confirmation card in place', async () => {
   const { runtime, bot } = createFlowRuntime();
   const menu = {
     chat: { id: -456, type: 'supergroup' },
@@ -2678,8 +2705,12 @@ test('Telegram group clearpoll keeps the confirmation result separate', async ()
     from,
     message: menu,
   });
-  assert.equal(bot.editedMessages.length, 1);
-  assert.match(bot.sentMessages[0].text, /Đã đóng và xóa vote/);
+  assert.equal(bot.editedMessages.length, 2);
+  assert.match(bot.editedMessages[1].text, /Đã đóng và xóa vote/);
+  assert.deepEqual(bot.editedMessages[1].options.reply_markup, {
+    inline_keyboard: [],
+  });
+  assert.deepEqual(bot.sentMessages, []);
 
   runtime.stop();
 });
@@ -3922,4 +3953,889 @@ test('Telegram deletes tapped confirmation cards when dismissSource is set', asy
     { chatId: -100999, messageId: 101 },
     { chatId: -100999, messageId: 102 },
   ]);
+});
+
+test('Telegram group button with replaceSource edits in place across threads while plain denials stay separate', async () => {
+  const bot = new MockTelegramBot();
+  const router = {
+    run: async context => {
+      if (context.command === 'sync' && context.args[0] === 'confirm') {
+        return {
+          handled: true,
+          result: createTextResult('✅ Đã đồng bộ bench.', [], {
+            channel: 'source',
+            replaceSource: true,
+          }),
+        };
+      }
+      return {
+        handled: true,
+        result: createTextResult('⛔ Chỉ admin mới có quyền.'),
+      };
+    },
+  };
+  const adapter = createTelegramAdapter({
+    bot,
+    router,
+    channelConfig: createTelegramChannelConfig({
+      CHAT_ID: '-100999',
+      DEFAULT_THREAD_ID: '77',
+    }),
+  });
+  const groupChat = { id: -100999, type: 'supergroup' };
+
+  await adapter.handleAction({
+    id: 'cb-replace',
+    data: 'core:cmd:sync confirm',
+    from: createEvent().from,
+    message: { chat: groupChat, message_id: 201, message_thread_id: 12 },
+  });
+  await adapter.handleAction({
+    id: 'cb-denied',
+    data: 'core:cmd:sync denied',
+    from: createEvent().from,
+    message: { chat: groupChat, message_id: 202, message_thread_id: 12 },
+  });
+
+  assert.deepEqual(
+    bot.editedMessages.map(message => ({
+      text: message.text,
+      chatId: message.options.chat_id,
+      messageId: message.options.message_id,
+      keyboard: message.options.reply_markup.inline_keyboard,
+    })),
+    [
+      {
+        text: '✅ Đã đồng bộ bench.',
+        chatId: '-100999',
+        messageId: 201,
+        keyboard: [],
+      },
+    ]
+  );
+  assert.deepEqual(
+    bot.sentMessages.map(message => ({
+      text: message.text,
+      chatId: message.chatId,
+      threadId: message.options.message_thread_id,
+    })),
+    [
+      {
+        text: '⛔ Chỉ admin mới có quyền.',
+        chatId: '-100999',
+        threadId: '12',
+      },
+    ]
+  );
+});
+
+test('Telegram zalosay menu chooser replaces tapped card in place while confirm posts a new message', async () => {
+  const bot = new MockTelegramBot();
+  const router = {
+    run: async context => {
+      if (context.command === 'zalosay' && context.args.length === 0) {
+        return {
+          handled: true,
+          result: createTextResult('Chọn loại nội dung Zalo:', [
+            { id: 'zalo_text', label: 'Text', command: '/zalosay --text' },
+            { id: 'zalo_image', label: 'Image', command: '/zalosay --image' },
+          ]),
+        };
+      }
+      return {
+        handled: true,
+        result: createTextResult('Đã gửi thông báo Zalo.'),
+      };
+    },
+  };
+  const adapter = createTelegramAdapter({ bot, router });
+  const from = createEvent().from;
+
+  await adapter.handleAction({
+    id: 'zalo-private',
+    data: 'core:cmd:zalosay',
+    from,
+    message: { chat: { id: 123, type: 'private' }, message_id: 301 },
+  });
+  await adapter.handleAction({
+    id: 'zalo-group',
+    data: 'core:cmd:zalosay',
+    from,
+    message: {
+      chat: { id: -456, type: 'supergroup' },
+      message_id: 302,
+      message_thread_id: 10,
+    },
+  });
+  await adapter.handleAction({
+    id: 'zalo-confirm',
+    data: 'core:cmd:zalosay confirm 11111111-1111-4111-8111-111111111111',
+    from,
+    message: { chat: { id: 123, type: 'private' }, message_id: 303 },
+  });
+
+  assert.deepEqual(
+    bot.editedMessages.map(message => ({
+      text: message.text,
+      chatId: message.options.chat_id,
+      messageId: message.options.message_id,
+      labels: message.options.reply_markup.inline_keyboard
+        .flat()
+        .map(button => button.text),
+    })),
+    [
+      {
+        text: 'Chọn loại nội dung Zalo:',
+        chatId: '123',
+        messageId: 301,
+        labels: ['Text', 'Image'],
+      },
+      {
+        text: 'Chọn loại nội dung Zalo:',
+        chatId: '-456',
+        messageId: 302,
+        labels: ['Text', 'Image'],
+      },
+    ]
+  );
+  assert.deepEqual(
+    bot.sentMessages.map(message => message.text),
+    ['Đã gửi thông báo Zalo.']
+  );
+});
+
+test('Telegram group Xem bench and menu chain actions replace tapped messages in place', async () => {
+  const bot = new MockTelegramBot();
+  const store = {
+    bench: [
+      ['1', { name: 'Minh' }],
+      ['2', { name: 'Nam' }],
+    ],
+    teamA: [['1', { name: 'Minh' }]],
+    teamB: [['2', { name: 'Nam' }]],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    teamThua: null,
+  };
+  const runtime = startBotRuntime({
+    bot,
+    stateRepository: {
+      load: async () => structuredClone(store),
+      save: async changes => {
+        Object.assign(store, changes);
+        return store;
+      },
+    },
+    permissionPolicy: createTelegramPermissionPolicy({
+      env: { BOT_OWNER_ID: '123' },
+    }),
+    definitions: [
+      createBenchCommand(),
+      createClearbenchCommand(),
+      createTeamCommand(),
+      createWinnerCommand(),
+    ],
+    telegramChannelConfig: {
+      chatId: '-100999',
+      threads: { default: '77', announcement: '88' },
+    },
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: true }),
+    },
+  });
+
+  const groupChat = { id: -100999, type: 'supergroup' };
+  const admin = createEvent().from;
+  const nonAdmin = { id: 999, first_name: 'Guest' };
+
+  await runtime.adapter.handleAction({
+    id: 'bench-view',
+    data: 'core:cmd:bench',
+    from: nonAdmin,
+    message: { chat: groupChat, message_id: 401, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'team-view',
+    data: 'core:cmd:team',
+    from: nonAdmin,
+    message: { chat: groupChat, message_id: 402, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'clearbench-denied',
+    data: 'core:cmd:clearbench',
+    from: nonAdmin,
+    message: { chat: groupChat, message_id: 403, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'clearbench-pick',
+    data: 'core:cmd:clearbench',
+    from: admin,
+    message: { chat: groupChat, message_id: 404, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'clearbench-remove',
+    data: 'core:cmd:clearbench 1',
+    from: admin,
+    message: { chat: groupChat, message_id: 404, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'winner-pick',
+    data: 'core:cmd:winner',
+    from: admin,
+    message: { chat: groupChat, message_id: 405, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'winner-save',
+    data: 'core:cmd:winner HOME',
+    from: admin,
+    message: { chat: groupChat, message_id: 405, message_thread_id: 12 },
+  });
+
+  assert.deepEqual(
+    bot.editedMessages.map(message => message.options.message_id),
+    [401, 402, 404, 404, 405, 405]
+  );
+  assert.match(bot.editedMessages[0].text, /Minh/);
+  assert.match(bot.editedMessages[1].text, /HOME/);
+  assert.match(bot.editedMessages[3].text, /Đã xóa Minh/);
+  assert.match(bot.editedMessages[5].text, /Đã chọn team thắng: \*HOME\*/);
+  assert.equal(bot.sentMessages.length, 1);
+  assert.match(bot.sentMessages[0].text, /Chỉ admin/);
+  assert.equal(bot.sentMessages[0].options.message_thread_id, '12');
+
+  runtime.stop();
+});
+
+function createStubPlayerRepository(overrides = {}) {
+  return {
+    registerActor: async () => null,
+    registerGuest: async () => null,
+    deleteByNumber: async () => false,
+    findByActor: async () => null,
+    findByNumber: async () => null,
+    list: async () => [],
+    ...overrides,
+  };
+}
+
+function createStubMatchRepository(getMatch, overrides = {}) {
+  return {
+    findByDate: async () => getMatch(),
+    findWithPlayers: async () => getMatch(),
+    save: async () => getMatch(),
+    updateScore: async () => getMatch(),
+    applyResult: async () => ({ unchanged: false, winners: 1, losers: 1 }),
+    syncPlayerLinks: async () => ({
+      linked: 0,
+      alreadyLinked: 2,
+      unmatched: 0,
+      ambiguous: 0,
+      total: 2,
+      winnerSide: null,
+    }),
+    deleteByDate: async () => true,
+    list: async () => [],
+    containsPlayer: async () => false,
+    addPlayerStat: async () => getMatch(),
+    setMvp: async () => getMatch(),
+    ...overrides,
+  };
+}
+
+test('Telegram group broadcast chain actions preserve broadcasts while replacing tapped cards across distinct threads', async () => {
+  const bot = new MockTelegramBot();
+  const store = {
+    bench: [
+      ['1', { name: 'Minh', userId: 1 }],
+      ['2', { name: 'Nam', userId: 2 }],
+    ],
+    teamA: [],
+    teamB: [],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    manifest: [],
+    tiensan: 300000,
+    tiennuoc: 60000,
+    teamThua: 'AWAY',
+  };
+  let syncWithResult = false;
+  const matchRecord = {
+    id: 1,
+    match_date: '2026-08-06',
+    san: 'Sân A',
+    tiensan: 300000,
+    home_score: 2,
+    away_score: 1,
+    winner_side: null,
+    homePlayers: [{ playerId: 101, number: 10, label: 'Minh - 10' }],
+    awayPlayers: [{ playerId: 102, number: 11, label: 'Nam - 11' }],
+    extraPlayers: [],
+  };
+  const runtime = startBotRuntime({
+    bot,
+    stateRepository: {
+      load: async () => structuredClone(store),
+      save: async changes => {
+        Object.assign(store, changes);
+        return store;
+      },
+    },
+    permissionPolicy: createTelegramPermissionPolicy({
+      env: { BOT_OWNER_ID: '123' },
+    }),
+    definitions: [
+      createAddmeCommand(),
+      createChiateamCommand({ random: () => 0 }),
+      createChiatienCommand(),
+      createMatchCommand({
+        now: () => new Date('2026-08-06T12:00:00.000Z'),
+        playerRepository: createStubPlayerRepository(),
+        summaryGenerator: { generate: async () => null },
+        matchRepository: createStubMatchRepository(() => matchRecord, {
+          syncPlayerLinks: async () =>
+            syncWithResult
+              ? {
+                  linked: 1,
+                  alreadyLinked: 1,
+                  unmatched: 0,
+                  ambiguous: 0,
+                  total: 2,
+                  winnerSide: 'HOME',
+                }
+              : {
+                  linked: 0,
+                  alreadyLinked: 2,
+                  unmatched: 0,
+                  ambiguous: 0,
+                  total: 2,
+                  winnerSide: null,
+                },
+        }),
+      }),
+    ],
+    telegramChannelConfig: {
+      chatId: '-100999',
+      threads: {
+        default: '77',
+        main: '80',
+        announcement: '88',
+        statistics: '90',
+      },
+    },
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: true }),
+    },
+  });
+
+  const groupChat = { id: -100999, type: 'supergroup' };
+  const admin = createEvent().from;
+
+  // 1. /addme from source thread 12 -> broadcasts to main (80) and replaces card 501.
+  await runtime.adapter.handleAction({
+    id: 'bench-addme',
+    data: 'core:cmd:addme',
+    from: admin,
+    message: { chat: groupChat, message_id: 501, message_thread_id: 12 },
+  });
+  assert.equal(bot.sentMessages.length, 1);
+  assert.equal(bot.sentMessages[0].options.message_thread_id, '80');
+  assert.match(bot.sentMessages[0].text, /lên bench/);
+  assert.equal(bot.editedMessages.length, 1);
+  assert.equal(bot.editedMessages[0].options.message_id, 501);
+  assert.deepEqual(bot.editedMessages[0].options.reply_markup, {
+    inline_keyboard: [],
+  });
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // 2. /chiateam 2 from source thread 12 -> broadcasts to announcement (88) and replaces card 502.
+  await runtime.adapter.handleAction({
+    id: 'team-split',
+    data: 'core:cmd:chiateam 2',
+    from: admin,
+    message: { chat: groupChat, message_id: 502, message_thread_id: 12 },
+  });
+  assert.equal(bot.sentMessages.length, 2);
+  assert.equal(bot.sentMessages[1].options.message_thread_id, '88');
+  assert.match(bot.sentMessages[1].text, /Chia team/);
+  assert.equal(bot.editedMessages.length, 2);
+  assert.equal(bot.editedMessages[1].options.message_id, 502);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // 3. /chiatien from source thread 12 -> broadcasts with payment buttons to announcement (88)
+  //    and replaces card 503 with the fee preview + payment buttons.
+  await runtime.adapter.handleAction({
+    id: 'venue-split',
+    data: 'core:cmd:chiatien',
+    from: admin,
+    message: { chat: groupChat, message_id: 503, message_thread_id: 12 },
+  });
+  assert.equal(bot.sentMessages.length, 3);
+  assert.equal(bot.sentMessages[2].options.message_thread_id, '88');
+  assert.match(bot.sentMessages[2].text, /Xem trước chia tiền/);
+  assert.equal(
+    bot.sentMessages[2].options.reply_markup.inline_keyboard.flat().length,
+    2
+  );
+  assert.equal(bot.editedMessages.length, 3);
+  assert.equal(bot.editedMessages[2].options.message_id, 503);
+  assert.equal(
+    bot.editedMessages[2].options.reply_markup.inline_keyboard.flat().length,
+    2
+  );
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // 4. /match sync without result sync -> stays on source thread and edits card 504 in place (no send).
+  await runtime.adapter.handleAction({
+    id: 'match-sync-source',
+    data: 'core:cmd:match sync 06/08/2026',
+    from: admin,
+    message: { chat: groupChat, message_id: 504, message_thread_id: 12 },
+  });
+  assert.equal(bot.sentMessages.length, 3);
+  assert.equal(bot.editedMessages.length, 4);
+  assert.equal(bot.editedMessages[3].options.message_id, 504);
+  assert.match(bot.editedMessages[3].text, /đã liên kết/);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // 5. /match sync with result sync -> broadcasts to statistics (90) and replaces card 505.
+  syncWithResult = true;
+  await runtime.adapter.handleAction({
+    id: 'match-sync-stats',
+    data: 'core:cmd:match sync 06/08/2026',
+    from: admin,
+    message: { chat: groupChat, message_id: 505, message_thread_id: 12 },
+  });
+  assert.equal(bot.sentMessages.length, 4);
+  assert.equal(bot.sentMessages[3].options.message_thread_id, '90');
+  assert.match(bot.sentMessages[3].text, /Đã đồng bộ 1 cầu thủ/);
+  assert.equal(bot.editedMessages.length, 5);
+  assert.equal(bot.editedMessages[4].options.message_id, 505);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // 6. /match winner HOME -> broadcasts to statistics (90) and replaces card 506 (never deleted).
+  await runtime.adapter.handleAction({
+    id: 'match-winner-home',
+    data: 'core:cmd:match winner HOME 06/08/2026',
+    from: admin,
+    message: { chat: groupChat, message_id: 506, message_thread_id: 12 },
+  });
+  assert.equal(bot.sentMessages.length, 5);
+  assert.equal(bot.sentMessages[4].options.message_thread_id, '90');
+  assert.match(bot.sentMessages[4].text, /HOME thắng, AWAY thua/);
+  assert.equal(bot.editedMessages.length, 6);
+  assert.equal(bot.editedMessages[5].options.message_id, 506);
+  assert.match(bot.editedMessages[5].text, /HOME thắng, AWAY thua/);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // 7. Same-thread broadcast (/chiatien tapped inside announcement thread 88) -> edits once, 0 sends.
+  await runtime.adapter.handleAction({
+    id: 'venue-split-same-thread',
+    data: 'core:cmd:chiatien',
+    from: admin,
+    message: { chat: groupChat, message_id: 507, message_thread_id: 88 },
+  });
+  assert.equal(bot.sentMessages.length, 5);
+  assert.equal(bot.editedMessages.length, 7);
+  assert.equal(bot.editedMessages[6].options.message_id, 507);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  runtime.stop();
+});
+
+test('Telegram shared-menu errors keep inline keyboards intact for retry across match and thanhtoan', async () => {
+  const bot = new MockTelegramBot();
+  const paymentSession = {
+    sessionId: 'abcdef12',
+    version: 1,
+    active: true,
+    players: [
+      {
+        key: 'p1',
+        name: 'Minh',
+        team: 'HOME',
+        amount: 100000,
+        paidAmount: 0,
+        paid: false,
+      },
+    ],
+    reviews: [],
+    processed: [],
+  };
+  const store = {
+    tiensan: 200000,
+    tiennuoc: 0,
+    teamThua: null,
+    teamA: [['1', { name: 'Minh' }]],
+    teamB: [['2', { name: 'Nam' }]],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    paymentSession,
+    completedPaymentMarker: null,
+  };
+  let matchRecord = {
+    id: 1,
+    match_date: '2026-08-06',
+    san: 'Sân A',
+    tiensan: 200000,
+    home_score: 2,
+    away_score: 1,
+    winner_side: null,
+    homePlayers: [{ playerId: 101, number: 10, label: 'Minh - 10' }],
+    awayPlayers: [{ playerId: 102, number: 11, label: 'Nam - 11' }],
+    extraPlayers: [],
+  };
+  const runtime = startBotRuntime({
+    bot,
+    stateRepository: {
+      load: async () => structuredClone(store),
+      save: async changes => {
+        Object.assign(store, changes);
+        return store;
+      },
+    },
+    permissionPolicy: createTelegramPermissionPolicy({
+      env: { BOT_OWNER_ID: '123' },
+    }),
+    definitions: [
+      createMatchCommand({
+        now: () => new Date('2026-08-06T12:00:00.000Z'),
+        playerRepository: createStubPlayerRepository(),
+        summaryGenerator: { generate: async () => null },
+        matchRepository: createStubMatchRepository(() => matchRecord),
+      }),
+      createThanhtoanCommand({
+        paymentClient: {
+          getSession: async () => structuredClone(store.paymentSession),
+          mark: async (sessionId, key, paid) => {
+            if (sessionId !== store.paymentSession.sessionId) {
+              return { ok: false, error: 'STALE_SESSION' };
+            }
+            if (key !== 'p1') {
+              return { ok: false, error: 'PLAYER_NOT_FOUND' };
+            }
+            store.paymentSession.players[0].paid = paid;
+            store.paymentSession.players[0].paidAmount = paid ? 100000 : 0;
+            return { ok: true, session: structuredClone(store.paymentSession) };
+          },
+          dismiss: async () => ({ ok: false, error: 'REVIEW_NOT_FOUND' }),
+          complete: async () => ({
+            ok: false,
+            error: 'UNPAID_PLAYERS_REMAINING',
+            data: { unpaidCount: 1 },
+          }),
+        },
+      }),
+    ],
+    telegramChannelConfig: {
+      chatId: '-100999',
+      threads: {
+        default: '77',
+        main: '80',
+        announcement: '88',
+        statistics: '90',
+      },
+    },
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: true }),
+    },
+  });
+
+  const groupChat = { id: -100999, type: 'supergroup' };
+  const admin = createEvent().from;
+
+  // Match score conflict (AWAY when score is 2-1) and draw errors keep winner menu 601 intact.
+  await runtime.adapter.handleAction({
+    id: 'match-conflict',
+    data: 'core:cmd:match winner AWAY 06/08/2026',
+    from: admin,
+    message: { chat: groupChat, message_id: 601, message_thread_id: 12 },
+  });
+  matchRecord = { ...matchRecord, home_score: 2, away_score: 2 };
+  await runtime.adapter.handleAction({
+    id: 'match-draw',
+    data: 'core:cmd:match winner HOME 06/08/2026',
+    from: admin,
+    message: { chat: groupChat, message_id: 601, message_thread_id: 12 },
+  });
+  assert.equal(bot.editedMessages.length, 0);
+  assert.equal(bot.deletedMessages.length, 0);
+  assert.equal(bot.sentMessages.length, 2);
+  assert.match(bot.sentMessages[0].text, /tỷ số đã lưu/i);
+  assert.match(bot.sentMessages[1].text, /hòa/);
+
+  // Retrying on the same retained menu 601 once score is fixed succeeds and replaces card 601.
+  matchRecord = { ...matchRecord, home_score: 2, away_score: 1 };
+  await runtime.adapter.handleAction({
+    id: 'match-retry-ok',
+    data: 'core:cmd:match winner HOME 06/08/2026',
+    from: admin,
+    message: { chat: groupChat, message_id: 601, message_thread_id: 12 },
+  });
+  assert.equal(bot.editedMessages.length, 1);
+  assert.equal(bot.editedMessages[0].options.message_id, 601);
+  assert.equal(bot.sentMessages.length, 3);
+  assert.equal(bot.sentMessages[2].options.message_thread_id, '90');
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // Payment menu errors (stale session, missing player, missing review, unpaid done) keep payment card 602 intact.
+  await runtime.adapter.handleAction({
+    id: 'pay-stale-session',
+    data: 'core:cmd:thanhtoan --reviews deadbeef 1',
+    from: admin,
+    message: { chat: groupChat, message_id: 602, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'pay-missing-player',
+    data: 'core:cmd:thanhtoan --mark abcdef12 p999 paid',
+    from: admin,
+    message: { chat: groupChat, message_id: 602, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'pay-missing-review',
+    data: 'core:cmd:thanhtoan --dismiss abcdef12 r999',
+    from: admin,
+    message: { chat: groupChat, message_id: 602, message_thread_id: 12 },
+  });
+  await runtime.adapter.handleAction({
+    id: 'pay-unpaid-done',
+    data: 'core:cmd:thanhtoan done abcdef12',
+    from: admin,
+    message: { chat: groupChat, message_id: 602, message_thread_id: 12 },
+  });
+  assert.equal(bot.editedMessages.length, 1);
+  assert.equal(bot.deletedMessages.length, 0);
+  assert.equal(bot.sentMessages.length, 7);
+
+  // Valid retry on retained card 602 edits card 602 in place with updated checklist keyboard.
+  await runtime.adapter.handleAction({
+    id: 'pay-valid-retry',
+    data: 'core:cmd:thanhtoan --mark abcdef12 p1 paid',
+    from: admin,
+    message: { chat: groupChat, message_id: 602, message_thread_id: 12 },
+  });
+  assert.equal(bot.editedMessages.length, 2);
+  assert.equal(bot.editedMessages[1].options.message_id, 602);
+  assert.ok(
+    bot.editedMessages[1].options.reply_markup.inline_keyboard.flat().length > 0
+  );
+  assert.equal(bot.deletedMessages.length, 0);
+
+  runtime.stop();
+});
+
+test('Telegram never mirrors channel private replaceSource messages onto a group card', async () => {
+  const bot = new MockTelegramBot();
+  const adapter = createTelegramAdapter({
+    bot,
+    router: {
+      run: async () => ({
+        handled: true,
+        result: createTextResult('Secret DM payload', [], {
+          channel: 'private',
+          replaceSource: true,
+        }),
+      }),
+    },
+  });
+
+  await adapter.handleAction({
+    id: 'private-leak-guard',
+    data: 'core:cmd:bench',
+    from: createEvent().from,
+    message: {
+      chat: { id: -100999, type: 'supergroup' },
+      message_id: 701,
+      message_thread_id: 12,
+    },
+  });
+
+  assert.equal(bot.editedMessages.length, 0);
+  assert.equal(bot.deletedMessages.length, 0);
+  assert.equal(bot.sentMessages.length, 1);
+  assert.equal(bot.sentMessages[0].chatId, '123');
+});
+
+test('unified TELEGRAM_CHANNEL_ROUTING keeps source callbacks in source thread and mirrors only same-chat broadcasts', async () => {
+  const bot = new MockTelegramBot();
+  const store = {
+    bench: [
+      ['1', { name: 'Minh', userId: 1 }],
+      ['2', { name: 'Nam', userId: 2 }],
+    ],
+    teamA: [],
+    teamB: [],
+    team3A: [],
+    team3B: [],
+    team3C: [],
+    manifest: [],
+  };
+  const runtime = startBotRuntime({
+    bot,
+    stateRepository: {
+      load: async () => structuredClone(store),
+      save: async changes => {
+        Object.assign(store, changes);
+        return store;
+      },
+    },
+    permissionPolicy: createTelegramPermissionPolicy({
+      env: { BOT_OWNER_ID: '123' },
+    }),
+    definitions: [
+      createHubCommand(),
+      createBenchCommand(),
+      createClearbenchCommand(),
+      createChiateamCommand({ random: () => 0 }),
+    ],
+    telegramChannelConfig: createTelegramChannelConfig({
+      TELEGRAM_CHANNEL_ROUTING: JSON.stringify({
+        default: { chatId: '-100999', threadId: '77' },
+        channels: [{ chatId: '-100999', threadId: '88' }],
+        routes: { announcement: '-100999/88' },
+      }),
+    }),
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: true }),
+    },
+  });
+
+  const groupChat = { id: -100999, type: 'supergroup' };
+  const admin = createEvent().from;
+  const nonAdmin = { id: 999, first_name: 'Guest' };
+
+  // /bench callback from thread 12 under non-null unified default (77) -> 1 edit, 0 sends, 0 deletes.
+  await runtime.adapter.handleAction({
+    id: 'unified-bench',
+    data: 'core:cmd:bench',
+    from: nonAdmin,
+    message: { chat: groupChat, message_id: 801, message_thread_id: 12 },
+  });
+  assert.equal(bot.editedMessages.length, 1);
+  assert.equal(bot.editedMessages[0].options.message_id, 801);
+  assert.match(bot.editedMessages[0].text, /Minh/);
+  assert.equal(bot.sentMessages.length, 0);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // Unflagged source menu callback (/hub bench) also edits source in place instead of jumping to default (77).
+  await runtime.adapter.handleAction({
+    id: 'unified-hub',
+    data: 'core:cmd:hub bench',
+    from: admin,
+    message: { chat: groupChat, message_id: 802, message_thread_id: 12 },
+  });
+  assert.equal(bot.editedMessages.length, 2);
+  assert.equal(bot.editedMessages[1].options.message_id, 802);
+  assert.equal(bot.sentMessages.length, 0);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // Unflagged source denial stays in source thread 12 (does not jump to default thread 77) and keeps card intact.
+  await runtime.adapter.handleAction({
+    id: 'unified-denied',
+    data: 'core:cmd:clearbench',
+    from: nonAdmin,
+    message: { chat: groupChat, message_id: 803, message_thread_id: 12 },
+  });
+  assert.equal(bot.editedMessages.length, 2);
+  assert.equal(bot.sentMessages.length, 1);
+  assert.equal(bot.sentMessages[0].chatId, '-100999');
+  assert.equal(bot.sentMessages[0].options.message_thread_id, '12');
+  assert.match(bot.sentMessages[0].text, /Chỉ admin/);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  // Same-chat broadcast (/chiateam 2 -> announcement -100999/88) sends to 88 and replaces source card 804.
+  await runtime.adapter.handleAction({
+    id: 'unified-same-chat-broadcast',
+    data: 'core:cmd:chiateam 2',
+    from: admin,
+    message: { chat: groupChat, message_id: 804, message_thread_id: 12 },
+  });
+  assert.equal(bot.sentMessages.length, 2);
+  assert.equal(bot.sentMessages[1].chatId, '-100999');
+  assert.equal(bot.sentMessages[1].options.message_thread_id, '88');
+  assert.equal(bot.editedMessages.length, 3);
+  assert.equal(bot.editedMessages[2].options.message_id, 804);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  runtime.stop();
+});
+
+test('unified TELEGRAM_CHANNEL_ROUTING does not mirror cross-chat broadcasts onto the source chat card', async () => {
+  const bot = new MockTelegramBot();
+  const matchRecord = {
+    id: 1,
+    match_date: '2026-08-06',
+    san: 'Sân A',
+    tiensan: 300000,
+    home_score: 2,
+    away_score: 1,
+    winner_side: null,
+    homePlayers: [{ playerId: 101, number: 10, label: 'Minh - 10' }],
+    awayPlayers: [{ playerId: 102, number: 11, label: 'Nam - 11' }],
+    extraPlayers: [],
+  };
+  const runtime = startBotRuntime({
+    bot,
+    stateRepository: {
+      load: async () => ({}),
+      save: async changes => changes,
+    },
+    permissionPolicy: createTelegramPermissionPolicy({
+      env: { BOT_OWNER_ID: '123' },
+    }),
+    definitions: [
+      createMatchCommand({
+        now: () => new Date('2026-08-06T12:00:00.000Z'),
+        playerRepository: createStubPlayerRepository(),
+        summaryGenerator: { generate: async () => null },
+        matchRepository: createStubMatchRepository(() => matchRecord),
+      }),
+    ],
+    telegramChannelConfig: createTelegramChannelConfig({
+      TELEGRAM_CHANNEL_ROUTING: JSON.stringify({
+        default: { chatId: '-100999', threadId: '77' },
+        channels: [{ chatId: '-100888', threadId: '90' }],
+        routes: { statistics: '-100888/90' },
+      }),
+    }),
+    commandGate: {
+      check: async () => ({ available: true, commandsEnabled: true }),
+    },
+  });
+
+  const admin = createEvent().from;
+
+  // Triggered from group -100999/12 while statistics targets another chat -100888/90.
+  await runtime.adapter.handleAction({
+    id: 'cross-chat-group',
+    data: 'core:cmd:match winner HOME 06/08/2026',
+    from: admin,
+    message: {
+      chat: { id: -100999, type: 'supergroup' },
+      message_id: 901,
+      message_thread_id: 12,
+    },
+  });
+  // Triggered from private DM 123 while statistics targets another chat -100888/90.
+  await runtime.adapter.handleAction({
+    id: 'cross-chat-private',
+    data: 'core:cmd:match winner HOME 06/08/2026',
+    from: admin,
+    message: {
+      chat: { id: 123, type: 'private' },
+      message_id: 902,
+    },
+  });
+
+  assert.equal(bot.sentMessages.length, 2);
+  assert.equal(bot.sentMessages[0].chatId, '-100888');
+  assert.equal(bot.sentMessages[0].options.message_thread_id, '90');
+  assert.equal(bot.sentMessages[1].chatId, '-100888');
+  assert.equal(bot.sentMessages[1].options.message_thread_id, '90');
+  assert.equal(bot.editedMessages.length, 0);
+  assert.equal(bot.deletedMessages.length, 0);
+
+  runtime.stop();
 });

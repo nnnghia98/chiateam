@@ -16,6 +16,7 @@ function createHarness({
   notifier: customNotifier,
   zaloNotifier: customZaloNotifier,
   paymentRepository = null,
+  now: customNow = null,
 } = {}) {
   let session = null;
   const pings = [];
@@ -105,7 +106,7 @@ function createHarness({
     notifier,
     zaloNotifier,
     paymentRepository,
-    now: () => new Date('2026-08-06T12:00:00.000Z'),
+    now: customNow || (() => new Date('2026-08-06T12:00:00.000Z')),
   });
 
   return {
@@ -1547,4 +1548,348 @@ test('new session prefixes exclude the previous session prefix', () => {
   for (let index = 0; index < 30; index += 1) {
     assert.notEqual(createPaymentCodePrefix(['7K4']), '7K4');
   }
+});
+
+function createInMemoryTransferLedger() {
+  const eventsById = new Map();
+  const rows = [];
+  let ensureCalls = 0;
+
+  return {
+    get ensureCalls() {
+      return ensureCalls;
+    },
+    async ensureTables() {
+      ensureCalls += 1;
+    },
+    async archiveCompletedSession(archive) {
+      return { id: 1, ...archive };
+    },
+    async claimTransferEvent({
+      eventId = null,
+      contentFingerprint,
+      receivedAtMs,
+      duplicateWindowMs,
+      amount,
+      memo,
+    }) {
+      if (eventId != null && eventsById.has(eventId)) {
+        return { claimed: false, duplicate: true };
+      }
+      const inWindow = rows.some(
+        row =>
+          row.contentFingerprint === contentFingerprint &&
+          Math.abs(row.receivedAtMs - receivedAtMs) < duplicateWindowMs
+      );
+      if (inWindow) {
+        return { claimed: false, duplicate: true };
+      }
+      const entry = { eventId, contentFingerprint, receivedAtMs, amount, memo };
+      if (eventId != null) eventsById.set(eventId, entry);
+      rows.push(entry);
+      return { claimed: true, duplicate: false, id: rows.length };
+    },
+  };
+}
+
+test('durable transfer ledger deduplicates across completion, reset, and MAX_PROCESSED', async () => {
+  const ledger = createInMemoryTransferLedger();
+  const harness = createHarness({ paymentRepository: ledger });
+  const started = await harness.service.startSession();
+  const alice = started.session.players.find(player => player.name === 'Alice');
+  const bob = started.session.players.find(player => player.name === 'Bob');
+
+  const first = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM Alice 1', amount: 310000, rawText: 'first-alice' },
+    { eventId: 'evt-durable-1', receivedAt: '2026-08-06T12:00:00.000Z' }
+  );
+  assert.equal(first.matched, true);
+  assert.equal(ledger.ensureCalls, 1);
+
+  await harness.service.markPlayerPaid(
+    started.session.sessionId,
+    bob.key,
+    true
+  );
+  const completed = await harness.service.completeSession({
+    sessionId: started.session.sessionId,
+  });
+  assert.equal(completed.ok, true);
+
+  // Replay after session completion.
+  await harness.service.startSession();
+  const afterComplete = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM Alice 1', amount: 310000, rawText: 'first-alice' },
+    { eventId: 'evt-durable-1', receivedAt: '2026-08-06T12:00:00.000Z' }
+  );
+  assert.equal(afterComplete.duplicate, true);
+  assert.equal(
+    harness.getSession().players.find(player => player.name === 'Alice')
+      .paidAmount,
+    0
+  );
+
+  // Replay after reset (session cleared).
+  harness.setSession(null);
+  await harness.service.startSession();
+  const afterReset = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM Alice 1', amount: 310000, rawText: 'first-alice' },
+    { eventId: 'evt-durable-1', receivedAt: '2026-08-06T13:00:00.000Z' }
+  );
+  assert.equal(afterReset.duplicate, true);
+
+  // Replay after > MAX_PROCESSED (200) unrelated events.
+  for (let i = 0; i < 205; i += 1) {
+    await harness.service.recordTransfer(
+      { memo: `CHIATEAM other ${i}`, amount: 1000, rawText: `other-${i}` },
+      { eventId: `evt-other-${i}`, receivedAt: '2026-08-06T14:00:00.000Z' }
+    );
+  }
+  const afterOverflow = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM Alice 1', amount: 310000, rawText: 'first-alice' },
+    { eventId: 'evt-durable-1', receivedAt: '2026-08-06T15:00:00.000Z' }
+  );
+  assert.equal(afterOverflow.duplicate, true);
+  assert.equal(
+    harness.getSession().players.find(player => player.name === 'Alice')
+      .paidAmount,
+    0
+  );
+  assert.ok(alice.key);
+});
+
+test('refresh keeps duplicate-name players distinct with separate keys and balances', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 200000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['1', { name: 'Minh' }]],
+      teamB: [['2', { name: 'Minh' }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+  });
+
+  const first = await harness.service.startSession();
+  const [homeMinh, awayMinh] = first.session.players;
+  assert.notEqual(homeMinh.key, awayMinh.key);
+  assert.notEqual(homeMinh.paymentCode, awayMinh.paymentCode);
+
+  await harness.service.markPlayerPaid(
+    first.session.sessionId,
+    homeMinh.key,
+    true
+  );
+
+  const refreshed = await harness.service.startSession({
+    sessionId: first.session.sessionId,
+  });
+  assert.equal(refreshed.ok, true);
+  assert.equal(refreshed.session.players.length, 2);
+
+  const [rFirst, rSecond] = refreshed.session.players;
+  assert.notEqual(rFirst.key, rSecond.key);
+  assert.notEqual(rFirst.paymentCode, rSecond.paymentCode);
+
+  const paidEntries = refreshed.session.players.filter(
+    player => player.status === 'paid'
+  );
+  const unpaidEntries = refreshed.session.players.filter(
+    player => player.status === 'unpaid'
+  );
+  assert.equal(paidEntries.length, 1);
+  assert.equal(unpaidEntries.length, 1);
+  assert.equal(paidEntries[0].key, homeMinh.key);
+  assert.equal(paidEntries[0].paidAmount, paidEntries[0].expectedAmount);
+  assert.equal(unpaidEntries[0].key, awayMinh.key);
+  assert.equal(unpaidEntries[0].paidAmount, 0);
+});
+
+test('ensureSessionForQr activates inactive review-only session and preserves review queue', async () => {
+  const harness = createHarness();
+  const early = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM early payer', amount: 50000, rawText: 'early' },
+    { eventId: 'evt-early' }
+  );
+  assert.equal(early.review, true);
+  assert.equal(harness.getSession().active, false);
+
+  const ensured = await harness.service.ensureSessionForQr();
+  assert.equal(ensured.ok, true);
+  assert.equal(ensured.session.active, true);
+  assert.equal(ensured.session.players.length, 2);
+  assert.equal(ensured.session.review.length, 1);
+  assert.equal(ensured.session.processed.length, 1);
+});
+
+test('ensureSessionForQr blocks completed roster even when an inactive review session exists', async () => {
+  const harness = createHarness();
+  const rosterFingerprint =
+    require('../../core/use-cases/management/payment-session').buildRosterFingerprint(
+      harness.storage
+    );
+  harness.storage.completedPaymentMarker = {
+    sessionId: 'done123',
+    rosterFingerprint,
+    completedAt: '2026-08-06T12:00:00.000Z',
+  };
+  await harness.service.recordTransfer(
+    { memo: 'CHIATEAM late payer', amount: 50000, rawText: 'late' },
+    { eventId: 'evt-late' }
+  );
+  harness.storage.paymentSession = harness.getSession();
+  assert.equal(harness.getSession().active, false);
+
+  const ensured = await harness.service.ensureSessionForQr();
+  assert.deepEqual(ensured, { ok: false, code: 'SESSION_COMPLETED' });
+  assert.equal(harness.getSession().active, false);
+});
+
+test('refresh reserves stable identity matches globally before name fallback so new duplicate names cannot steal balances', async () => {
+  const harness = createHarness({
+    feeState: {
+      tiensan: 200000,
+      tiennuoc: 0,
+      teamThua: null,
+      teamA: [['member-b', { name: 'Minh', memberId: 'member-b' }]],
+      teamB: [['member-c', { name: 'An', memberId: 'member-c' }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
+  });
+
+  const first = await harness.service.startSession();
+  const originalMinhB = first.session.players.find(
+    player => player.memberId === 'member-b'
+  );
+  await harness.service.markPlayerPaid(
+    first.session.sessionId,
+    originalMinhB.key,
+    true
+  );
+
+  // Add a brand-new Minh A BEFORE original Minh B on the same team.
+  harness.storage.teamA = [
+    ['member-a', { name: 'Minh', memberId: 'member-a' }],
+    ['member-b', { name: 'Minh', memberId: 'member-b' }],
+  ];
+
+  const refreshed = await harness.service.startSession({
+    sessionId: first.session.sessionId,
+  });
+  assert.equal(refreshed.ok, true);
+
+  const minhA = refreshed.session.players.find(
+    player => player.memberId === 'member-a'
+  );
+  const minhB = refreshed.session.players.find(
+    player => player.memberId === 'member-b'
+  );
+  assert.ok(minhA);
+  assert.ok(minhB);
+  assert.equal(minhB.key, originalMinhB.key);
+  assert.equal(minhB.paymentCode, originalMinhB.paymentCode);
+  assert.equal(minhB.paidAmount, originalMinhB.expectedAmount);
+  assert.equal(minhA.paidAmount, 0);
+  assert.equal(minhA.status, 'unpaid');
+  assert.notEqual(minhA.key, minhB.key);
+  assert.notEqual(minhA.paymentCode, minhB.paymentCode);
+
+  // If Minh B later leaves and only Minh A remains, Minh A must not inherit Minh B's balance.
+  harness.storage.teamA = [
+    ['member-a', { name: 'Minh', memberId: 'member-a' }],
+  ];
+  const afterLeave = await harness.service.startSession({
+    sessionId: refreshed.session.sessionId,
+  });
+  assert.equal(afterLeave.ok, true);
+  const remainingMinhA = afterLeave.session.players.find(
+    player => player.memberId === 'member-a'
+  );
+  assert.equal(remainingMinhA.paidAmount, 0);
+  assert.equal(remainingMinhA.status, 'unpaid');
+});
+
+test('content-suppressed duplicate event ID is persisted transactionally and stays blocked across session rollover and window expiry', async () => {
+  const claimedEventIds = new Set();
+  const claimedRows = [];
+  let currentTimeMs = Date.parse('2026-08-06T10:00:00.000Z');
+  const paymentRepository = {
+    async ensureTables() {},
+    async findActiveAccount() {
+      return null;
+    },
+    async archiveCompletedSession(archive) {
+      return { id: 1, ...archive };
+    },
+    async claimTransferEvent({
+      eventId,
+      contentFingerprint,
+      receivedAtMs,
+      duplicateWindowMs,
+    }) {
+      const hit = claimedRows.find(
+        row =>
+          row.contentFingerprint === contentFingerprint &&
+          Math.abs(row.receivedAtMs - receivedAtMs) < duplicateWindowMs
+      );
+      if (hit) {
+        if (eventId != null && !claimedEventIds.has(eventId)) {
+          claimedEventIds.add(eventId);
+          claimedRows.push({
+            eventId,
+            contentFingerprint,
+            receivedAtMs: hit.receivedAtMs,
+          });
+        }
+        return { claimed: false, duplicate: true };
+      }
+      if (eventId != null && claimedEventIds.has(eventId)) {
+        return { claimed: false, duplicate: true };
+      }
+      if (eventId != null) claimedEventIds.add(eventId);
+      claimedRows.push({ eventId, contentFingerprint, receivedAtMs });
+      return { claimed: true, duplicate: false };
+    },
+  };
+
+  const harness = createHarness({
+    paymentRepository,
+    now: () => new Date(currentTimeMs),
+  });
+  await harness.service.startSession();
+
+  const first = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM Alice 1', amount: 310000, rawText: 'same-transfer' },
+    { eventId: 'evt-A', receivedAt: '2026-08-06T10:00:00.000Z' }
+  );
+  assert.equal(first.matched, true);
+
+  // New event ID B with identical content within the dedup window.
+  const suppressedB = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM Alice 1', amount: 310000, rawText: 'same-transfer' },
+    { eventId: 'evt-B', receivedAt: '2026-08-06T10:00:30.000Z' }
+  );
+  assert.equal(suppressedB.duplicate, true);
+  assert.equal(claimedEventIds.has('evt-B'), true);
+
+  // Roll over to a brand-new session and advance clock well past the dedup window.
+  harness.setSession(null);
+  await harness.service.startSession();
+  currentTimeMs = Date.parse('2026-08-06T14:00:00.000Z');
+
+  // Replay event ID B with no receivedAt (uses fresh now outside window).
+  const replayedB = await harness.service.recordTransfer(
+    { memo: 'CHIATEAM Alice 1', amount: 310000, rawText: 'same-transfer' },
+    { eventId: 'evt-B' }
+  );
+  assert.equal(replayedB.duplicate, true);
+  assert.equal(
+    harness.getSession().players.find(player => player.name === 'Alice')
+      .paidAmount,
+    0
+  );
 });

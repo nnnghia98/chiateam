@@ -172,14 +172,18 @@ function createVoteCommand() {
 
       activeVote.totalVoters = countComingVoters(activeVote);
 
+      const expectedActiveVoteId =
+        context.expectedActiveVoteId ||
+        (state.activeVote.id == null ? null : String(state.activeVote.id));
+
       return {
         changed: true,
         code: 'VOTE_RECORDED',
         changes: { activeVote },
-        ...(context.expectedActiveVoteId
+        ...(expectedActiveVoteId
           ? {
               guard: {
-                expectedActiveVoteId: context.expectedActiveVoteId,
+                expectedActiveVoteId,
                 vote: { key: voterKey, value: votes[voterKey] },
               },
             }
@@ -207,7 +211,10 @@ function createVoteCommand() {
       }
 
       if (outcome.code === 'NO_ACTIVE_VOTE') {
-        return createDefaultResult(VOTE_MESSAGES.noVote);
+        return createTextResult(VOTE_MESSAGES.noVote, [], {
+          channel: 'source',
+          replaceSource: true,
+        });
       }
 
       if (
@@ -235,7 +242,7 @@ function createVoteCommand() {
           outcome.code === 'VOTE_UNCHANGED'
         ),
         [],
-        { channel: 'source' }
+        { channel: 'source', replaceSource: true }
       );
     },
   });
