@@ -24,8 +24,6 @@ listening. Default port resolution: `API_PORT` → `UI_API_PORT` → `PORT` → 
   database schema.
 - [db/init-database.js](./db/init-database.js) is `yarn init-db`; it ensures
   runtime tables and columns on an existing database.
-- [db/drop-database.js](./db/drop-database.js) is destructive. Use it only on a
-  confirmed development database.
 
 ### Routes
 

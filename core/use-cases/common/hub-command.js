@@ -330,7 +330,7 @@ function createHubReply(category, state, isAdmin) {
   const headings = {
     vote: '🗳️ BÌNH CHỌN',
     bench: '📋 BENCH',
-    team: '⚽ CHIA TEAM',
+    team: '⚽ TEAM',
     venue: '🏟️ SÂN & CHI PHÍ',
     admin: '⚙️ QUẢN TRỊ',
   };

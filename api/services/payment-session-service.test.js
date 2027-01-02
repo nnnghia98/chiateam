@@ -1893,3 +1893,81 @@ test('content-suppressed duplicate event ID is persisted transactionally and sta
     0
   );
 });
+
+function createTwoTeamState(teamA, teamB) {
+  return {
+    tiensan: 200000,
+    tiennuoc: 0,
+    teamThua: null,
+    teamA,
+    teamB,
+    team3A: [],
+    team3B: [],
+    team3C: [],
+  };
+}
+
+const REGISTERED_AN = Object.freeze({
+  id: 7,
+  name: 'An',
+  number: 7,
+  user_id: 1,
+});
+
+for (const [label, nextEntry] of [
+  ['a new guest entry', ['guest:new', { name: 'An', memberId: 'guest:new' }]],
+  ['their own Telegram entry', [1, { name: 'An', userId: 1 }]],
+]) {
+  test(`refresh keeps a registered player's payment when re-added as ${label}`, async () => {
+    const harness = createHarness({
+      players: [REGISTERED_AN],
+      feeState: createTwoTeamState(
+        [['guest:old', { name: 'An', memberId: 'guest:old' }]],
+        [['guest:b', { name: 'Binh', memberId: 'guest:b' }]]
+      ),
+    });
+    const first = await harness.service.startSession();
+    const paid = first.session.players[0];
+    await harness.service.markPlayerPaid(
+      first.session.sessionId,
+      paid.key,
+      true
+    );
+
+    harness.storage.teamA = [nextEntry];
+    const refreshed = await harness.service.startSession();
+    const [an, binh] = refreshed.session.players;
+
+    assert.equal(an.playerId, 7);
+    assert.equal(an.paidAmount, paid.expectedAmount);
+    assert.equal(an.status, 'paid');
+    assert.equal(an.key, paid.key);
+    assert.equal(an.paymentCode, paid.paymentCode);
+    assert.equal(binh.paidAmount, 0);
+  });
+}
+
+test('refresh does not use a player ID shared by same-name entries to move a payment', async () => {
+  const harness = createHarness({
+    players: [REGISTERED_AN],
+    feeState: createTwoTeamState(
+      [['guest:a', { name: 'An', memberId: 'guest:a' }]],
+      [['guest:b', { name: 'An', memberId: 'guest:b' }]]
+    ),
+  });
+  const first = await harness.service.startSession();
+  const paid = first.session.players.find(p => p.memberId === 'guest:b');
+  await harness.service.markPlayerPaid(first.session.sessionId, paid.key, true);
+
+  harness.storage.teamA = [
+    ['guest:c', { name: 'An', memberId: 'guest:c' }],
+    ['guest:b', { name: 'An', memberId: 'guest:b' }],
+  ];
+  harness.storage.teamB = [];
+  const refreshed = await harness.service.startSession();
+  const byMember = id => refreshed.session.players.find(p => p.memberId === id);
+
+  assert.equal(byMember('guest:b').key, paid.key);
+  assert.equal(byMember('guest:b').status, 'paid');
+  assert.equal(byMember('guest:c').paidAmount, 0);
+});

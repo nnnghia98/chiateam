@@ -671,3 +671,282 @@ test('Zalo adapter rejects invalid direct messages', async () => {
   );
   assert.equal(client.sentMessages.length, 0);
 });
+
+test('failed pending QR reply restores input so redelivery stays QR and never votes', async () => {
+  const client = new MockZaloClient();
+  const routed = [];
+  let failOnce = true;
+  const adapter = createZaloAdapter({
+    client,
+    naturalLanguage: null,
+    allowedSlashCommands: [],
+    router: {
+      async run(context) {
+        routed.push({ command: context.command, args: context.args });
+        if (context.command === 'qr' && context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Pick slot', [], {
+              input: { command: 'qr', args: [] },
+            }),
+          };
+        }
+        if (context.command === 'qr' && context.args[0] === '1' && failOnce) {
+          failOnce = false;
+          throw new Error('temporary payment API failure');
+        }
+        return {
+          handled: true,
+          result: createTextResult(`ok:${context.command}:${context.args}`),
+        };
+      },
+    },
+  });
+
+  await adapter.handleUpdate(createUpdate('qr', { messageId: 'm-1' }));
+  const qrReply = createUpdate('1', { messageId: 'm-2' });
+  await assert.rejects(
+    () => adapter.handleUpdate(qrReply),
+    /temporary payment API failure/
+  );
+  assert.equal(await adapter.handleUpdate(qrReply), true);
+  assert.equal(
+    await adapter.handleUpdate(createUpdate('1', { messageId: 'm-3' })),
+    true
+  );
+
+  assert.deepEqual(routed, [
+    { command: 'qr', args: [] },
+    { command: 'qr', args: ['1'] },
+    { command: 'qr', args: ['1'] },
+    { command: 'vote', args: ['1'] },
+  ]);
+});
+
+test('restoring failed pending input does not clobber newer input', async () => {
+  const client = new MockZaloClient();
+  const routed = [];
+  let releaseOlder;
+  const olderGate = new Promise(resolve => {
+    releaseOlder = resolve;
+  });
+  const adapter = createZaloAdapter({
+    client,
+    naturalLanguage: null,
+    allowedSlashCommands: ['rename'],
+    interactionTtlMs: 5_000,
+    now: () => 1_000,
+    router: {
+      async run(context) {
+        routed.push({ command: context.command, args: context.args });
+        if (context.command === 'qr' && context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Pick QR', [], {
+              input: { command: 'qr', args: [] },
+            }),
+          };
+        }
+        if (context.command === 'rename' && context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Enter name', [], {
+              input: { command: 'rename', args: [] },
+            }),
+          };
+        }
+        if (context.command === 'qr' && context.args[0] === '1') {
+          await olderGate;
+          throw new Error('older qr failed');
+        }
+        return { handled: true, result: createTextResult('ok') };
+      },
+    },
+  });
+
+  await adapter.handleUpdate(createUpdate('qr', { messageId: 'a-1' }));
+  const olderAttempt = adapter.handleUpdate(
+    createUpdate('1', { messageId: 'a-2' })
+  );
+  await adapter.handleUpdate(createUpdate('/rename', { messageId: 'a-3' }));
+  releaseOlder();
+  await assert.rejects(() => olderAttempt, /older qr failed/);
+  await adapter.handleUpdate(createUpdate('1', { messageId: 'a-4' }));
+
+  assert.deepEqual(routed.slice(-1), [{ command: 'rename', args: ['1'] }]);
+});
+
+test('restoring failed pending input respects expiry', async () => {
+  const client = new MockZaloClient();
+  const routed = [];
+  let currentTime = 1_000;
+  const adapter = createZaloAdapter({
+    client,
+    naturalLanguage: null,
+    allowedSlashCommands: [],
+    interactionTtlMs: 5_000,
+    now: () => currentTime,
+    router: {
+      async run(context) {
+        routed.push({ command: context.command, args: context.args });
+        if (context.command === 'qr' && context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Pick QR', [], {
+              input: { command: 'qr', args: [] },
+            }),
+          };
+        }
+        if (context.command === 'qr' && context.args[0] === '1') {
+          currentTime += 6_000;
+          throw new Error('expired qr failed');
+        }
+        return { handled: true, result: createTextResult('ok') };
+      },
+    },
+  });
+
+  await adapter.handleUpdate(createUpdate('qr', { messageId: 'e-1' }));
+  await assert.rejects(
+    () => adapter.handleUpdate(createUpdate('1', { messageId: 'e-2' })),
+    /expired qr failed/
+  );
+  await adapter.handleUpdate(createUpdate('1', { messageId: 'e-3' }));
+
+  assert.deepEqual(routed.slice(-1), [{ command: 'vote', args: ['1'] }]);
+});
+
+test('interleaved message before failed QR retry rejects superseded retry without voting or consuming newer prompt', async () => {
+  const client = new MockZaloClient();
+  const routed = [];
+  let failOnce = true;
+  const adapter = createZaloAdapter({
+    client,
+    naturalLanguage: null,
+    allowedSlashCommands: ['rename'],
+    interactionTtlMs: 5_000,
+    now: () => 1_000,
+    router: {
+      async run(context) {
+        routed.push({ command: context.command, args: context.args });
+        if (context.command === 'qr' && context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Pick QR', [], {
+              input: { command: 'qr', args: [] },
+            }),
+          };
+        }
+        if (context.command === 'rename' && context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Enter name', [], {
+              input: { command: 'rename', args: [] },
+            }),
+          };
+        }
+        if (context.command === 'qr' && context.args[0] === '1' && failOnce) {
+          failOnce = false;
+          throw new Error('temporary payment API failure');
+        }
+        return { handled: true, result: createTextResult('ok') };
+      },
+    },
+  });
+
+  // Case 1: Interleaved message consumes the restored QR prompt before retry.
+  await adapter.handleUpdate(createUpdate('qr', { messageId: 'i-1' }));
+  const failedQrReply = createUpdate('1', { messageId: 'i-2' });
+  await assert.rejects(
+    () => adapter.handleUpdate(failedQrReply),
+    /temporary payment API failure/
+  );
+  // Another message consumes the restored QR prompt.
+  assert.equal(
+    await adapter.handleUpdate(createUpdate('2', { messageId: 'i-3' })),
+    true
+  );
+  // Retrying i-2 must be rejected as superseded, NOT routed to vote 1.
+  assert.equal(await adapter.handleUpdate(failedQrReply), false);
+  assert.deepEqual(routed, [
+    { command: 'qr', args: [] },
+    { command: 'qr', args: ['1'] },
+    { command: 'qr', args: ['2'] },
+  ]);
+
+  // Case 2: Interleaved command installs a newer prompt before retry.
+  failOnce = true;
+  await adapter.handleUpdate(createUpdate('qr', { messageId: 'i-4' }));
+  const failedQrReply2 = createUpdate('1', { messageId: 'i-5' });
+  await assert.rejects(
+    () => adapter.handleUpdate(failedQrReply2),
+    /temporary payment API failure/
+  );
+  await adapter.handleUpdate(createUpdate('/rename', { messageId: 'i-6' }));
+  // Retrying i-5 must NOT consume /rename's prompt and must NOT vote.
+  assert.equal(await adapter.handleUpdate(failedQrReply2), false);
+  // Next fresh message still reaches /rename's prompt intact.
+  assert.equal(
+    await adapter.handleUpdate(createUpdate('1', { messageId: 'i-7' })),
+    true
+  );
+  assert.deepEqual(routed.slice(-2), [
+    { command: 'rename', args: [] },
+    { command: 'rename', args: ['1'] },
+  ]);
+});
+
+test('pinned failed QR retry rejects without voting if clock crosses expiry inside takeInput', async () => {
+  const client = new MockZaloClient();
+  const routed = [];
+  const clock = 1_000;
+  let advanceOnRetryCheck = false;
+  let retryReads = 0;
+  const adapter = createZaloAdapter({
+    client,
+    naturalLanguage: null,
+    allowedSlashCommands: [],
+    interactionTtlMs: 5_000,
+    eventTtlMs: 60_000,
+    now: () => {
+      if (advanceOnRetryCheck) {
+        retryReads += 1;
+        // Advance from expiry - 1 on the guard check to expiry inside takeInput.
+        return retryReads <= 2 ? 5_999 : 6_000;
+      }
+      return clock;
+    },
+    router: {
+      async run(context) {
+        routed.push({ command: context.command, args: context.args });
+        if (context.command === 'qr' && context.args.length === 0) {
+          return {
+            handled: true,
+            result: createTextResult('Pick QR', [], {
+              input: { command: 'qr', args: [] },
+            }),
+          };
+        }
+        if (context.command === 'qr' && context.args[0] === '1') {
+          throw new Error('temporary payment API failure');
+        }
+        return { handled: true, result: createTextResult('ok') };
+      },
+    },
+  });
+
+  await adapter.handleUpdate(createUpdate('qr', { messageId: 'c-1' }));
+  const qrReply = createUpdate('1', { messageId: 'c-2' });
+  await assert.rejects(
+    () => adapter.handleUpdate(qrReply),
+    /temporary payment API failure/
+  );
+
+  // Trigger boundary crossing on retry of c-2 via handleEvent directly.
+  advanceOnRetryCheck = true;
+  assert.equal(await adapter.handleEvent(qrReply), false);
+  assert.deepEqual(routed, [
+    { command: 'qr', args: [] },
+    { command: 'qr', args: ['1'] },
+  ]);
+});

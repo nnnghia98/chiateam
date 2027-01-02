@@ -115,20 +115,20 @@ function createResetCommand({ voteController } = {}) {
         return { changed: false, code: 'RESET_CANCELLED' };
       }
 
-      let closeFailed = false;
-
-      if (condition.activeVote) {
-        try {
-          await controller.close(condition.activeVote, context);
-        } catch (error) {
-          closeFailed = true;
-        }
-      }
-
       return {
         changed: true,
-        code: closeFailed ? 'RESET_DONE_CLOSE_FAILED' : 'RESET_DONE',
+        code: 'RESET_DONE',
         changes: cloneResetChanges(),
+        afterSave: async () => {
+          if (!condition.activeVote) return {};
+
+          try {
+            await controller.close(condition.activeVote, context);
+            return {};
+          } catch {
+            return { code: 'RESET_DONE_CLOSE_FAILED' };
+          }
+        },
       };
     },
     reply: async outcome => {

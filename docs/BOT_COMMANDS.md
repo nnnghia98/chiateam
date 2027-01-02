@@ -47,6 +47,13 @@ configured bot admin identity.
 | `/matches`        | -            | player | List recent matches                                                           |
 | `/reset`          | -            | admin  | Reset next-match state                                                        |
 
+`/chiateam` keeps one split at a time: splitting into two teams clears an
+earlier three-team split, and the other way round.
+
+`/reset` and `/clearpoll` save the cleared state first, then close the poll. If
+someone changes the data at the same moment, nothing is cleared, the poll stays
+open and the admin can try again.
+
 `/chiatien` rounds each final player fee up to the next 500 VND. `/thanhtoan`
 and the payment QR flow are documented in
 [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
@@ -69,12 +76,12 @@ error. QR memos use the session slot code, such as `CHIATEAM P7K401 MINH TRAN`.
 Telegram shows seven buttons in four rows. Each opens a hub or asks for
 confirmation; the buttons do not bypass permissions or paused-command checks.
 
-| Row | Buttons                        |
-| --- | ------------------------------ |
-| 1   | 🗳️ Bình chọn, 📋 Bench         |
-| 2   | ⚽ Chia team, 🏟️ Sân & Chi phí |
-| 3   | 🏆 Trận đấu, 👤 Cá nhân        |
-| 4   | ⚙️ Quản trị                    |
+| Row | Buttons                   |
+| --- | ------------------------- |
+| 1   | 🗳️ Bình chọn, 📋 Bench    |
+| 2   | ⚽ Team, 🏟️ Sân & Chi phí |
+| 3   | 🏆 Trận đấu, 👤 Cá nhân   |
+| 4   | ⚙️ Quản trị               |
 
 On Telegram, only `/start` is accepted as a typed slash command; it opens the
 reply keyboard. All other actions are used via the reply keyboard and inline

@@ -739,3 +739,52 @@ test('/thanhtoan qr loads completedPaymentMarker under field-filtering repositor
 
   assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.qrCompleted);
 });
+
+const REVIEW_ONLY_SESSION = Object.freeze({
+  sessionId: 'review1',
+  active: false,
+  players: [],
+  review: [{ id: 'r1', amount: 1000, memo: 'early', status: 'pending' }],
+});
+
+test('/thanhtoan qr works when an early payment left a review-only session', async () => {
+  const state = { ...QR_STATE, paymentSession: REVIEW_ONLY_SESSION };
+  const roster = buildQrRosterFromState(state);
+  const { router, calls } = createHarness({ state, isAdmin: false });
+
+  const picker = await router.run(context(['qr'], '999'));
+  assert.match(
+    picker.result.messages[0].text,
+    new RegExp(THANHTOAN_MESSAGES.qrPicker)
+  );
+
+  const pick = picker.result.messages[0].actions.find(action =>
+    action.command.startsWith(`/thanhtoan qr pick ${roster.fingerprint}`)
+  );
+  const card = await router.run(
+    context(pick.command.split(' ').slice(1), '999')
+  );
+
+  assert.equal(calls.filter(([name]) => name === 'qr').length, 1);
+  assert.equal(card.result.messages[0].text, 'QR caption');
+});
+
+test('/thanhtoan qr still reports a completed roster beside a review-only session', async () => {
+  const { router, calls } = createHarness({
+    isAdmin: false,
+    state: {
+      ...QR_STATE,
+      paymentSession: REVIEW_ONLY_SESSION,
+      completedPaymentMarker: {
+        sessionId: 'abc123',
+        rosterFingerprint: buildRosterFingerprint(QR_STATE),
+        completedAt: '2026-08-06T12:00:00.000Z',
+      },
+    },
+  });
+
+  const routed = await router.run(context(['qr'], '999'));
+
+  assert.equal(routed.result.messages[0].text, THANHTOAN_MESSAGES.qrCompleted);
+  assert.deepEqual(calls, []);
+});

@@ -781,7 +781,16 @@ function createThanhtoanCommand({ paymentClient } = {}) {
 
       try {
         if (request.kind === 'qr-picker' || request.kind === 'qr-player') {
-          if (!state?.paymentSession && isCompletedPaymentRoster(state || {})) {
+          // An early payment leaves an inactive, review-only session. It must
+          // not count as an outdated payment list.
+          const hasActiveSession =
+            state?.paymentSession != null &&
+            state.paymentSession.active !== false;
+
+          if (
+            !hasActiveSession &&
+            isCompletedPaymentRoster({ ...state, paymentSession: null })
+          ) {
             return {
               changed: false,
               code: 'QR_COMPLETED',
@@ -793,7 +802,7 @@ function createThanhtoanCommand({ paymentClient } = {}) {
           if (gate) return { changed: false, code: gate.code, request };
 
           if (
-            state?.paymentSession &&
+            hasActiveSession &&
             !isPaymentSessionCurrent(state.paymentSession, state)
           ) {
             return {

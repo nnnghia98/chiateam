@@ -107,24 +107,21 @@ function createClearvoteCommand({ voteController } = {}) {
         return { changed: false, code: 'CONFIRMATION_REQUIRED' };
       }
 
-      let closed = false;
-      let closeFailed = false;
-
-      try {
-        const result = await controller.close(condition.activeVote, context);
-        closed = result.closed;
-      } catch (error) {
-        closeFailed = true;
-      }
-
       return {
         changed: true,
-        code: closeFailed
-          ? 'VOTE_CLEARED_CLOSE_FAILED'
-          : closed
-            ? 'VOTE_CLOSED_AND_CLEARED'
-            : 'VOTE_CLEARED',
+        code: 'VOTE_CLEARED',
         changes: { activeVote: null },
+        afterSave: async () => {
+          try {
+            const { closed } = await controller.close(
+              condition.activeVote,
+              context
+            );
+            return closed ? { code: 'VOTE_CLOSED_AND_CLEARED' } : {};
+          } catch {
+            return { code: 'VOTE_CLEARED_CLOSE_FAILED' };
+          }
+        },
       };
     },
     reply: async outcome => {

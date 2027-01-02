@@ -2,7 +2,12 @@ const {
   createCommandDefinition,
 } = require('../../contracts/command-definition');
 const { createTextResult } = require('../../contracts/command-result');
-const { normalizeBenchEntries } = require('./bench-member');
+const {
+  createBenchEntryToken,
+  findBenchEntryByToken,
+  isBenchEntryToken,
+  normalizeBenchEntries,
+} = require('./bench-member');
 
 const CLEARBENCH_PAGE_SIZE = 10;
 
@@ -88,11 +93,12 @@ function createSelectionActions(entries, pageIndex) {
     .slice(start, start + CLEARBENCH_PAGE_SIZE)
     .map(entry => {
       const number = entry.index + 1;
+      const token = createBenchEntryToken(entry);
 
       return {
         id: `clearbench_remove_${number}`,
         label: `${number}. ${entry.name}`,
-        command: `/clearbench ${number}`,
+        command: `/clearbench ${token}`,
       };
     });
   const totalPages = Math.ceil(entries.length / CLEARBENCH_PAGE_SIZE);
@@ -167,6 +173,21 @@ function createClearbenchCommand() {
           mode: 'list',
           entries,
           pageIndex: pageNumber - 1,
+        };
+      }
+
+      if (context.args.length === 1 && isBenchEntryToken(context.args[0])) {
+        const matched = findBenchEntryByToken(entries, context.args[0]);
+
+        if (!matched) {
+          return { ok: false, code: 'INVALID_SELECTION' };
+        }
+
+        return {
+          ok: true,
+          mode: 'remove',
+          entries,
+          selectedIndices: [matched.index],
         };
       }
 

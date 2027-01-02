@@ -72,9 +72,6 @@ Before any risky schema or state change:
 3. Test the change on a copy.
 4. Restore the backup if the change causes data loss.
 
-`yarn drop-db` is destructive. Use it only for a confirmed development
-database; never use it as a production setup step.
-
 ## Related guides
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) for process and storage boundaries.

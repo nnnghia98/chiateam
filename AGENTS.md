@@ -35,6 +35,7 @@
 ## Baseline Docs
 
 - Human entry: `README.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOYMENT.md`.
+- Reviews: `docs/reviews/plain-language-code-review.md`.
 - Operations: `docs/DATABASE_SETUP.md`,
   `docs/TROUBLESHOOTING.md`, `docs/RELEASE.md`.
 - Interfaces: `docs/BOT_COMMANDS.md`, `docs/API.md`, `docs/CONFIGURATION.md`,

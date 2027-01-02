@@ -38,7 +38,7 @@ test('reply keyboard maps the four hub rows and keeps Telegram options', () => {
   const expectedActions = [
     ['🗳️ Bình chọn', 'hub', ['vote']],
     ['📋 Bench', 'hub', ['bench']],
-    ['⚽ Chia team', 'hub', ['team']],
+    ['⚽ Team', 'hub', ['team']],
     ['🏟️ Sân & Chi phí', 'hub', ['venue']],
     ['🏆 Trận đấu', 'match', []],
     ['👤 Cá nhân', 'me', []],
@@ -54,7 +54,7 @@ test('reply keyboard maps the four hub rows and keeps Telegram options', () => {
   assert.deepEqual(createReplyKeyboard(), {
     keyboard: [
       [{ text: '🗳️ Bình chọn' }, { text: '📋 Bench' }],
-      [{ text: '⚽ Chia team' }, { text: '🏟️ Sân & Chi phí' }],
+      [{ text: '⚽ Team' }, { text: '🏟️ Sân & Chi phí' }],
       [{ text: '🏆 Trận đấu' }, { text: '👤 Cá nhân' }],
       [{ text: '⚙️ Quản trị' }],
     ],
@@ -81,7 +81,6 @@ test('legacy reply keyboard labels keep opening their old destinations', () => {
     ['🗑️ Xoá khỏi bench', 'clearbench'],
     ['🗑️ Xóa khỏi bench', 'clearbench'],
     ['🎲 Chia team', 'chiateam'],
-    ['⚽ Team', 'team'],
     ['👥➕ Thêm vào team', 'addtoteam'],
     ['🗑️ Xoá khỏi team', 'clearteam'],
     ['🧩 Điều kiện team', 'manifest'],
@@ -105,6 +104,10 @@ test('legacy reply keyboard labels keep opening their old destinations', () => {
   for (const [label, command] of legacy) {
     assert.deepEqual(getReplyKeyboardAction(label), { command, args: [] });
   }
+  assert.deepEqual(getReplyKeyboardAction('⚽ Chia team'), {
+    command: 'hub',
+    args: ['team'],
+  });
 });
 
 test('hub keyboard stays four rows of concise buttons', () => {
@@ -150,11 +153,13 @@ test('keyboard labels route independently of an optional slash-command filter', 
     },
   });
 
-  assert.equal(adapter.toCommandContext(event('⚽ Team')).command, 'team');
+  assert.equal(adapter.toCommandContext(event('⚽ Team')).command, 'hub');
+  assert.deepEqual(adapter.toCommandContext(event('⚽ Team')).args, ['team']);
   assert.equal(adapter.toCommandContext(event('/team 2')), null);
   assert.equal(adapter.toCommandContext(event('/start')).command, 'start');
   await adapter.handleEvent(event('⚽ Team'));
-  assert.equal(contexts[0].command, 'team');
+  assert.equal(contexts[0].command, 'hub');
+  assert.deepEqual(contexts[0].args, ['team']);
 });
 
 test('start attaches keyboard to source chat and topic', async () => {
@@ -265,5 +270,5 @@ test('keyboard label cancels pending input and routes its own command', async ()
   await adapter.handleEvent(event('/editbench'));
   await adapter.handleEvent(event('⚽ Team'));
   await adapter.handleEvent(event('late reply'));
-  assert.deepEqual(commands, ['editbench', 'team']);
+  assert.deepEqual(commands, ['editbench', 'hub']);
 });

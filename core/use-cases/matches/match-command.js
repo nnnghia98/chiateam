@@ -22,13 +22,15 @@ const {
   getThursdayDate,
   parseDisplayDate,
 } = require('./match-date');
-const { buildMatchLineups } = require('./match-lineup');
+const { buildMatchLineups, resolveMatchTeams } = require('./match-lineup');
 
 const MATCH_SAVE_STATE_KEYS = Object.freeze([
   'san',
   'tiensan',
   'teamA',
   'teamB',
+  'team3A',
+  'team3B',
   'team3C',
 ]);
 const MATCH_WRITE_ACTIONS = new Set([
@@ -274,8 +276,8 @@ function parseMatchRequest(args, now = () => new Date()) {
 }
 
 function normalizeSaveState(state) {
-  const teamsValid = ['teamA', 'teamB', 'team3C'].every(key =>
-    Array.isArray(state[key])
+  const teamsValid = ['teamA', 'teamB', 'team3A', 'team3B', 'team3C'].every(
+    key => Array.isArray(state[key])
   );
   const san =
     typeof state.san === 'string'
@@ -297,13 +299,17 @@ function normalizeSaveState(state) {
     tiensan,
     teamA: state.teamA,
     teamB: state.teamB,
+    team3A: state.team3A,
+    team3B: state.team3B,
     team3C: state.team3C,
   };
 }
 
 function hasSaveData(state) {
-  const hasTeams =
-    state.teamA.length + state.teamB.length + state.team3C.length;
+  const teams = resolveMatchTeams(state);
+  const hasTeams = teams
+    ? teams.reduce((total, team) => total + team.length, 0)
+    : 0;
   return hasTeams > 0 && Boolean(state.san || state.tiensan > 0);
 }
 

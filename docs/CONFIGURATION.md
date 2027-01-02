@@ -101,8 +101,7 @@ the API and bot to resume normal operation.
 yarn init-db
 ```
 
-Use `api/db/postgres-schema.sql` once for a fresh database. `yarn drop-db` is
-destructive and only for a confirmed development database. See
+Use `api/db/postgres-schema.sql` once for a fresh database. See
 [DATABASE_SETUP.md](DATABASE_SETUP.md).
 
 ## Internal API authentication

@@ -8,7 +8,7 @@ const REPLY_KEYBOARD_ROWS = Object.freeze([
     Object.freeze(['📋 Bench', 'hub', ['bench']]),
   ]),
   Object.freeze([
-    Object.freeze(['⚽ Chia team', 'hub', ['team']]),
+    Object.freeze(['⚽ Team', 'hub', ['team']]),
     Object.freeze(['🏟️ Sân & Chi phí', 'hub', ['venue']]),
   ]),
   Object.freeze([
@@ -34,7 +34,7 @@ const LEGACY_REPLY_KEYBOARD_ACTIONS = Object.freeze({
   '🗑️ Xoá khỏi bench': action('clearbench'),
   '🗑️ Xóa khỏi bench': action('clearbench'),
   '🎲 Chia team': action('chiateam'),
-  '⚽ Team': action('team'),
+  '⚽ Chia team': action('hub', ['team']),
   '👥➕ Thêm vào team': action('addtoteam'),
   '➕ Thêm vào team': action('addtoteam'),
   '🗑️ Xoá khỏi team': action('clearteam'),
@@ -61,11 +61,11 @@ const LEGACY_REPLY_KEYBOARD_ACTIONS = Object.freeze({
 
 const REPLY_KEYBOARD_ACTIONS = Object.freeze(
   Object.fromEntries([
+    ...Object.entries(LEGACY_REPLY_KEYBOARD_ACTIONS),
     ...REPLY_KEYBOARD_ROWS.flat().map(([label, command, args]) => [
       label,
       action(command, args),
     ]),
-    ...Object.entries(LEGACY_REPLY_KEYBOARD_ACTIONS),
   ])
 );
 
