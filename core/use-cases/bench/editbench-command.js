@@ -3,7 +3,10 @@ const {
 } = require('../../contracts/command-definition');
 const { createTextResult } = require('../../contracts/command-result');
 const {
+  createBenchEntryToken,
+  findBenchEntryByToken,
   getBaseMemberName,
+  isBenchEntryToken,
   isValidMemberName,
   normalizeBenchEntries,
   normalizeName,
@@ -51,11 +54,12 @@ function createSelectionActions(entries, pageIndex) {
     .slice(start, start + EDITBENCH_PAGE_SIZE)
     .map(entry => {
       const number = entry.index + 1;
+      const token = createBenchEntryToken(entry);
 
       return {
         id: `editbench_select_${number}`,
         label: `${number}. ${entry.name}`,
-        command: `/editbench ${number}`,
+        command: `/editbench ${token}`,
       };
     });
   const totalPages = Math.ceil(entries.length / EDITBENCH_PAGE_SIZE);
@@ -81,6 +85,17 @@ function createSelectionActions(entries, pageIndex) {
   return actions;
 }
 
+function hasPlatformIdentity(member) {
+  return Boolean(
+    member &&
+      typeof member === 'object' &&
+      (member.userId != null ||
+        (member.identity?.platform != null &&
+          member.identity?.externalId != null) ||
+        member.zaloUserId != null)
+  );
+}
+
 function renameBenchEntry(entry, newName) {
   const [key, member] = entry;
 
@@ -90,20 +105,20 @@ function renameBenchEntry(entry, newName) {
 
   const renamedMember = { ...member, name: newName };
 
-  if (renamedMember.userId == null && !renamedMember.memberId) {
+  if (!hasPlatformIdentity(renamedMember) && !renamedMember.memberId) {
     renamedMember.memberId = `bench:${String(key)}`;
   }
 
   return [key, renamedMember];
 }
 
-function createNameInputResult(text, selectedNumber, oldName) {
+function createNameInputResult(text, targetToken, oldName) {
   const prompt = EDITBENCH_MESSAGES.namePrompt.replace('{name}', oldName);
 
   return createTextResult([text, prompt].filter(Boolean).join('\n\n'), [], {
     input: {
       command: 'editbench',
-      args: [String(selectedNumber)],
+      args: [String(targetToken)],
     },
   });
 }
@@ -147,19 +162,30 @@ function createEditbenchCommand() {
         };
       }
 
-      const selectedNumber = parsePositiveInteger(context.args[0]);
+      let selectedEntry = null;
 
-      if (selectedNumber == null || selectedNumber > entries.length) {
+      if (isBenchEntryToken(context.args[0])) {
+        selectedEntry = findBenchEntryByToken(entries, context.args[0]);
+      } else {
+        const selectedNumber = parsePositiveInteger(context.args[0]);
+
+        if (selectedNumber != null && selectedNumber <= entries.length) {
+          selectedEntry = entries[selectedNumber - 1];
+        }
+      }
+
+      if (!selectedEntry) {
         return { ok: false, code: 'INVALID_SELECTION' };
       }
 
-      const selectedEntry = entries[selectedNumber - 1];
+      const targetToken = createBenchEntryToken(selectedEntry);
 
       if (context.args.length === 1) {
         return {
           ok: true,
           mode: 'prompt',
-          selectedNumber,
+          targetIndex: selectedEntry.index,
+          targetToken,
           oldName: selectedEntry.name,
         };
       }
@@ -170,7 +196,8 @@ function createEditbenchCommand() {
         return {
           ok: false,
           code: 'INVALID_NAME',
-          selectedNumber,
+          targetIndex: selectedEntry.index,
+          targetToken,
           oldName: selectedEntry.name,
         };
       }
@@ -186,7 +213,8 @@ function createEditbenchCommand() {
         return {
           ok: false,
           code: 'DUPLICATE_NAME',
-          selectedNumber,
+          targetIndex: selectedEntry.index,
+          targetToken,
           oldName: selectedEntry.name,
           newName,
         };
@@ -195,7 +223,8 @@ function createEditbenchCommand() {
       return {
         ok: true,
         mode: 'rename',
-        selectedNumber,
+        targetIndex: selectedEntry.index,
+        targetToken,
         oldName: selectedEntry.name,
         newName,
       };
@@ -223,12 +252,12 @@ function createEditbenchCommand() {
         return {
           changed: false,
           code: 'NAME_REQUESTED',
-          selectedNumber: condition.selectedNumber,
+          targetToken: condition.targetToken,
           oldName: condition.oldName,
         };
       }
 
-      const targetIndex = condition.selectedNumber - 1;
+      const targetIndex = condition.targetIndex;
       const bench = state.bench.map((entry, index) =>
         index === targetIndex
           ? renameBenchEntry(entry, condition.newName)
@@ -239,7 +268,7 @@ function createEditbenchCommand() {
         changed: true,
         code: 'MEMBER_RENAMED',
         changes: { bench },
-        selectedNumber: condition.selectedNumber,
+        targetToken: condition.targetToken,
         oldName: condition.oldName,
         newName: condition.newName,
       };
@@ -271,7 +300,7 @@ function createEditbenchCommand() {
       if (outcome.code === 'INVALID_NAME') {
         return createNameInputResult(
           EDITBENCH_MESSAGES.invalidName,
-          outcome.selectedNumber,
+          outcome.targetToken,
           outcome.oldName
         );
       }
@@ -279,7 +308,7 @@ function createEditbenchCommand() {
       if (outcome.code === 'DUPLICATE_NAME') {
         return createNameInputResult(
           EDITBENCH_MESSAGES.duplicateName.replace('{name}', outcome.newName),
-          outcome.selectedNumber,
+          outcome.targetToken,
           outcome.oldName
         );
       }
@@ -300,11 +329,7 @@ function createEditbenchCommand() {
       }
 
       if (outcome.code === 'NAME_REQUESTED') {
-        return createNameInputResult(
-          '',
-          outcome.selectedNumber,
-          outcome.oldName
-        );
+        return createNameInputResult('', outcome.targetToken, outcome.oldName);
       }
 
       return createTextResult(

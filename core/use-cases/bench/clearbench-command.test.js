@@ -5,6 +5,7 @@ const { createCommandRegistry } = require('../../commands/command-registry');
 const { createCommandRouter } = require('../../commands/command-router');
 const { createPermissionPolicy } = require('../../ports/permission-policy');
 const { createStateRepository } = require('../../ports/state-repository');
+const { createBenchEntryToken } = require('./bench-member');
 const {
   CLEARBENCH_MESSAGES,
   createClearbenchCommand,
@@ -84,8 +85,12 @@ test('independent /clearbench lists paginated remove actions', async () => {
   assert.deepEqual(firstPage.result.messages[0].actions[0], {
     id: 'clearbench_remove_1',
     label: '1. Player 1',
-    command: '/clearbench 1',
+    command: `/clearbench ${createBenchEntryToken(1)}`,
   });
+  assert.ok(
+    `core:cmd:${firstPage.result.messages[0].actions[0].command.slice(1)}`
+      .length <= 64
+  );
   assert.deepEqual(firstPage.result.messages[0].actions.at(-2), {
     id: 'clearbench_page_2',
     label: 'Tiếp ➡️',
@@ -229,4 +234,39 @@ test('independent /clearbench returns the empty state', async () => {
 
   assert.equal(routed.result.messages[0].text, CLEARBENCH_MESSAGES.empty);
   assert.equal(saves.length, 0);
+});
+
+test('independent /clearbench button tokens never delete the wrong member after reorder or removal', async () => {
+  const { router, saves, state } = createClearbenchRouter({
+    bench: [
+      [1, { name: 'Alice', userId: 1 }],
+      [2, { name: 'Bob', userId: 2 }],
+      ['guest:3', { name: 'Carol', memberId: 'guest:3' }],
+    ],
+  });
+
+  const menu = await router.run(createContext());
+  const aliceToken = menu.result.messages[0].actions[0].command.split(' ')[1];
+  const bobToken = menu.result.messages[0].actions[1].command.split(' ')[1];
+
+  // Alice is removed and Carol moves ahead of Bob before stale buttons are pressed.
+  state.bench = [
+    ['guest:3', { name: 'Carol', memberId: 'guest:3' }],
+    [2, { name: 'Bob', userId: 2 }],
+  ];
+
+  const staleAlice = await router.run(createContext([aliceToken]));
+  assert.equal(
+    staleAlice.result.messages[0].text,
+    CLEARBENCH_MESSAGES.invalidSelection
+  );
+  assert.equal(saves.length, 0);
+  assert.equal(state.bench.length, 2);
+
+  // Pressing Bob's original button still removes Bob even though Bob shifted index.
+  const removeBob = await router.run(createContext([bobToken]));
+  assert.equal(removeBob.result.messages[0].text, '✅ Đã xóa Bob khỏi bench.');
+  assert.deepEqual(state.bench, [
+    ['guest:3', { name: 'Carol', memberId: 'guest:3' }],
+  ]);
 });

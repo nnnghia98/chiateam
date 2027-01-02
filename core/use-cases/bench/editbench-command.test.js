@@ -6,6 +6,11 @@ const { createCommandRouter } = require('../../commands/command-router');
 const { createPermissionPolicy } = require('../../ports/permission-policy');
 const { createStateRepository } = require('../../ports/state-repository');
 const {
+  assignBenchEntries,
+  getMemberIdentity,
+} = require('../teams/team-assignment');
+const { createBenchEntryToken } = require('./bench-member');
+const {
   EDITBENCH_MESSAGES,
   createEditbenchCommand,
 } = require('./editbench-command');
@@ -84,8 +89,12 @@ test('independent /editbench lists members with paginated actions', async () => 
   assert.deepEqual(firstPage.result.messages[0].actions[0], {
     id: 'editbench_select_1',
     label: '1. Player 1',
-    command: '/editbench 1',
+    command: `/editbench ${createBenchEntryToken(1)}`,
   });
+  assert.ok(
+    `core:cmd:${firstPage.result.messages[0].actions[0].command.slice(1)}`
+      .length <= 64
+  );
   assert.deepEqual(firstPage.result.messages[0].actions.at(-1), {
     id: 'editbench_page_2',
     label: 'Tiếp >',
@@ -111,7 +120,7 @@ test('independent /editbench requests a follow-up name after selection', async (
   assert.doesNotMatch(routed.result.messages[0].text, /\/editbench/);
   assert.deepEqual(routed.result.messages[0].input, {
     command: 'editbench',
-    args: ['2'],
+    args: [createBenchEntryToken(2)],
   });
   assert.equal(saves.length, 0);
 });
@@ -168,9 +177,13 @@ test('independent /editbench rejects invalid selections, names, and duplicates',
     EDITBENCH_MESSAGES.invalidSelection
   );
   assert.match(invalidName.result.messages[0].text, /Tên mới không hợp lệ/);
-  assert.deepEqual(invalidName.result.messages[0].input.args, ['1']);
+  assert.deepEqual(invalidName.result.messages[0].input.args, [
+    createBenchEntryToken(1),
+  ]);
   assert.match(duplicate.result.messages[0].text, /MINH đã tồn tại/);
-  assert.deepEqual(duplicate.result.messages[0].input.args, ['1']);
+  assert.deepEqual(duplicate.result.messages[0].input.args, [
+    createBenchEntryToken(1),
+  ]);
   assert.equal(saves.length, 0);
 });
 
@@ -220,4 +233,97 @@ test('independent /editbench rejects non-admin actors before loading state', asy
   );
   assert.equal(getLoadCount(), 0);
   assert.equal(saves.length, 0);
+});
+
+test('independent /editbench pins selection and follow-up to stable member token', async () => {
+  const { router, saves, state } = createEditbenchRouter({
+    bench: [
+      [1, { name: 'Alice', userId: 1 }],
+      [2, { name: 'Bob', userId: 2 }],
+      [3, { name: 'Carol', userId: 3 }],
+    ],
+  });
+
+  const menu = await router.run(createContext());
+  const aliceToken = menu.result.messages[0].actions[0].command.split(' ')[1];
+  const bobToken = menu.result.messages[0].actions[1].command.split(' ')[1];
+
+  // Start renaming Bob, then remove Alice and reorder bench before replying.
+  const prompt = await router.run(createContext([bobToken]));
+  const followUpToken = prompt.result.messages[0].input.args[0];
+  assert.equal(followUpToken, bobToken);
+
+  state.bench = [
+    [3, { name: 'Carol', userId: 3 }],
+    [2, { name: 'Bob', userId: 2 }],
+  ];
+
+  // Stale Alice button must fail instead of renaming Carol at index 0.
+  const staleAlice = await router.run(createContext([aliceToken]));
+  assert.equal(
+    staleAlice.result.messages[0].text,
+    EDITBENCH_MESSAGES.invalidSelection
+  );
+
+  // Follow-up reply renames Bob even after Bob shifted index.
+  const renamed = await router.run(createContext([followUpToken, 'Bobby']));
+  assert.equal(renamed.result.messages[0].text, '✅ Đã đổi tên: Bob → Bobby');
+  assert.deepEqual(state.bench, [
+    [3, { name: 'Carol', userId: 3 }],
+    [2, { name: 'Bobby', userId: 2 }],
+  ]);
+
+  // Follow-up for a member who was deleted before reply must be rejected.
+  state.bench = [[3, { name: 'Carol', userId: 3 }]];
+  const staleFollowUp = await router.run(
+    createContext([followUpToken, 'Wrong Target'])
+  );
+  assert.equal(
+    staleFollowUp.result.messages[0].text,
+    EDITBENCH_MESSAGES.invalidSelection
+  );
+  assert.equal(saves.length, 1);
+});
+
+test('independent /editbench preserves Zalo player identity for team deduplication', async () => {
+  const zaloEntry = [
+    'zalo:user-42',
+    {
+      name: 'Minh',
+      identity: { platform: 'zalo', externalId: 'user-42' },
+    },
+  ];
+  const originalIdentity = getMemberIdentity(zaloEntry[1]);
+  assert.equal(originalIdentity, 'zalo:user-42');
+
+  const { router, state } = createEditbenchRouter({
+    bench: [zaloEntry],
+  });
+
+  const renamed = await router.run(createContext(['1', 'Minh Tran']));
+  assert.equal(
+    renamed.result.messages[0].text,
+    '✅ Đã đổi tên: Minh → Minh Tran'
+  );
+
+  const renamedMember = state.bench[0][1];
+  assert.equal(renamedMember.memberId, undefined);
+  assert.deepEqual(renamedMember.identity, {
+    platform: 'zalo',
+    externalId: 'user-42',
+  });
+  assert.equal(getMemberIdentity(renamedMember), originalIdentity);
+
+  // Existing team assignment with pre-rename Zalo entry must deduplicate.
+  const assigned = assignBenchEntries({
+    bench: state.bench,
+    teams: [
+      { key: 'teamA', entries: [['team:zalo:user-42', zaloEntry[1]]] },
+      { key: 'teamB', entries: [] },
+    ],
+    manifests: [],
+    random: () => 0,
+  });
+  assert.equal(assigned[0].entries.length, 1);
+  assert.equal(assigned[1].entries.length, 0);
 });

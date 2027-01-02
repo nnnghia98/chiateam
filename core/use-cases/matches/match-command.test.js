@@ -259,7 +259,9 @@ test('independent /match save loads only current lineup state', async () => {
       tiensan: 500000,
       teamA: [[1, { name: 'Alice', userId: 1 }]],
       teamB: [['guest:1', { name: 'Bob', memberId: 'guest:1' }]],
-      team3C: [[3, { name: 'Old Name', userId: 3 }]],
+      team3A: [],
+      team3B: [],
+      team3C: [],
     },
     players: createPlayers({
       async findByActor(actor) {
@@ -267,14 +269,10 @@ test('independent /match save loads only current lineup state', async () => {
           return { id: 101, name: 'Alice', number: 10, user_id: 1 };
         }
 
-        assert.equal(actor.externalId, '3');
         return null;
       },
       async list() {
-        return [
-          { id: 102, name: 'Bob', number: 11, user_id: 2 },
-          { id: 103, name: 'Old Name', number: 12, user_id: 999 },
-        ];
+        return [{ id: 102, name: 'Bob', number: 11, user_id: 2 }];
       },
     }),
     matches: createMatches({
@@ -295,11 +293,59 @@ test('independent /match save loads only current lineup state', async () => {
       tiensan: 500000,
       homePlayers: [{ playerId: 101, userId: 1, displayName: 'Alice' }],
       awayPlayers: [{ playerId: 102, userId: 2, displayName: 'Bob' }],
-      extraPlayers: [{ playerId: null, userId: 3, displayName: 'Old Name' }],
+      extraPlayers: [],
     },
   ]);
   assert.equal(getSaveCount(), 0);
   assert.equal(routed.result.messages[0].channel, 'announcement');
+  assert.match(routed.result.messages[0].text, /Đã lưu trận đấu/);
+});
+
+test('independent /match save persists 3-team lineups from team3A/B/C even with stale teamA/B', async () => {
+  const drafts = [];
+  const detail = createDetailedMatch({ home_score: null, away_score: null });
+  const { router } = createMatchRouter({
+    state: {
+      san: 'Sân B',
+      tiensan: 600000,
+      teamA: [[99, { name: 'Stale Home', userId: 99 }]],
+      teamB: [[98, { name: 'Stale Away', userId: 98 }]],
+      team3A: [[1, { name: 'Alice', userId: 1 }]],
+      team3B: [[2, { name: 'Bob', userId: 2 }]],
+      team3C: [[3, { name: 'Carol', userId: 3 }]],
+    },
+    players: createPlayers({
+      async findByActor(actor) {
+        const map = {
+          1: { id: 101, name: 'Alice', number: 10, user_id: 1 },
+          2: { id: 102, name: 'Bob', number: 11, user_id: 2 },
+        };
+        return map[actor.externalId] || null;
+      },
+      async list() {
+        return [];
+      },
+    }),
+    matches: createMatches({
+      async save(draft) {
+        drafts.push(draft);
+        return detail;
+      },
+    }),
+  });
+
+  const routed = await router.run(createContext(['save']));
+
+  assert.deepEqual(drafts, [
+    {
+      matchDate: '2026-08-06',
+      san: 'Sân B',
+      tiensan: 600000,
+      homePlayers: [{ playerId: 101, userId: 1, displayName: 'Alice' }],
+      awayPlayers: [{ playerId: 102, userId: 2, displayName: 'Bob' }],
+      extraPlayers: [{ playerId: null, userId: 3, displayName: 'Carol' }],
+    },
+  ]);
   assert.match(routed.result.messages[0].text, /Đã lưu trận đấu/);
 });
 
@@ -632,7 +678,15 @@ test('independent /match deletes by explicit date and handles invalid requests',
 
 test('independent /match validates save data and reports state/API failures', async () => {
   const noData = createMatchRouter({
-    state: { san: null, tiensan: 0, teamA: [], teamB: [], team3C: [] },
+    state: {
+      san: null,
+      tiensan: 0,
+      teamA: [],
+      teamB: [],
+      team3A: [],
+      team3B: [],
+      team3C: [],
+    },
   });
   const loadFailure = createMatchRouter({
     loadError: new Error('storage unavailable'),
@@ -872,6 +926,8 @@ test('historical /match writes target the pinned date, not the current Thursday'
       tiensan: 500000,
       teamA: [['1', { name: 'Alice' }]],
       teamB: [['2', { name: 'Bob' }]],
+      team3A: [],
+      team3B: [],
       team3C: [],
     },
   });

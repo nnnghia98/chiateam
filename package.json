@@ -31,8 +31,7 @@
     "zalo:webhook:test": "node scripts/zalo-webhook.js test",
     "zalo:webhook:delete": "node scripts/zalo-webhook.js delete",
     "init-db": "node api/db/init-database.js",
-    "import:worldcup": "node api/db/import-worldcup-matches.js",
-    "drop-db": "node api/db/drop-database.js"
+    "import:worldcup": "node api/db/import-worldcup-matches.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.21.0",

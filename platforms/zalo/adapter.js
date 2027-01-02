@@ -150,9 +150,43 @@ function createZaloAdapter({
   }
 
   let started = false;
+  let nextPendingInputId = 0;
+  const MAX_FAILED_PENDING_EVENTS = 1000;
   const pendingInputs = new Map();
+  const failedPendingEvents = new Map();
   const processedEvents = new Map();
   const inFlightEvents = new Map();
+
+  function getEventId(message) {
+    const messageId = String(message?.message_id ?? '').trim();
+    return messageId && message?.chat?.id != null
+      ? `${message.chat.id}:${messageId}`
+      : '';
+  }
+
+  function pruneFailedPendingEvents() {
+    const currentTime = now();
+    for (const [eventId, entry] of failedPendingEvents) {
+      if (entry.expiresAt <= currentTime) {
+        failedPendingEvents.delete(eventId);
+      }
+    }
+  }
+
+  function rememberFailedPendingEvent(eventId, entry) {
+    if (!eventId || !entry) return;
+    pruneFailedPendingEvents();
+    failedPendingEvents.delete(eventId);
+    failedPendingEvents.set(eventId, {
+      key: entry.key,
+      promptId: entry.pending.id,
+      expiresAt: Math.max(entry.pending.expiresAt, now() + eventTtlMs),
+    });
+    while (failedPendingEvents.size > MAX_FAILED_PENDING_EVENTS) {
+      const oldestKey = failedPendingEvents.keys().next().value;
+      failedPendingEvents.delete(oldestKey);
+    }
+  }
 
   function createContext(event, parsed) {
     const message = extractZaloMessage(event, { textOnly: false });
@@ -197,7 +231,9 @@ function createZaloAdapter({
   function rememberInput(context, input) {
     if (!input) return;
 
+    nextPendingInputId += 1;
     pendingInputs.set(getInteractionKey(context), {
+      id: nextPendingInputId,
       command: input.command,
       args: input.args,
       expiresAt: now() + interactionTtlMs,
@@ -206,6 +242,16 @@ function createZaloAdapter({
 
   function clearInput(context) {
     pendingInputs.delete(getInteractionKey(context));
+  }
+
+  function restoreInput(entry) {
+    if (
+      entry &&
+      !pendingInputs.has(entry.key) &&
+      entry.pending.expiresAt > now()
+    ) {
+      pendingInputs.set(entry.key, entry.pending);
+    }
   }
 
   function takeInput(event) {
@@ -359,7 +405,24 @@ function createZaloAdapter({
         }
       }
     }
+    const eventId = getEventId(message);
+    pruneFailedPendingEvents();
+    const failedPending = eventId ? failedPendingEvents.get(eventId) : null;
+    if (failedPending) {
+      const activePending = pendingInputs.get(failedPending.key);
+      if (
+        !activePending ||
+        activePending.id !== failedPending.promptId ||
+        activePending.expiresAt <= now()
+      ) {
+        return false;
+      }
+    }
+
     const pending = context || disallowedSlash ? null : takeInput(event);
+    if (failedPending && !pending) {
+      return false;
+    }
     context ||= pending?.context;
     if (!context && privateUserMessage && (choice === '1' || choice === '0')) {
       context = createContext(event, {
@@ -436,33 +499,41 @@ function createZaloAdapter({
       return greeted;
     }
 
-    if (commandGate && !optOut) {
-      const control = await commandGate.check(context);
-      if (!control?.available || !control.commandsEnabled) {
-        await reportControl(context, control);
+    try {
+      if (commandGate && !optOut) {
+        const control = await commandGate.check(context);
+        if (!control?.available || !control.commandsEnabled) {
+          await reportControl(context, control);
+          return true;
+        }
+      }
+
+      if (clarification) {
+        await sendResult(
+          context,
+          createTextResult(clarification, [], { channel: 'source' })
+        );
         return true;
       }
-    }
 
-    if (clarification) {
-      await sendResult(
-        context,
-        createTextResult(clarification, [], { channel: 'source' })
-      );
-      return true;
-    }
+      const routed = await router.run(context);
 
-    const routed = await router.run(context);
-
-    if (!routed.handled) {
-      if (pending) {
-        pendingInputs.set(pending.key, pending.pending);
+      if (!routed.handled) {
+        restoreInput(pending);
+        rememberFailedPendingEvent(eventId, pending);
+        return greeted;
       }
-      return greeted;
-    }
 
-    await sendResult(context, routed.result);
-    return true;
+      await sendResult(context, routed.result);
+      if (eventId) {
+        failedPendingEvents.delete(eventId);
+      }
+      return true;
+    } catch (error) {
+      restoreInput(pending);
+      rememberFailedPendingEvent(eventId, pending);
+      throw error;
+    }
   }
 
   function removeExpiredEvents() {

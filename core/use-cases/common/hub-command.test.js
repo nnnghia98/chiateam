@@ -100,6 +100,7 @@ test('bench, team, and venue hubs summarize their live state', async () => {
   const venue = await router.run(context(['venue']));
 
   assert.match(bench.result.messages[0].text, /Số người trong bench: 2/);
+  assert.match(team.result.messages[0].text, /^⚽ TEAM\n/);
   assert.match(team.result.messages[0].text, /HOME 1 • AWAY 1/);
   assert.match(team.result.messages[0].text, /Manifest chia team: 1/);
   assert.match(venue.result.messages[0].text, /Sân: Sân A/);

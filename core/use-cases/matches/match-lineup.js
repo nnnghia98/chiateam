@@ -64,16 +64,33 @@ async function resolveLineupMember(member, allPlayers, playerRepository) {
   };
 }
 
-async function buildMatchLineups(state, playerRepository) {
-  const teams = [state.teamA, state.teamB, state.team3C];
+function resolveMatchTeams(state) {
+  const keys = ['teamA', 'teamB', 'team3A', 'team3B', 'team3C'];
 
   if (
-    teams.some(
-      team =>
-        !Array.isArray(team) ||
-        team.some(entry => !Array.isArray(entry) || entry.length < 2)
+    !state ||
+    typeof state !== 'object' ||
+    keys.some(
+      key =>
+        !Array.isArray(state[key]) ||
+        state[key].some(entry => !Array.isArray(entry) || entry.length < 2)
     )
   ) {
+    return null;
+  }
+
+  const hasThreeTeam =
+    state.team3A.length + state.team3B.length + state.team3C.length > 0;
+
+  return hasThreeTeam
+    ? [state.team3A, state.team3B, state.team3C]
+    : [state.teamA, state.teamB, []];
+}
+
+async function buildMatchLineups(state, playerRepository) {
+  const teams = resolveMatchTeams(state);
+
+  if (!teams) {
     return null;
   }
 
@@ -102,4 +119,5 @@ module.exports = {
   getMemberActor,
   getTelegramUserId,
   resolveLineupMember,
+  resolveMatchTeams,
 };

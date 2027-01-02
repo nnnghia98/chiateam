@@ -69,12 +69,12 @@ error. QR memos use the session slot code, such as `CHIATEAM P7K401 MINH TRAN`.
 Telegram shows seven buttons in four rows. Each opens a hub or asks for
 confirmation; the buttons do not bypass permissions or paused-command checks.
 
-| Row | Buttons                        |
-| --- | ------------------------------ |
-| 1   | 🗳️ Bình chọn, 📋 Bench         |
-| 2   | ⚽ Chia team, 🏟️ Sân & Chi phí |
-| 3   | 🏆 Trận đấu, 👤 Cá nhân        |
-| 4   | ⚙️ Quản trị                    |
+| Row | Buttons                   |
+| --- | ------------------------- |
+| 1   | 🗳️ Bình chọn, 📋 Bench    |
+| 2   | ⚽ Team, 🏟️ Sân & Chi phí |
+| 3   | 🏆 Trận đấu, 👤 Cá nhân   |
+| 4   | ⚙️ Quản trị               |
 
 On Telegram, only `/start` is accepted as a typed slash command; it opens the
 reply keyboard. All other actions are used via the reply keyboard and inline

@@ -14,6 +14,9 @@ const { createAddCommand } = require('../core/use-cases/bench/add-command');
 const { createAddmeCommand } = require('../core/use-cases/bench/addme-command');
 const { createBenchCommand } = require('../core/use-cases/bench/bench-command');
 const {
+  createBenchEntryToken,
+} = require('../core/use-cases/bench/bench-member');
+const {
   createClearbenchCommand,
 } = require('../core/use-cases/bench/clearbench-command');
 const {
@@ -369,16 +372,17 @@ test('bot runtime completes the /editbench button and follow-up flow', async () 
     true
   );
   assert.equal(typeof actionHandler, 'function');
+  const minhEditCallback = `core:cmd:editbench ${createBenchEntryToken(22)}`;
   assert.equal(
     bot.sentMessages[0].options.reply_markup.inline_keyboard[1][0]
       .callback_data,
-    'core:cmd:editbench 2'
+    minhEditCallback
   );
 
   assert.equal(
     await actionHandler({
       id: 'callback-editbench',
-      data: 'core:cmd:editbench 2',
+      data: minhEditCallback,
       from: { id: 123, first_name: 'Nghia' },
       message: { chat: { id: 456 }, message_id: 99 },
     }),
@@ -439,10 +443,11 @@ test('bot runtime removes one /clearbench action and clears all directly', async
     await runtime.adapter.handleEvent(createEvent('/clearbench')),
     true
   );
+  const minhClearCallback = `core:cmd:clearbench ${createBenchEntryToken(22)}`;
   assert.equal(
     bot.sentMessages[0].options.reply_markup.inline_keyboard[1][0]
       .callback_data,
-    'core:cmd:clearbench 2'
+    minhClearCallback
   );
   assert.equal(
     bot.sentMessages[0].options.reply_markup.inline_keyboard.at(-1)[0]
@@ -453,7 +458,7 @@ test('bot runtime removes one /clearbench action and clears all directly', async
   assert.equal(
     await actionHandler({
       id: 'callback-clearbench-one',
-      data: 'core:cmd:clearbench 2',
+      data: minhClearCallback,
       from: { id: 123, first_name: 'Nghia' },
       message: { chat: { id: 456 }, message_id: 99 },
     }),

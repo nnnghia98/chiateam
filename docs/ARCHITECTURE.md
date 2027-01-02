@@ -87,4 +87,4 @@ Bot state is PostgreSQL-only. There is no file-based fallback. See
 - **Interfaces** · [Bot commands](BOT_COMMANDS.md) · [HTTP API](API.md) · [Payments](PAYMENT_QR_AND_WEBHOOK.md)
 - **Integrations** · [Telegram text actions](TELEGRAM_JEV.md) · [Zalo](ZALO_ADAPTER.md) · [Zalo broadcasts](ZALO_BROADCAST.md) · [Messenger](MESSENGER_ADAPTER.md)
 - **Setup** · [Configuration](CONFIGURATION.md) · [Database](DATABASE_SETUP.md)
-- **Operations** · [Deployment](DEPLOYMENT.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Release checklist](RELEASE.md)
+- **Operations** · [Deployment](DEPLOYMENT.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Release checklist](RELEASE.md) · [Plain-language code review](reviews/plain-language-code-review.md)
