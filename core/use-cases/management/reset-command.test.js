@@ -174,7 +174,7 @@ test('/reset confirm handles storage errors', async () => {
   assert.equal(saveResult.result.messages[0].text, RESET_MESSAGES.saveError);
 });
 
-test('/reset confirm refuses to wipe a new poll created concurrently while closing', async () => {
+function createConcurrentResetHarness({ onLoad = () => {}, onClose }) {
   const state = {
     bench: [[1, { name: 'Alice' }]],
     teamA: [],
@@ -195,38 +195,29 @@ test('/reset confirm refuses to wipe a new poll created concurrently while closi
     },
     completedPaymentMarker: null,
   };
-  const newPoll = {
-    id: 'poll-new',
-    platform: 'telegram',
-    chatId: '456',
-    messageId: 99,
-  };
-
+  const closes = [];
   const router = createCommandRouter({
     registry: createCommandRegistry([
       createResetCommand({
         voteController: createAttendanceVoteController({
-          async close() {
-            // Simulate a concurrent /taopoll replacing activeVote while close awaits.
-            state.activeVote = newPoll;
-            return { closed: true };
+          async close(reference) {
+            closes.push(reference);
+            return onClose(state);
           },
         }),
       }),
     ]),
-    permissionPolicy: createPermissionPolicy({
-      isAllowed: async () => true,
-    }),
+    permissionPolicy: createPermissionPolicy({ isAllowed: async () => true }),
     stateRepository: createStateRepository({
       async load(keys) {
-        return keys.reduce((selected, key) => {
-          selected[key] = state[key];
-          return selected;
-        }, {});
+        const loaded = structuredClone(
+          Object.fromEntries(keys.map(key => [key, state[key]]))
+        );
+        onLoad(state);
+        return loaded;
       },
       async save(changes, options) {
         assert.ok(options?.expectedState, 'reset must pass expectedState');
-        assert.equal(options.expectedState.activeVote?.id, 'poll-old');
         for (const [key, expected] of Object.entries(options.expectedState)) {
           if (JSON.stringify(state[key]) !== JSON.stringify(expected)) {
             throw Object.assign(new Error('Bot storage changed.'), {
@@ -240,8 +231,56 @@ test('/reset confirm refuses to wipe a new poll created concurrently while closi
     }),
   });
 
+  return { router, state, closes };
+}
+
+test('/reset confirm saves before closing, so activity during the close cannot block it', async () => {
+  const newPoll = { id: 'poll-new', platform: 'telegram', messageId: 99 };
+  const { router, state, closes } = createConcurrentResetHarness({
+    async onClose(current) {
+      assert.deepEqual(current.bench, []);
+      assert.equal(current.activeVote, null);
+      current.activeVote = newPoll;
+      return { closed: true };
+    },
+  });
+
+  const routed = await router.run(createContext(['confirm']));
+
+  assert.equal(routed.result.messages[0].text, RESET_MESSAGES.success);
+  assert.equal(closes[0].id, 'poll-old');
+  assert.equal(state.san, null);
+  assert.deepEqual(state.activeVote, newPoll);
+});
+
+test('/reset confirm leaves the poll open when a concurrent change rejects the save', async () => {
+  const { router, state, closes } = createConcurrentResetHarness({
+    onLoad(current) {
+      current.activeVote = { ...current.activeVote, votes: { 5: { id: 5 } } };
+    },
+    onClose: async () => ({ closed: true }),
+  });
+
   const routed = await router.run(createContext(['confirm']));
 
   assert.equal(routed.result.messages[0].text, RESET_MESSAGES.saveError);
-  assert.deepEqual(state.activeVote, newPoll);
+  assert.deepEqual(closes, []);
+  assert.equal(state.activeVote.id, 'poll-old');
+  assert.equal(state.san, 'Sân A');
+});
+
+test('/reset confirm reports a poll that could not be closed after the reset', async () => {
+  const { router, state } = createConcurrentResetHarness({
+    onClose: async () => {
+      throw new Error('Telegram unavailable');
+    },
+  });
+
+  const routed = await router.run(createContext(['confirm']));
+
+  assert.equal(
+    routed.result.messages[0].text,
+    RESET_MESSAGES.successCloseFailed
+  );
+  assert.equal(state.activeVote, null);
 });

@@ -76,7 +76,13 @@ The QR flow requires all of these:
 If an existing payment session no longer matches a **new** non-empty team/fee
 roster, QR generation is blocked with a refresh message. An admin must tap
 `🔄 Cập nhật` in `/thanhtoan` to refresh the session. A player tap never
-mutates a drifted ledger. Refresh preserves already-paid totals.
+mutates a drifted ledger. Refresh preserves already-paid totals. A registered
+player keeps their total after being removed and re-added, as long as only one
+roster entry is linked to that player.
+
+A transfer that arrives before any session exists is stored in an inactive,
+review-only session. It does not block QR generation: the first QR request
+starts the real session and keeps the transfer in the review list.
 
 The identity list uses a roster fingerprint. Old buttons from before
 `/chiateam`, `/tiensan` or a session refresh are rejected with a friendly

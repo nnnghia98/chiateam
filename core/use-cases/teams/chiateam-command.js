@@ -49,8 +49,20 @@ function getRequestedMode(args) {
   return null;
 }
 
+const TWO_TEAM_KEYS = Object.freeze(['teamA', 'teamB']);
+const THREE_TEAM_KEYS = Object.freeze(['team3A', 'team3B', 'team3C']);
+
 function getTargetTeamKeys(mode) {
-  return mode === 3 ? ['team3A', 'team3B', 'team3C'] : ['teamA', 'teamB'];
+  return mode === 3 ? THREE_TEAM_KEYS : TWO_TEAM_KEYS;
+}
+
+// Match saving and payments read one split, so the other mode's teams must not
+// outlive a new split.
+function getOutdatedTeamKeys(mode, state) {
+  const otherKeys = mode === 3 ? TWO_TEAM_KEYS : THREE_TEAM_KEYS;
+  return otherKeys.filter(
+    key => !Array.isArray(state[key]) || state[key].length > 0
+  );
 }
 
 function hasValidEntryList(value) {
@@ -153,12 +165,16 @@ function createChiateamCommand({ random = Math.random } = {}) {
       }
 
       const teamEntries = teamKeys.map(key => state[key]);
+      const outdatedTeamKeys = getOutdatedTeamKeys(mode, state);
 
-      if (getUnassignedEntries(state.bench, teamEntries).length === 0) {
+      if (
+        outdatedTeamKeys.length === 0 &&
+        getUnassignedEntries(state.bench, teamEntries).length === 0
+      ) {
         return { ok: false, code: 'ALL_ASSIGNED', mode };
       }
 
-      return { ok: true, mode, teamKeys, manifests };
+      return { ok: true, mode, teamKeys, outdatedTeamKeys, manifests };
     },
     action: async (context, state, condition) => {
       const teams = assignBenchEntries({
@@ -167,9 +183,10 @@ function createChiateamCommand({ random = Math.random } = {}) {
         manifests: condition.manifests,
         random,
       });
-      const changes = Object.fromEntries(
-        teams.map(team => [team.key, team.entries])
-      );
+      const changes = Object.fromEntries([
+        ...teams.map(team => [team.key, team.entries]),
+        ...condition.outdatedTeamKeys.map(key => [key, []]),
+      ]);
       const names = teams.map(team => getTeamNames(team.entries));
 
       return {

@@ -425,6 +425,19 @@ checks, not only isolated command tests.
 - **Batch 2 — Lineups, bench safety, Zalo QR retries & cleanup
   (`docs/code-review-report`):** `P2-9`, `P2-10`, `P2-11`, `P2-15`, `P2-20`.
 
+### Follow-up corrections
+
+A review of the 13 fixes found four that needed more work. These corrections are
+included:
+
+- **`P1-4`:** a registered player keeps their payment after being removed and
+  re-added under a new bench entry.
+- **`P2-13`:** Telegram `/thanhtoan qr` also works after an early payment.
+- **`P1-2`:** `/reset confirm` and `/clearpoll` save first and close the poll
+  only after the save succeeds.
+- **`P2-9`:** splitting into two or three teams clears the other split, so match
+  saving cannot use old teams.
+
 ### Not fixed now / deferred (7)
 
 These items are real in code but do not affect chiateam's current single-host

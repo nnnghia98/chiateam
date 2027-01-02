@@ -106,7 +106,7 @@ test('independent /chiateam assigns two balanced teams atomically', async () => 
   assert.match(routed.result.messages[0].text, /HOME \(3\)|HOME \(2\)/);
 });
 
-test('independent /chiateam 3 only writes the three-team stack', async () => {
+test('independent /chiateam 3 writes the three-team stack and clears the two-team split', async () => {
   const existingTwoTeam = [[99, { name: 'Existing', userId: 99 }]];
   const state = createState({
     bench: createBench(7),
@@ -120,6 +120,7 @@ test('independent /chiateam 3 only writes the three-team stack', async () => {
     'team3A',
     'team3B',
     'team3C',
+    'teamA',
   ]);
   assert.equal(
     saves[0].team3A.length + saves[0].team3B.length + saves[0].team3C.length,
@@ -138,8 +139,45 @@ test('independent /chiateam 3 only writes the three-team stack', async () => {
       ) <=
       1
   );
-  assert.deepEqual(state.teamA, existingTwoTeam);
+  assert.deepEqual(state.teamA, []);
   assert.match(routed.result.messages[0].text, /Chia 3 team/);
+});
+
+test('independent /chiateam 2 clears an earlier three-team split', async () => {
+  const bench = createBench(4);
+  const state = createState({
+    bench,
+    team3A: [bench[0]],
+    team3B: [bench[1]],
+    team3C: [bench[2]],
+  });
+  const { router } = createChiateamRouter({ state });
+
+  await router.run(createContext(['2']));
+
+  assert.equal(state.teamA.length + state.teamB.length, 4);
+  assert.deepEqual([state.team3A, state.team3B, state.team3C], [[], [], []]);
+});
+
+test('independent /chiateam drops leftover teams even when everyone is assigned', async () => {
+  const bench = createBench(2);
+  const state = createState({
+    bench,
+    teamA: [bench[0]],
+    teamB: [bench[1]],
+    team3A: [bench[0]],
+  });
+  const { router, saves } = createChiateamRouter({ state });
+
+  await router.run(createContext(['2']));
+
+  assert.deepEqual(state.teamA, [bench[0]]);
+  assert.deepEqual(state.teamB, [bench[1]]);
+  assert.deepEqual(state.team3A, []);
+
+  const rerun = await router.run(createContext(['2']));
+  assert.equal(rerun.result.messages[0].text, CHIATEAM_MESSAGES.allAssigned);
+  assert.equal(saves.length, 1);
 });
 
 test('independent /chiateam keeps existing assignments and fills smaller teams', async () => {

@@ -47,6 +47,13 @@ configured bot admin identity.
 | `/matches`        | -            | player | List recent matches                                                           |
 | `/reset`          | -            | admin  | Reset next-match state                                                        |
 
+`/chiateam` keeps one split at a time: splitting into two teams clears an
+earlier three-team split, and the other way round.
+
+`/reset` and `/clearpoll` save the cleared state first, then close the poll. If
+someone changes the data at the same moment, nothing is cleared, the poll stays
+open and the admin can try again.
+
 `/chiatien` rounds each final player fee up to the next 500 VND. `/thanhtoan`
 and the payment QR flow are documented in
 [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).

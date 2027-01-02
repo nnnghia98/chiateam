@@ -496,3 +496,48 @@ test('router passes loaded expectedState for read-modify-write commands and maps
     { expectedState: { bench: ['Minh'] } },
   ]);
 });
+
+test('router runs afterSave only after a successful save and merges its outcome', async () => {
+  const events = [];
+  let saveError = null;
+  const router = createCommandRouter({
+    registry: createCommandRegistry([
+      {
+        name: 'close',
+        aliases: [],
+        instruction: {
+          usage: '/close',
+          description: 'Save, then close',
+          permission: 'player',
+        },
+        stateKeys: [],
+        condition: async () => ({ ok: true }),
+        action: async () => ({
+          changed: true,
+          code: 'SAVED',
+          changes: { open: false },
+          afterSave: async () => {
+            events.push('afterSave');
+            return { code: 'CLOSED' };
+          },
+        }),
+        reply: async outcome => ({ messages: [{ text: outcome.code }] }),
+      },
+    ]),
+    stateRepository: createRepository({
+      onSave() {
+        if (saveError) throw saveError;
+        events.push('save');
+      },
+    }),
+  });
+
+  const saved = await router.run(createContext('close'));
+  assert.deepEqual(events, ['save', 'afterSave']);
+  assert.equal(saved.result.messages[0].text, 'CLOSED');
+
+  saveError = new Error('storage unavailable');
+  const failed = await router.run(createContext('close'));
+  assert.deepEqual(events, ['save', 'afterSave']);
+  assert.equal(failed.result.messages[0].text, 'STATE_SAVE_FAILED');
+});

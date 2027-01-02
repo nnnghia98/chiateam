@@ -37,6 +37,10 @@ function requireActionResult(value) {
     ) {
       throw new TypeError('a command action guard must be an object.');
     }
+
+    if (value.afterSave != null && typeof value.afterSave !== 'function') {
+      throw new TypeError('a command action afterSave must be a function.');
+    }
   }
 
   return value;
@@ -158,9 +162,10 @@ function createCommandRouter({
           phase: 'condition',
         };
       } else {
-        const action = requireActionResult(
+        const { afterSave, ...action } = requireActionResult(
           await definition.action(context, state, condition, authorization)
         );
+        let followUp = {};
 
         if (action.changed === true) {
           const explicitGuard = action.guard;
@@ -216,11 +221,15 @@ function createCommandRouter({
               result,
             });
           }
+
+          // External effects that must not happen when the save is rejected.
+          followUp = (await afterSave?.()) || {};
         }
 
         outcome = {
           ok: action.ok !== false,
           ...action,
+          ...followUp,
           changed: action.changed === true,
           phase: 'action',
           condition,

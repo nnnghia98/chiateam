@@ -164,3 +164,17 @@ test('independent /clearpoll enforces permission and reports storage errors', as
     CLEARVOTE_MESSAGES.saveError
   );
 });
+
+test('independent /clearpoll leaves the poll open when the save fails', async () => {
+  const { router, closes, state } = createClearvoteRouter({
+    saveError: Object.assign(new Error('Bot storage changed.'), {
+      code: 'STATE_CONFLICT',
+    }),
+  });
+
+  const routed = await router.run(createContext(['confirm']));
+
+  assert.equal(routed.result.messages[0].text, CLEARVOTE_MESSAGES.saveError);
+  assert.equal(closes.length, 0);
+  assert.notEqual(state.activeVote, null);
+});

@@ -121,11 +121,32 @@ function allocateUniquePlayerKey(preferredKey, usedKeys) {
   return key;
 }
 
+// Players who share a name resolve to the same registered player, so a player
+// ID identifies someone only when a single entry in the list has it.
+function getUniquePlayerIds(players) {
+  const counts = new Map();
+  for (const { playerId } of players) {
+    if (playerId == null) continue;
+    const id = String(playerId);
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return new Set(
+    [...counts].filter(([, count]) => count === 1).map(([id]) => id)
+  );
+}
+
 function matchPreviousPlayers(freshPlayers, oldPlayers) {
   const matchedOldIndices = new Array(freshPlayers.length).fill(-1);
   const usedOldIndices = new Set();
+  const freshPlayerIds = getUniquePlayerIds(freshPlayers);
+  const oldPlayerIds = getUniquePlayerIds(oldPlayers);
   const passes = [
     (entry, player) => hasStablePlayerIdentityMatch(entry, player),
+    // Re-adding someone to the bench changes their bench ID, not who they are.
+    (entry, player) =>
+      sameIdentityValue(entry.playerId, player.playerId) &&
+      oldPlayerIds.has(String(entry.playerId)) &&
+      freshPlayerIds.has(String(player.playerId)),
     (entry, player) =>
       !hasConflictingStableIdentity(entry, player) &&
       normalizeText(entry.name) === normalizeText(player.name) &&
