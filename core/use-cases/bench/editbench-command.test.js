@@ -85,7 +85,7 @@ test('independent /editbench lists members with paginated actions', async () => 
     firstPage.result.messages[0].text,
     '📋 Chọn member cần đổi tên:\nTrang 1/2'
   );
-  assert.equal(firstPage.result.messages[0].actions.length, 11);
+  assert.equal(firstPage.result.messages[0].actions.length, 12);
   assert.deepEqual(firstPage.result.messages[0].actions[0], {
     id: 'editbench_select_1',
     label: '1. Player 1',
@@ -95,14 +95,18 @@ test('independent /editbench lists members with paginated actions', async () => 
     `core:cmd:${firstPage.result.messages[0].actions[0].command.slice(1)}`
       .length <= 64
   );
-  assert.deepEqual(firstPage.result.messages[0].actions.at(-1), {
+  assert.deepEqual(firstPage.result.messages[0].actions.at(-2), {
     id: 'editbench_page_2',
     label: 'Tiếp >',
     command: '/editbench page 2',
     row: 'page',
   });
+  assert.equal(
+    firstPage.result.messages[0].actions.at(-1).command,
+    '/hub bench'
+  );
   assert.equal(secondPage.result.messages[0].actions[0].label, '11. Player 11');
-  assert.equal(secondPage.result.messages[0].actions.at(-1).label, '< Trước');
+  assert.equal(secondPage.result.messages[0].actions.at(-2).label, '< Trước');
   assert.equal(saves.length, 0);
 });
 

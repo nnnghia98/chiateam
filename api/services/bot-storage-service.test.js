@@ -1119,3 +1119,31 @@ test('resetBotStorage clears completedPaymentMarker after a completed session wh
   assert.deepEqual(reset.bench, []);
   assert.equal(reset.san, null);
 });
+
+test('full storage writes keep custom fees unless the payload includes them', async t => {
+  const originalQuery = db.query;
+  process.env.DATABASE_URL = 'postgres://storage-test';
+  const inserts = [];
+  db.query = async (statement, values = []) => {
+    if (String(statement).includes('INSERT INTO storage')) inserts.push(values);
+    return { rows: [] };
+  };
+  t.after(() => {
+    db.query = originalQuery;
+    delete process.env.DATABASE_URL;
+  });
+  const customFees = { draft: null, items: [] };
+
+  await writeBotStorage({ san: 'Sân 1' });
+  await writeBotStorage({ customFees });
+  await resetBotStorage();
+
+  assert.deepEqual(
+    inserts.map(values => values.slice(20)),
+    [
+      [null, false],
+      [JSON.stringify(customFees), true],
+      [null, true],
+    ]
+  );
+});

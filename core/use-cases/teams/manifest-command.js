@@ -161,6 +161,11 @@ function createRelationActions(firstNumber) {
       label: 'Khác team </3',
       command: `/manifest ${firstNumber} DIFFERENT`,
     },
+    {
+      id: 'manifest_back_first',
+      label: '◀️ Quay lại',
+      command: '/manifest',
+    },
   ];
 }
 
@@ -211,6 +216,20 @@ function createMemberActions(entries, request) {
       row: 'page',
     });
   }
+
+  actions.push(
+    isSecondSelection
+      ? {
+          id: 'manifest_back_relation',
+          label: '◀️ Quay lại',
+          command: `/manifest ${request.firstNumber}`,
+        }
+      : {
+          id: 'manifest_back',
+          label: '◀️ Quay lại',
+          command: '/hub team',
+        }
+  );
 
   return actions;
 }

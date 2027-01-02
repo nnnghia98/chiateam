@@ -444,15 +444,28 @@ function createMenuActions(activeVote) {
     );
   }
 
+  actions.push({
+    id: 'editpoll_hub_back',
+    label: '◀️ Quay lại',
+    command: '/hub admin',
+  });
+
   return actions;
 }
 
 function createChoiceActions(pollToken) {
-  return ['1', '0'].map(choice => ({
-    id: `editpoll_add_${choice}`,
-    label: getChoiceLabel(choice),
-    command: `/editpoll add-choice ${pollToken} ${choice}`,
-  }));
+  return [
+    ...['1', '0'].map(choice => ({
+      id: `editpoll_add_${choice}`,
+      label: getChoiceLabel(choice),
+      command: `/editpoll add-choice ${pollToken} ${choice}`,
+    })),
+    {
+      id: 'editpoll_back_menu',
+      label: '◀️ Quay lại',
+      command: '/editpoll',
+    },
+  ];
 }
 
 function createVoterListActions(votes, page, pollToken, mode) {
@@ -490,6 +503,12 @@ function createVoterListActions(votes, page, pollToken, mode) {
       row: 'page',
     });
   }
+
+  actions.push({
+    id: 'editpoll_back_menu',
+    label: '◀️ Quay lại',
+    command: '/editpoll',
+  });
 
   return actions;
 }

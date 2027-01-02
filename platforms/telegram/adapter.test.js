@@ -2647,7 +2647,11 @@ test('Telegram private clearpoll confirmations edit in place', async () => {
     bot.editedMessages[0].options.reply_markup.inline_keyboard
       .flat()
       .map(button => button.callback_data),
-    ['core:cmd:clearpoll confirm', 'core:cmd:clearpoll cancel']
+    [
+      'core:cmd:clearpoll confirm',
+      'core:cmd:clearpoll cancel',
+      'core:cmd:editpoll',
+    ]
   );
 
   await runtime.adapter.handleAction({
@@ -2893,7 +2897,11 @@ test('Telegram editpoll add keeps two choices inline before the name prompt', as
     message: rootMenu,
   });
   const choiceMarkup = bot.editedMessages[1].options.reply_markup;
-  assert.equal(choiceMarkup.inline_keyboard.flat().length, 2);
+  assert.equal(choiceMarkup.inline_keyboard.flat().length, 3);
+  assert.equal(
+    choiceMarkup.inline_keyboard.flat().at(-1).callback_data,
+    'core:cmd:editpoll'
+  );
   assert.deepEqual(bot.sentMessages, []);
   const choiceButton = choiceMarkup.inline_keyboard
     .flat()

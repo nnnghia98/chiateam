@@ -202,6 +202,11 @@ test('admin /tiensan asks for a missing amount or offers an edit button', async 
       label: '✏️ Đổi tiền sân',
       command: '/tiensan --prompt',
     },
+    {
+      id: 'tiensan_back',
+      label: '◀️ Quay lại',
+      command: '/hub venue',
+    },
   ]);
 });
 

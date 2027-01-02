@@ -144,6 +144,13 @@ const COMMAND_MANIFEST = Object.freeze(
       permission: 'player',
     },
     {
+      name: 'phikhac',
+      category: 'Sân và chi phí',
+      usage: '/phikhac',
+      description: 'Thêm phụ phí vào chia tiền và chọn người trả',
+      permission: 'admin',
+    },
+    {
       name: 'winner',
       category: 'Sân và chi phí',
       usage: '/winner [HOME|AWAY]',

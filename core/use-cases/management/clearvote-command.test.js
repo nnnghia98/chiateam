@@ -92,7 +92,8 @@ test('independent /clearpoll asks before closing or saving', async () => {
   const routed = await router.run(createContext());
 
   assert.equal(routed.result.messages[0].text, CLEARVOTE_MESSAGES.confirmation);
-  assert.equal(routed.result.messages[0].actions.length, 2);
+  assert.equal(routed.result.messages[0].actions.length, 3);
+  assert.equal(routed.result.messages[0].actions.at(-1).command, '/editpoll');
   assert.equal(closes.length, 0);
   assert.equal(saves.length, 0);
 });

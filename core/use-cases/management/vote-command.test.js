@@ -208,3 +208,22 @@ test('direct /vote without Jev expectedActiveVoteId still uses per-voter guarded
   assert.equal(sharedVote.votes['zalo:z-2'].name, 'Bob');
   assert.equal(sharedVote.totalVoters, 3);
 });
+
+test('/vote shows a back button to the vote hub on Telegram only', async () => {
+  const { router } = createVoteRouter();
+
+  const telegram = await router.run(
+    createContext([], { platform: 'telegram', externalId: '1' })
+  );
+  const messenger = await router.run(
+    createContext([], { platform: 'messenger', externalId: '1' })
+  );
+
+  assert.equal(telegram.result.messages[0].actions.at(-1).command, '/hub vote');
+  assert.equal(
+    messenger.result.messages[0].actions.some(
+      action => action.command === '/hub vote'
+    ),
+    false
+  );
+});

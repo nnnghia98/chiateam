@@ -216,7 +216,7 @@ test('independent /sync prompts to keep or replace when bench is not empty', asy
   assert.match(promptMessage.text, /2\. Alice/);
   assert.deepEqual(
     promptMessage.actions.map(action => action.command),
-    ['/sync keep', '/sync replace', '/sync cancel']
+    ['/sync keep', '/sync replace', '/sync cancel', '/hub bench']
   );
 
   const cancelled = await router.run(createContext(['cancel']));

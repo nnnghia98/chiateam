@@ -133,15 +133,19 @@ test('independent /addtoteam shows paginated member actions', async () => {
     firstPage.result.messages[0].text,
     '📋 Chọn member để thêm vào Extra:\nTrang 1/2'
   );
-  assert.equal(firstPage.result.messages[0].actions.length, 11);
+  assert.equal(firstPage.result.messages[0].actions.length, 12);
   assert.deepEqual(firstPage.result.messages[0].actions[0], {
     id: 'addtoteam_select_3_EXTRA_1',
     label: '1. Player 1',
     command: '/addtoteam 3 EXTRA 1',
   });
-  assert.equal(firstPage.result.messages[0].actions.at(-1).label, 'Tiếp >');
+  assert.equal(firstPage.result.messages[0].actions.at(-2).label, 'Tiếp >');
+  assert.equal(
+    firstPage.result.messages[0].actions.at(-1).command,
+    '/addtoteam'
+  );
   assert.equal(secondPage.result.messages[0].actions[0].label, '11. Player 11');
-  assert.equal(secondPage.result.messages[0].actions.at(-1).label, '< Trước');
+  assert.equal(secondPage.result.messages[0].actions.at(-2).label, '< Trước');
   assert.equal(saves.length, 0);
 });
 
@@ -238,6 +242,7 @@ test('independent add-to-team action asks for a target before members', async ()
       '/addtoteam 3 HOME',
       '/addtoteam 3 AWAY',
       '/addtoteam 3 EXTRA',
+      '/hub team',
     ]
   );
   assert.equal(

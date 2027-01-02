@@ -32,6 +32,7 @@ configured bot admin identity.
 | `/clearsan`       | -            | admin  | Clear the venue                                                               |
 | `/tiensan`        | -            | player | View pitch fee; admin can update                                              |
 | `/tiennuoc`       | -            | player | View water fee; admin can update                                              |
+| `/phikhac`        | -            | admin  | Add additional fees, choose who joins, turn them on or off                    |
 | `/winner`         | -            | player | View winning side; admin can update                                           |
 | `/loser`          | -            | player | Deprecated transition name; redirects to `/winner`                            |
 | `/chiatien`       | -            | player | Preview each player's fee without posting a payment request                   |
@@ -54,6 +55,25 @@ earlier three-team split, and the other way round.
 someone changes the data at the same moment, nothing is cleared, the poll stays
 open and the admin can try again.
 
+`/phikhac` opens from `🏟️ Sân & Chi phí` → `➕ Phụ phí`. The admin types a title
+and the total amount, chooses who joins (everyone, everyone except the tapped
+names, or only the tapped names), then chooses how to split it:
+
+- equal split between everyone who joined
+- custom amounts for a few people, with the rest split equally among the others
+- an exact amount for each person
+
+The bot previews each person's share before saving. Once the admin taps
+`✅ Thêm vào chia tiền`, the fee joins `/chiatien`, `/thanhtoan` and the payment
+QR. Each fee has an on/off button and a delete button. Up to five fees are kept
+in `storage.customFees` until they are deleted or `/reset` runs. The bot warns
+when a chosen player is no longer in a team. An open payment list changes only
+after an admin taps `💰 Cập nhật tiền mới`. Three-team splits are not
+supported.
+
+`/chiatien` does not send anything to Zalo by itself. Admins get a `📣 Gửi Zalo`
+button under the result; see [ZALO_BROADCAST.md](ZALO_BROADCAST.md).
+
 `/chiatien` rounds each final player fee up to the next 500 VND. `/thanhtoan`
 and the payment QR flow are documented in
 [PAYMENT_QR_AND_WEBHOOK.md](PAYMENT_QR_AND_WEBHOOK.md).
@@ -66,8 +86,8 @@ show a completed notice instead of starting a new unpaid list. `/reset` keeps
 the active payment list and clears the completed-roster marker; an explicit
 `/thanhtoan --start` also starts a fresh session.
 
-On an active checklist, `🔄 Tải lại` reloads the session and always remains
-available after `/reset`. `🔄 Cập nhật từ phí mới` appears only when new team
+On an active checklist, `🔄 Làm mới` reloads the session and always remains
+available after `/reset`. `💰 Cập nhật tiền mới` appears only when new team
 and fee data exists, so a post-reset admin is not sent into the missing-fee
 error. QR memos use the session slot code, such as `CHIATEAM P7K401 MINH TRAN`.
 

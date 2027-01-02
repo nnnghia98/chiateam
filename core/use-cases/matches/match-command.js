@@ -786,6 +786,11 @@ function createMatchCommand({
             command: datedCommand('/match winner AWAY'),
             row: 'side',
           },
+          {
+            id: 'match_winner_back',
+            label: '◀️ Quay lại',
+            command: datedCommand('/match view'),
+          },
         ]);
       }
 

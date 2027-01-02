@@ -450,9 +450,14 @@ test('bot runtime removes one /clearbench action and clears all directly', async
     minhClearCallback
   );
   assert.equal(
-    bot.sentMessages[0].options.reply_markup.inline_keyboard.at(-1)[0]
+    bot.sentMessages[0].options.reply_markup.inline_keyboard.at(-2)[0]
       .callback_data,
     'core:cmd:clearbench all'
+  );
+  assert.equal(
+    bot.sentMessages[0].options.reply_markup.inline_keyboard.at(-1)[0]
+      .callback_data,
+    'core:cmd:hub bench'
   );
 
   assert.equal(
@@ -811,7 +816,11 @@ test('bot runtime completes the shared /manifest multi-step button flow', async 
     bot.sentMessages[2].options.reply_markup.inline_keyboard.map(
       row => row[0].callback_data
     ),
-    ['core:cmd:manifest 1 SAME 2', 'core:cmd:manifest 1 SAME 3']
+    [
+      'core:cmd:manifest 1 SAME 2',
+      'core:cmd:manifest 1 SAME 3',
+      'core:cmd:manifest 1',
+    ]
   );
 
   assert.equal(

@@ -105,6 +105,11 @@ test('independent /clearmanifests asks before changing state', async () => {
       command: '/clearmanifests cancel',
       row: 'confirm',
     },
+    {
+      id: 'clearmanifests_back',
+      label: '◀️ Quay lại',
+      command: '/hub team',
+    },
   ]);
   assert.deepEqual(manifest, originalManifest);
   assert.equal(saves.length, 0);

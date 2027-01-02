@@ -1,5 +1,9 @@
 const crypto = require('node:crypto');
 const {
+  describeCustomFees,
+  normalizeCustomFees,
+} = require('../../core/use-cases/management/custom-fees');
+const {
   addReview,
   assignPaymentCodes,
   assignReview,
@@ -51,6 +55,13 @@ function readWebhookSecret(headers, env) {
   }
 
   return { status: 200, secret };
+}
+
+function getCustomFeeLines(storage) {
+  return describeCustomFees(
+    normalizeCustomFees(storage.customFees)?.items || [],
+    storage
+  );
 }
 
 function createReviewSession(now) {
@@ -468,6 +479,7 @@ function createPaymentSessionService({
       tiensan: storage.tiensan,
       tiennuoc: storage.tiennuoc,
       teamThua: storage.teamThua,
+      customFeeLines: getCustomFeeLines(storage),
       excludedPaymentPrefix: previousPaymentPrefix(storage),
       now,
     });
@@ -631,6 +643,7 @@ function createPaymentSessionService({
         tiensan: storage.tiensan,
         tiennuoc: storage.tiennuoc,
         teamThua: storage.teamThua,
+        customFeeLines: getCustomFeeLines(storage),
         excludedPaymentPrefix: previousPaymentPrefix(storage),
         now,
       });

@@ -82,6 +82,12 @@ function createSelectionActions(entries, pageIndex) {
     });
   }
 
+  actions.push({
+    id: 'editbench_back',
+    label: '◀️ Quay lại',
+    command: '/hub bench',
+  });
+
   return actions;
 }
 

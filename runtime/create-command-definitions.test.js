@@ -81,7 +81,7 @@ test('shared runtime definitions match the approved command manifest', () => {
     COMMAND_MANIFEST.map(entry => entry.name)
   );
   assert.deepEqual(supportedNames.sort(), listSupportedCommandNames().sort());
-  assert.equal(definitions.length, 35);
+  assert.equal(definitions.length, 36);
   publicDefinitions.forEach((definition, index) => {
     assert.equal(
       COMMAND_MANIFEST[index].usage,
@@ -143,7 +143,7 @@ test('production Telegram wiring uses subscriber broadcasts without an owner rec
   assert.equal(result.operation, 'prepare');
 });
 
-test('Telegram taopoll and admin chiatien auto-post through broadcastNow', async () => {
+test('Telegram taopoll auto-posts and admin chiatien zalo posts through broadcastNow', async () => {
   const dependencies = createDependencies();
   delete dependencies.announcementPublisher;
   const broadcasts = [];
@@ -194,7 +194,7 @@ test('Telegram taopoll and admin chiatien auto-post through broadcastNow', async
         { team: 'AWAY', name: 'Bob', amount: 150000 },
       ],
     },
-    { actor: { platform: 'telegram' } },
+    { actor: { platform: 'telegram' }, args: ['zalo'] },
     {},
     { isAdmin: true }
   );
@@ -209,6 +209,6 @@ test('Telegram taopoll and admin chiatien auto-post through broadcastNow', async
   );
   assert.match(
     feeResult.messages[0].text,
-    /📣 Zalo: đã tự động gửi đến 2\/2 người đăng ký\./
+    /📣 Zalo: đã gửi đến 2\/2 người đăng ký\./
   );
 });

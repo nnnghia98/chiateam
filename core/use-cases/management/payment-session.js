@@ -524,6 +524,7 @@ function createPaymentSession({
   tiensan = 0,
   tiennuoc = 0,
   teamThua = null,
+  customFeeLines = [],
   excludedPaymentPrefix = null,
   now = () => new Date(),
 }) {
@@ -550,6 +551,7 @@ function createPaymentSession({
     tiensan: Number(tiensan) || 0,
     tiennuoc: Number(tiennuoc) || 0,
     teamThua: ['HOME', 'AWAY'].includes(teamThua) ? teamThua : null,
+    ...(customFeeLines.length > 0 ? { customFeeLines } : {}),
     paymentCodePrefix,
     nextPaymentSlot: feeRows.length + 1,
     checklist: null,
@@ -624,14 +626,19 @@ function isPaymentSessionCurrent(session, state) {
     return false;
   }
 
-  return feeRows.every(row =>
-    session.players.some(
+  // Count matches: same-name teammates can owe different custom fees.
+  const remaining = [...session.players];
+  return feeRows.every(row => {
+    const index = remaining.findIndex(
       player =>
         normalizeText(player.name) === normalizeText(row.name) &&
         player.team === row.team &&
         Number(player.expectedAmount) === Number(row.expectedAmount)
-    )
-  );
+    );
+    if (index === -1) return false;
+    remaining.splice(index, 1);
+    return true;
+  });
 }
 
 function buildQrRosterFromState(state) {
@@ -1092,6 +1099,7 @@ function buildPaymentChecklistText(session) {
   const lines = [
     `💳 THANH TOÁN • ${session.matchDate || ''}`.trim(),
     `Đã đóng: ${paid}/${total}`,
+    ...(session.customFeeLines || []).map(line => `➕ ${line}`),
     '',
   ];
 

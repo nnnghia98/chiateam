@@ -121,11 +121,18 @@ function createSelectionActions(entries, pageIndex) {
     });
   }
 
-  actions.push({
-    id: 'clearbench_all',
-    label: '🗑 Xóa tất cả',
-    command: '/clearbench all',
-  });
+  actions.push(
+    {
+      id: 'clearbench_all',
+      label: '🗑 Xóa tất cả',
+      command: '/clearbench all',
+    },
+    {
+      id: 'clearbench_back',
+      label: '◀️ Quay lại',
+      command: '/hub bench',
+    }
+  );
 
   return actions;
 }

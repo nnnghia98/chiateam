@@ -15,6 +15,7 @@ const {
 
 const PAGE_SIZE = 8;
 const FEE_STATE_KEYS = Object.freeze([
+  'customFees',
   'tiensan',
   'tiennuoc',
   'teamThua',
@@ -54,7 +55,7 @@ const THANHTOAN_MESSAGES = Object.freeze({
   qrNoPlayers: '⚠️ Không tìm thấy cầu thủ trong team hiện tại.',
   qrStale: '⚠️ Danh sách team đã thay đổi. Dùng /thanhtoan qr để tải lại.',
   qrSessionOutdated:
-    '⚠️ Phiên thanh toán đã lệch với team/phí hiện tại. Nhờ admin bấm 🔄 Cập nhật trong /thanhtoan rồi thử lại.',
+    '⚠️ Phiên thanh toán đã lệch với team/phí hiện tại. Nhờ admin bấm 💰 Cập nhật tiền mới trong /thanhtoan rồi thử lại.',
   qrCompleted:
     '✅ Danh sách thanh toán của đội này đã hoàn tất và lưu DB. Admin chỉ cần bắt đầu phiên mới khi có trận mới.',
   qrPlayerMissing: '⚠️ Không tìm thấy cầu thủ đã chọn. Hãy chọn lại.',
@@ -300,23 +301,23 @@ function createPageActions(
         id: 'thanhtoan_reviews',
         label: `📋 Khoản khác (${pending.length})`,
         command: `/thanhtoan --reviews ${session.sessionId} 1`,
-        row: 'manage',
+        row: 'reviews-more',
       });
     }
 
     if (session.active !== false) {
       actions.push({
         id: 'thanhtoan_reload',
-        label: '🔄 Tải lại',
+        label: '🔄 Làm mới',
         command: `/thanhtoan --page ${currentPage}`,
         row: 'manage',
       });
       if (hasFeeRows) {
         actions.push({
           id: 'thanhtoan_start',
-          label: '🔄 Cập nhật từ phí mới',
+          label: '💰 Cập nhật tiền mới',
           command: `/thanhtoan --start ${session.sessionId}`,
-          row: 'manage',
+          row: 'recalc',
         });
       }
     } else {
@@ -327,13 +328,13 @@ function createPageActions(
         row: 'manage',
       });
     }
-    actions.push({
-      id: 'thanhtoan_post',
-      label: '📣 Đăng checklist',
-      command: `/thanhtoan --post ${session.sessionId}`,
-      row: 'manage',
-    });
   }
+
+  actions.push({
+    id: 'thanhtoan_hub_back',
+    label: '◀️ Quay lại',
+    command: '/hub venue',
+  });
 
   return actions;
 }
@@ -355,11 +356,18 @@ function createReviewReply(session, reviewId, isAdmin) {
       command: `/thanhtoan --assign ${session.sessionId} ${review.id} ${player.key}`,
       row: `assign-${Math.floor(index / 2)}`,
     }));
-  actions.push({
-    id: `thanhtoan_dismiss_${review.id}`,
-    label: '❌ Bỏ qua khoản này',
-    command: `/thanhtoan --dismiss ${session.sessionId} ${review.id}`,
-  });
+  actions.push(
+    {
+      id: `thanhtoan_dismiss_${review.id}`,
+      label: '❌ Bỏ qua khoản này',
+      command: `/thanhtoan --dismiss ${session.sessionId} ${review.id}`,
+    },
+    {
+      id: 'thanhtoan_back',
+      label: '◀️ Quay lại',
+      command: '/thanhtoan',
+    }
+  );
 
   return createTextResult(
     [
@@ -726,6 +734,11 @@ function createThanhtoanReply(outcome, authorization = {}, state = {}) {
             },
           ]
         : []),
+      {
+        id: 'thanhtoan_hub_back',
+        label: '◀️ Quay lại',
+        command: '/hub venue',
+      },
     ]);
   }
 

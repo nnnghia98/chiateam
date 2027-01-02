@@ -75,6 +75,28 @@ function buildSimpleFeeRows(feeState, amount, amountKey = 'amount') {
   ];
 }
 
+// Adds each player's custom fees to the unrounded base fee, then rounds once.
+function addCustomFees(rows, feeState, amountKey) {
+  const shares = feeState.customFeeShares;
+  if (!shares) return rows;
+
+  const totalMembers = feeState.teamA.length + feeState.teamB.length;
+  const offsets = { HOME: 0, AWAY: 0 };
+
+  return rows.map(row => {
+    const extra = shares[row.team][offsets[row.team]++] || 0;
+    if (extra === 0) return row;
+
+    const loserCount = (row.team === 'HOME' ? feeState.teamA : feeState.teamB)
+      .length;
+    const water =
+      row.team === feeState.teamThua ? feeState.tiennuoc / loserCount : 0;
+    const total = feeState.tiensan / totalMembers + water + extra;
+    // Drop floating-point noise so an exact total is not pushed up a step.
+    return { ...row, [amountKey]: roundUpFee(Number(total.toFixed(6))) };
+  });
+}
+
 function buildTwoTeamFeeRows(
   feeState,
   { breakdown, amountKey = 'amount' } = {}
@@ -91,15 +113,23 @@ function buildTwoTeamFeeRows(
       : breakdown;
 
   if (resolvedBreakdown) {
-    return feeRowsFromBreakdown(resolvedBreakdown, amountKey);
+    return addCustomFees(
+      feeRowsFromBreakdown(resolvedBreakdown, amountKey),
+      feeState,
+      amountKey
+    );
   }
 
   const totalMembers = feeState.teamA.length + feeState.teamB.length;
   if (totalMembers === 0) return [];
 
-  return buildSimpleFeeRows(
+  return addCustomFees(
+    buildSimpleFeeRows(
+      feeState,
+      roundUpFee(feeState.tiensan / totalMembers),
+      amountKey
+    ),
     feeState,
-    roundUpFee(feeState.tiensan / totalMembers),
     amountKey
   );
 }

@@ -202,6 +202,11 @@ test('admin /tiennuoc asks for a missing amount or offers an edit button', async
       label: '✏️ Đổi tiền nước',
       command: '/tiennuoc --prompt',
     },
+    {
+      id: 'tiennuoc_back',
+      label: '◀️ Quay lại',
+      command: '/hub venue',
+    },
   ]);
 });
 

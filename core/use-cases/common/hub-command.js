@@ -2,6 +2,7 @@ const {
   createCommandDefinition,
 } = require('../../contracts/command-definition');
 const { createTextResult } = require('../../contracts/command-result');
+const { getActiveFees } = require('../management/custom-fees');
 const { paymentProgress } = require('../management/payment-session');
 
 const HUB_CATEGORIES = Object.freeze([
@@ -28,6 +29,7 @@ const HUB_STATE_KEYS = Object.freeze({
     'tiensan',
     'tiennuoc',
     'teamThua',
+    'customFees',
     'paymentSession',
   ]),
   admin: Object.freeze([]),
@@ -110,6 +112,11 @@ function venueSummary(state) {
     `Tiền nước: ${formatMoney(state.tiennuoc)} VND`,
     `Team thắng: ${winner || 'Chưa chọn'}`,
   ];
+
+  const customFees = getActiveFees(state.customFees?.items || []);
+  if (customFees.length > 0) {
+    lines.push(`Phụ phí: ${customFees.map(fee => fee.title).join(', ')}`);
+  }
 
   if (progress.total > 0) {
     lines.push(`Thanh toán: ${progress.paid}/${progress.total} đã đóng`);
@@ -293,6 +300,12 @@ function createHubActions(category, isAdmin) {
               id: 'hub_venue_winner',
               label: '🏆 Team thắng',
               command: '/winner',
+              row: 'e',
+            },
+            {
+              id: 'hub_venue_custom_fee',
+              label: '➕ Phụ phí',
+              command: '/phikhac',
               row: 'e',
             },
           ]

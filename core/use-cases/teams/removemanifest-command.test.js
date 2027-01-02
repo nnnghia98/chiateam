@@ -110,22 +110,26 @@ test('independent /removemanifest lists paginated fallback actions', async () =>
     firstPage.result.messages[0].text,
     '📋 Chọn manifest cần xóa:\nTrang 1/2'
   );
-  assert.equal(firstPage.result.messages[0].actions.length, 11);
+  assert.equal(firstPage.result.messages[0].actions.length, 12);
   assert.deepEqual(firstPage.result.messages[0].actions[0], {
     id: `removemanifest_remove_${createManifestToken(manifest[0])}`,
     label: '1. Player 1 <3 Player 2',
     command: `/removemanifest token ${createManifestToken(manifest[0])}`,
   });
   assert.equal(
-    firstPage.result.messages[0].actions.at(-1).command,
+    firstPage.result.messages[0].actions.at(-2).command,
     '/removemanifest page 2'
+  );
+  assert.equal(
+    firstPage.result.messages[0].actions.at(-1).command,
+    '/hub team'
   );
   assert.equal(
     secondPage.result.messages[0].actions[0].label,
     '11. Player 21 <3 Player 22'
   );
   assert.equal(
-    secondPage.result.messages[0].actions.at(-1).command,
+    secondPage.result.messages[0].actions.at(-2).command,
     '/removemanifest page 1'
   );
   assert.deepEqual(manifest, originalManifest);

@@ -75,7 +75,7 @@ The QR flow requires all of these:
 
 If an existing payment session no longer matches a **new** non-empty team/fee
 roster, QR generation is blocked with a refresh message. An admin must tap
-`🔄 Cập nhật` in `/thanhtoan` to refresh the session. A player tap never
+`💰 Cập nhật tiền mới` in `/thanhtoan` to refresh the session. A player tap never
 mutates a drifted ledger. Refresh preserves already-paid totals. A registered
 player keeps their total after being removed and re-added, as long as only one
 roster entry is linked to that player.
@@ -114,8 +114,8 @@ different team/fee roster also initializes normally.
 
 Admins see `✅ Hoàn tất (Lưu DB)` when every entry is paid. The same action is
 available as `/thanhtoan done` and `/thanhtoan --done <sessionId>`. On an active
-checklist, `🔄 Tải lại` reloads the session from the database and always works
-after `/reset`; `🔄 Cập nhật từ phí mới` appears only when new team/fee data
+checklist, `🔄 Làm mới` reloads the session from the database and always works
+after `/reset`; `💰 Cập nhật tiền mới` appears only when new team/fee data
 exists. Completion:
 
 1. runs inside the payment-session row lock;
