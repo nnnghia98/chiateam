@@ -183,7 +183,7 @@ test('players see the checklist without admin controls', async () => {
   assert.match(message.text, /Alice/);
   assert.deepEqual(
     message.actions.map(action => action.command),
-    ['/thanhtoan qr']
+    ['/thanhtoan qr', '/hub venue']
   );
 });
 
@@ -200,7 +200,16 @@ test('admins see mark, review, reload, refresh, and post actions', async () => {
   assert.ok(commands.includes('/thanhtoan --dismiss abc123 r1'));
   assert.ok(commands.includes('/thanhtoan --page 1'));
   assert.ok(commands.includes('/thanhtoan --start abc123'));
-  assert.ok(commands.includes('/thanhtoan --post abc123'));
+  assert.equal(commands.includes('/thanhtoan --post abc123'), false);
+  const reload = routed.result.messages[0].actions.find(
+    action => action.id === 'thanhtoan_reload'
+  );
+  const recalc = routed.result.messages[0].actions.find(
+    action => action.id === 'thanhtoan_start'
+  );
+  assert.equal(reload.label, '🔄 Làm mới');
+  assert.equal(recalc.label, '💰 Cập nhật tiền mới');
+  assert.notEqual(reload.row, recalc.row);
   for (const action of routed.result.messages[0].actions) {
     assert.ok(
       `core:cmd:${action.command.slice(1)}`.length <= 64,
@@ -238,6 +247,7 @@ test('review view lists players for one-tap assignment', async () => {
   assert.deepEqual(commands, [
     '/thanhtoan --assign abc123 r1 p1',
     '/thanhtoan --dismiss abc123 r1',
+    '/thanhtoan',
   ]);
 });
 
@@ -254,7 +264,7 @@ test('no session shows a start action to admins and a plain notice to players', 
   );
   assert.deepEqual(
     adminResult.result.messages[0].actions.map(action => action.command),
-    ['/thanhtoan qr', '/thanhtoan --start']
+    ['/thanhtoan qr', '/thanhtoan --start', '/hub venue']
   );
   assert.equal(
     playerResult.result.messages[0].text,
@@ -262,7 +272,7 @@ test('no session shows a start action to admins and a plain notice to players', 
   );
   assert.deepEqual(
     playerResult.result.messages[0].actions.map(action => action.command),
-    ['/thanhtoan qr']
+    ['/thanhtoan qr', '/hub venue']
   );
 });
 

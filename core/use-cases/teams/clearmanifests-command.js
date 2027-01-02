@@ -61,6 +61,11 @@ function createConfirmationActions() {
       command: '/clearmanifests cancel',
       row: 'confirm',
     },
+    {
+      id: 'clearmanifests_back',
+      label: '◀️ Quay lại',
+      command: '/hub team',
+    },
   ];
 }
 

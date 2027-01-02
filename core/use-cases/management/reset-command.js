@@ -156,6 +156,11 @@ function createResetCommand({ voteController } = {}) {
             command: '/reset cancel',
             row: 'reset',
           },
+          {
+            id: 'reset_back',
+            label: '◀️ Quay lại',
+            command: '/hub admin',
+          },
         ]);
       }
 

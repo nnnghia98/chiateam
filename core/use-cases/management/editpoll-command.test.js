@@ -177,7 +177,7 @@ test('poll management menu works with and without an active poll', async () => {
   assert.match(textOf(emptyRouted), /Chưa có poll/);
   assert.deepEqual(
     actionsOf(emptyRouted).map(action => action.command),
-    ['/taopoll']
+    ['/taopoll', '/hub admin']
   );
 
   const { router } = createEditpollRouter({
@@ -272,7 +272,7 @@ test('add voter supports the interactive flow and stores a collision-safe key', 
   const menu = await router.run(createContext(['add']));
   assert.deepEqual(
     actionsOf(menu).map(action => action.label),
-    ['⚽️ Đá', '🫷 Thôi']
+    ['⚽️ Đá', '🫷 Thôi', '◀️ Quay lại']
   );
   assertCallbackDataFits(actionsOf(menu));
 

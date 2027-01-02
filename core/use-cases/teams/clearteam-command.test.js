@@ -115,7 +115,8 @@ test('independent clear-team action asks what should be removed', async () => {
   const routed = await router.run(createContext());
 
   assert.equal(routed.result.messages[0].text, CLEARTEAM_MESSAGES.targetPrompt);
-  assert.equal(routed.result.messages[0].actions.length, 7);
+  assert.equal(routed.result.messages[0].actions.length, 8);
+  assert.equal(routed.result.messages[0].actions.at(-1).command, '/hub team');
   assert.equal(teamA.length, 1);
   assert.equal(saves.length, 0);
 });
@@ -140,6 +141,11 @@ test('independent /clearteam requires confirmation before stack deletion', async
       label: '❌ Hủy',
       command: '/clearteam 2 cancel',
       row: 'confirm',
+    },
+    {
+      id: 'clearteam_back_target',
+      label: '◀️ Quay lại',
+      command: '/clearteam',
     },
   ]);
   assert.equal(saves.length, 0);
@@ -214,15 +220,19 @@ test('independent /clearteam shows paginated team-member actions', async () => {
     firstPage.result.messages[0].text,
     '👤 Chọn member cần xóa khỏi Extra:\nTrang 1/2'
   );
-  assert.equal(firstPage.result.messages[0].actions.length, 11);
+  assert.equal(firstPage.result.messages[0].actions.length, 12);
   assert.deepEqual(firstPage.result.messages[0].actions[0], {
     id: 'clearteam_select_3_EXTRA_1',
     label: '1. Player 1',
     command: '/clearteam 3 EXTRA 1',
   });
-  assert.equal(firstPage.result.messages[0].actions.at(-1).label, 'Tiếp >');
+  assert.equal(firstPage.result.messages[0].actions.at(-2).label, 'Tiếp >');
+  assert.equal(
+    firstPage.result.messages[0].actions.at(-1).command,
+    '/clearteam'
+  );
   assert.equal(secondPage.result.messages[0].actions[0].label, '11. Player 11');
-  assert.equal(secondPage.result.messages[0].actions.at(-1).label, '< Trước');
+  assert.equal(secondPage.result.messages[0].actions.at(-2).label, '< Trước');
   assert.equal(saves.length, 0);
 });
 

@@ -101,6 +101,7 @@ test('/register asks a player for their number and an admin for an action', asyn
       '/register --prompt-self',
       '/register --prompt-add',
       '/register --prompt-delete',
+      '/me',
     ]
   );
 });

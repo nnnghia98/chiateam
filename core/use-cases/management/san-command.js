@@ -152,6 +152,11 @@ function createSanCommand() {
               label: '✏️ Đổi sân',
               command: '/san --prompt',
             },
+            {
+              id: 'san_back',
+              label: '◀️ Quay lại',
+              command: '/hub venue',
+            },
           ]
         );
       }

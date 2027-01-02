@@ -145,6 +145,11 @@ function createTargetActions() {
       label: 'Xóa toàn bộ · 3 team',
       command: '/clearteam 3',
     },
+    {
+      id: 'clearteam_back',
+      label: '◀️ Quay lại',
+      command: '/hub team',
+    },
   ];
 }
 
@@ -170,6 +175,11 @@ function createConfirmationActions(mode) {
       label: '❌ Hủy',
       command: `/clearteam ${mode} cancel`,
       row: 'confirm',
+    },
+    {
+      id: 'clearteam_back_target',
+      label: '◀️ Quay lại',
+      command: '/clearteam',
     },
   ];
 }
@@ -208,6 +218,12 @@ function createSelectionActions(entries, request) {
       row: 'page',
     });
   }
+
+  actions.push({
+    id: 'clearteam_back_target',
+    label: '◀️ Quay lại',
+    command: '/clearteam',
+  });
 
   return actions;
 }
@@ -367,7 +383,13 @@ function createClearteamCommand() {
           outcome.mode === 3
             ? CLEARTEAM_MESSAGES.stack3Empty
             : CLEARTEAM_MESSAGES.stack2Empty,
-          [],
+          [
+            {
+              id: 'clearteam_back_target',
+              label: '◀️ Quay lại',
+              command: '/clearteam',
+            },
+          ],
           { replaceSource: true }
         );
       }
@@ -375,7 +397,13 @@ function createClearteamCommand() {
       if (outcome.code === 'EMPTY_TEAM') {
         return createTextResult(
           CLEARTEAM_MESSAGES.emptyTeam.replace('{team}', outcome.teamLabel),
-          [],
+          [
+            {
+              id: 'clearteam_back_target',
+              label: '◀️ Quay lại',
+              command: '/clearteam',
+            },
+          ],
           { replaceSource: true }
         );
       }

@@ -91,18 +91,22 @@ test('independent /clearbench lists paginated remove actions', async () => {
     `core:cmd:${firstPage.result.messages[0].actions[0].command.slice(1)}`
       .length <= 64
   );
-  assert.deepEqual(firstPage.result.messages[0].actions.at(-2), {
+  assert.deepEqual(firstPage.result.messages[0].actions.at(-3), {
     id: 'clearbench_page_2',
     label: 'Tiếp ➡️',
     command: '/clearbench page 2',
     row: 'page',
   });
   assert.equal(
-    firstPage.result.messages[0].actions.at(-1).command,
+    firstPage.result.messages[0].actions.at(-2).command,
     '/clearbench all'
   );
+  assert.equal(
+    firstPage.result.messages[0].actions.at(-1).command,
+    '/hub bench'
+  );
   assert.equal(secondPage.result.messages[0].actions[0].label, '11. Player 11');
-  assert.equal(secondPage.result.messages[0].actions.at(-2).label, '⬅️ Trước');
+  assert.equal(secondPage.result.messages[0].actions.at(-3).label, '⬅️ Trước');
   assert.equal(saves.length, 0);
 });
 

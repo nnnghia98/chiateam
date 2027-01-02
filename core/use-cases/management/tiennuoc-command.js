@@ -143,6 +143,11 @@ function createTiennuocCommand() {
                 label: '✏️ Đổi tiền nước',
                 command: '/tiennuoc --prompt',
               },
+              {
+                id: 'tiennuoc_back',
+                label: '◀️ Quay lại',
+                command: '/hub venue',
+              },
             ])
           : createDefaultResult(text);
       }

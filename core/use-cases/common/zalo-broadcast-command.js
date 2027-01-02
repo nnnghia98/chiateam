@@ -233,6 +233,11 @@ function createZaloBroadcastCommand({ service } = {}) {
                 label: 'Image',
                 command: '/zalosay --image',
               },
+              {
+                id: 'zalo_compose_back',
+                label: '◀️ Quay lại',
+                command: '/hub admin',
+              },
             ]
           );
         if (outcome.operation === 'stop')

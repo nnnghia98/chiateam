@@ -223,6 +223,11 @@ test('admin /winner shows HOME and AWAY inline choices', async () => {
       command: '/winner AWAY',
       row: 'side',
     },
+    {
+      id: 'winner_back',
+      label: '◀️ Quay lại',
+      command: '/hub venue',
+    },
   ];
 
   assert.match(

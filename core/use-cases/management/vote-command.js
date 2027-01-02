@@ -193,7 +193,7 @@ function createVoteCommand() {
         partySize: condition.request.partySize,
       };
     },
-    reply: async outcome => {
+    reply: async (outcome, context) => {
       if (outcome.code === 'PERMISSION_DENIED') {
         return createDefaultResult(VOTE_MESSAGES.permissionDenied);
       }
@@ -203,9 +203,20 @@ function createVoteCommand() {
       }
 
       if (outcome.code === 'VOTE_PROMPTED') {
+        const actions =
+          context?.actor?.platform === 'telegram'
+            ? [
+                ...VOTE_ACTIONS,
+                {
+                  id: 'vote_back',
+                  label: '◀️ Quay lại',
+                  command: '/hub vote',
+                },
+              ]
+            : VOTE_ACTIONS;
         return createTextResult(
           `${outcome.vote.question}\n\n${VOTE_MESSAGES.prompt}`,
-          VOTE_ACTIONS,
+          actions,
           { channel: 'source' }
         );
       }

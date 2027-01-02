@@ -109,6 +109,11 @@ function createTargetActions() {
       label: '3 team · EXTRA',
       command: '/addtoteam 3 EXTRA',
     },
+    {
+      id: 'addtoteam_back',
+      label: '◀️ Quay lại',
+      command: '/hub team',
+    },
   ];
 }
 
@@ -155,6 +160,12 @@ function createSelectionActions(entries, request) {
       row: 'page',
     });
   }
+
+  actions.push({
+    id: 'addtoteam_back_target',
+    label: '◀️ Quay lại',
+    command: '/addtoteam',
+  });
 
   return actions;
 }

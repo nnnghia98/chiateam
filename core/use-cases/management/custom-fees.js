@@ -83,6 +83,7 @@ function calculateCustomFeeShares(items, state) {
 
   for (const group of getActiveFees(items).flatMap(fee => fee.groups)) {
     const payers = resolvePayers(group, roster);
+    if (payers.length === 0) continue;
     const share = group.split ? group.amount / payers.length : group.amount;
     for (const entry of payers) shares.set(entry, shares.get(entry) + share);
   }
@@ -94,6 +95,15 @@ function calculateCustomFeeShares(items, state) {
 
 function describeGroup(group, roster) {
   const payers = resolvePayers(group, roster);
+  if (!group.split && group.members?.length === 1) {
+    if (payers.length === 1) {
+      return `${payers[0].name}: ${formatMoney(group.amount)} VND`;
+    }
+    return `${group.members[0].name}: ${formatMoney(
+      group.amount
+    )} VND ⚠️ không còn trong team`;
+  }
+
   const everyone = group.members === null && !group.except?.length;
   const people = everyone
     ? `tất cả ${payers.length} người`

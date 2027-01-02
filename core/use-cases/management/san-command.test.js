@@ -160,6 +160,11 @@ test('admin /san asks for a missing venue or offers an edit button', async () =>
       label: '✏️ Đổi sân',
       command: '/san --prompt',
     },
+    {
+      id: 'san_back',
+      label: '◀️ Quay lại',
+      command: '/hub venue',
+    },
   ]);
 });
 

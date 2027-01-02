@@ -98,12 +98,26 @@ async function startFee(harness, title, amount) {
   return harness.type(amount);
 }
 
-test('/phikhac splits the total between everyone and joins chiatien at once', async () => {
+test('/phikhac asks who joins without groups, asks how to split, previews, then saves', async () => {
   const harness = createHarness();
   const who = await startFee(harness, '  Nước   tăng lực ', '80.000');
   assert.match(who.text, /Nước tăng lực: 80\.000 VND/);
-  const saved = await harness.tap('Tất cả (4 người)');
+  assert.equal(
+    who.actions.some(action => action.label.includes('Nhóm')),
+    false
+  );
 
+  const split = await harness.tap('Tất cả (4 người)');
+  assert.match(split.text, /Chia khoản này theo cách nào/);
+
+  const preview = await harness.tap('Chia đều');
+  assert.match(preview.text, /XEM TRƯỚC PHỤ PHÍ/);
+  assert.match(preview.text, /• An: 20\.000 VND/);
+  // Must not join chiatien before confirming on the preview screen.
+  assert.equal(harness.state.customFees.items.length, 0);
+  assert.equal(harness.amounts().An, 100000);
+
+  const saved = await harness.tap('Thêm vào chia tiền');
   assert.match(saved.text, /🟢 Nước tăng lực: 80\.000 VND chia đều/);
   assert.deepEqual(harness.amounts(), {
     An: 120000,
@@ -111,15 +125,18 @@ test('/phikhac splits the total between everyone and joins chiatien at once', as
     Cường: 120000,
     Dũng: 120000,
   });
-  const preview = await harness.run('chiatien');
-  assert.match(preview.text, /➕ Nước tăng lực: 80\.000 VND/);
-  assert.match(preview.text, /• An: 120\.000 VND/);
+
+  const chiatien = await harness.run('chiatien');
+  assert.match(chiatien.text, /➕ Nước tăng lực: 80\.000 VND/);
+  assert.match(chiatien.text, /• An: 120\.000 VND/);
 });
 
 test('/phikhac turns a fee off, on again, and deletes it', async () => {
   const harness = createHarness();
   await startFee(harness, 'Áo', '80000');
   await harness.tap('Tất cả (4 người)');
+  await harness.tap('Chia đều');
+  await harness.tap('Thêm vào chia tiền');
 
   const off = await harness.tap('Tắt 1');
   assert.match(off.text, /ĐANG TẮT Áo/);
@@ -139,10 +156,12 @@ test('/phikhac charges everyone except the tapped names, including later joiners
   await startFee(harness, 'Bia', '90000');
   await harness.tap('trừ');
   const picker = await harness.tap('Dũng');
-  assert.match(picker.text, /3 người trả, khoảng 30\.000 VND\/người/);
+  assert.match(picker.text, /Tham gia: 3\/4 người/);
   assert.ok(picker.actions.some(action => action.label === '🚫 Dũng'));
   assert.ok(picker.actions.some(action => action.label === '✅ An'));
   await harness.tap('Xong');
+  await harness.tap('Chia đều');
+  await harness.tap('Thêm vào chia tiền');
 
   assert.deepEqual(harness.amounts(), {
     An: 130000,
@@ -166,6 +185,8 @@ test('/phikhac charges only the tapped names and can untap one', async () => {
   await harness.tap('Cường');
   await harness.tap('Cường');
   await harness.tap('Xong');
+  await harness.tap('Chia đều');
+  await harness.tap('Thêm vào chia tiền');
 
   assert.deepEqual(harness.amounts(), {
     An: 150000,
@@ -175,59 +196,97 @@ test('/phikhac charges only the tapped names and can untap one', async () => {
   });
 });
 
-test('/phikhac groups split their own totals and the others pay the rest', async () => {
+test('/phikhac custom split sets fixed amounts for some people and splits the rest equally', async () => {
   const harness = createHarness();
-  await startFee(harness, 'Ăn uống', '200000');
-  await harness.tap('Nhóm khác nhau');
-  await harness.tap('An');
-  await harness.tap('Bình');
-  await harness.tap('Xong');
-  const second = await harness.type('120000');
-  assert.match(second.text, /Còn lại: 80\.000 VND/);
-  assert.equal(
-    second.actions.some(action => action.label.includes('An')),
-    false
-  );
-  await harness.tap('còn lại trả');
+  await startFee(harness, 'Nhậu', '1000000');
+  await harness.tap('Tất cả (4 người)');
+  await harness.tap('Vài người trả riêng');
 
-  assert.equal(harness.state.customFees.draft, null);
+  await harness.tap('An');
+  const afterAn = await harness.type('100000');
+  assert.match(afterAn.text, /• An: 100\.000 VND \(riêng\)/);
+  assert.match(afterAn.text, /Còn lại: 900\.000 VND chia đều 3 người/);
+  // Tapping An again removes An's custom amount.
+  const cleared = await harness.tap('An (100k)');
+  assert.match(cleared.text, /Còn lại: 1\.000\.000 VND chia đều 4 người/);
+
+  await harness.tap('An');
+  await harness.type('100000');
+  await harness.tap('Bình');
+  await harness.type('0');
+  const preview = await harness.tap('Xem trước');
+  assert.match(preview.text, /• An: 100\.000 VND \(riêng\)/);
+  assert.match(preview.text, /• Bình: 0 VND \(riêng\)/);
+  assert.match(preview.text, /• Cường: 450\.000 VND/);
+
+  // Can go back from preview to edit amounts without losing them.
+  const edited = await harness.tap('Sửa số tiền');
+  assert.match(edited.text, /• An: 100\.000 VND \(riêng\)/);
+  await harness.tap('Xem trước');
+  const saved = await harness.tap('Thêm vào chia tiền');
+  assert.match(saved.text, /An: 100\.000 VND/);
+
   assert.deepEqual(harness.amounts(), {
-    An: 160000,
-    Bình: 160000,
-    Cường: 140000,
-    Dũng: 140000,
+    An: 200000,
+    Bình: 100000,
+    Cường: 550000,
+    Dũng: 550000,
   });
 });
 
-test('/phikhac groups cannot lose or exceed the bill', async () => {
+test('/phikhac individual split supports typing each person and 1-tap fill for the last', async () => {
   const harness = createHarness();
-  await startFee(harness, 'Ăn uống', '100000');
-  await harness.tap('Nhóm khác nhau');
+  await startFee(harness, 'Nhậu', '1000000');
+  await harness.tap('Chỉ những người này');
   await harness.tap('An');
+  await harness.tap('Bình');
+  await harness.tap('Cường');
   await harness.tap('Xong');
-  assert.match((await harness.type('100001')).text, /tối đa 100\.000/);
-  await harness.type('40000');
+  await harness.tap('Nhập số tiền riêng');
 
-  for (const name of ['Bình', 'Cường', 'Dũng']) await harness.tap(name);
-  assert.match((await harness.tap('Xong')).text, /nhập đúng 60\.000/);
-  assert.match((await harness.type('50000')).text, /nhập đúng 60\.000/);
-  await harness.type('60000');
+  await harness.tap('An');
+  assert.match((await harness.type('1000001')).text, /chưa hợp lệ/);
+  await harness.type('200000');
+  await harness.tap('Bình');
+  const readyForLast = await harness.type('350000');
+  assert.match(readyForLast.text, /Còn lại: 450\.000 VND/);
 
-  const extra = Object.values(harness.amounts()).map(value => value - 100000);
-  assert.deepEqual(extra, [40000, 20000, 20000, 20000]);
+  const preview = await harness.tap('Cường trả phần còn lại');
+  assert.match(preview.text, /XEM TRƯỚC PHỤ PHÍ/);
+  assert.match(preview.text, /• Cường: 450\.000 VND/);
+  await harness.tap('Thêm vào chia tiền');
+
+  assert.deepEqual(harness.amounts(), {
+    An: 300000,
+    Bình: 450000,
+    Cường: 550000,
+    Dũng: 100000,
+  });
 });
 
-test('/phikhac finishes when the groups cover the bill and leaves others out', async () => {
+test('/phikhac individual split enforces the exact total on the last person when typed', async () => {
   const harness = createHarness();
-  await startFee(harness, 'Áo', '50000');
-  await harness.tap('Nhóm khác nhau');
+  await startFee(harness, 'Đồ ăn', '300000');
+  await harness.tap('Chỉ những người này');
   await harness.tap('An');
+  await harness.tap('Bình');
   await harness.tap('Xong');
-  await harness.type('50000');
+  await harness.tap('Nhập số tiền riêng');
 
-  assert.equal(harness.state.customFees.items.length, 1);
-  assert.equal(harness.amounts().An, 150000);
-  assert.equal(harness.amounts().Bình, 100000);
+  await harness.tap('An');
+  await harness.type('120000');
+  await harness.tap('Bình');
+  assert.match((await harness.type('100000')).text, /nhập đúng 180\.000/);
+  const preview = await harness.type('180000');
+  assert.match(preview.text, /XEM TRƯỚC PHỤ PHÍ/);
+  await harness.tap('Thêm vào chia tiền');
+
+  assert.deepEqual(harness.amounts(), {
+    An: 220000,
+    Bình: 280000,
+    Cường: 100000,
+    Dũng: 100000,
+  });
 });
 
 test('/phikhac adds to water and rounds the final fee once', async () => {
@@ -239,6 +298,8 @@ test('/phikhac adds to water and rounds the final fee once', async () => {
   });
   await startFee(harness, 'Bóng', '50000');
   await harness.tap('Tất cả (3 người)');
+  await harness.tap('Chia đều');
+  await harness.tap('Thêm vào chia tiền');
 
   // (100000 + 50000) / 3 is exactly 50000 despite both parts being fractions.
   assert.deepEqual(harness.amounts(), {
@@ -269,6 +330,8 @@ test('/phikhac asks again for bad input and an empty or full choice', async () =
 
   await harness.tap('Chọn lại');
   await harness.tap('Tất cả (4 người)');
+  await harness.tap('Chia đều');
+  await harness.tap('Thêm vào chia tiền');
   assert.equal(harness.state.customFees.items.length, 1);
 });
 
@@ -279,6 +342,8 @@ test('/phikhac warns when a chosen player left the team', async () => {
   await harness.tap('An');
   await harness.tap('Bình');
   await harness.tap('Xong');
+  await harness.tap('Chia đều');
+  await harness.tap('Thêm vào chia tiền');
 
   harness.state.teamA = [[1, { name: 'An' }]];
   assert.match(
@@ -331,14 +396,14 @@ test('/phikhac is admin only, needs two teams and limits the number of fees', as
   assert.match((await full.run('phikhac', ['new'])).text, /tối đa 5 phụ phí/);
 });
 
-test('/phikhac still reads a fee and an unfinished draft from the first version', async () => {
+test('/phikhac still reads a fee and ignores an unfinished draft from an earlier version', async () => {
   const harness = createHarness({
     customFees: {
       draft: {
         id: 'aaaaaa',
         title: 'Cũ',
-        stage: 'payers',
-        members: null,
+        amount: 50000,
+        mode: 'groups',
         picked: [],
         groups: [],
       },
@@ -358,7 +423,7 @@ test('/phikhac still reads a fee and an unfinished draft from the first version'
     },
   });
   const list = await harness.run('phikhac');
-  assert.match(list.text, /🟢 Áo/);
+  assert.match(list.text, /🟢 Áo: An: 20\.000 VND/);
   assert.doesNotMatch(list.text, /Đang tạo dở/);
   assert.equal(harness.amounts().An, 120000);
 });

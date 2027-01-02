@@ -165,6 +165,12 @@ function createSelectionActions(manifests, pageIndex) {
     });
   }
 
+  actions.push({
+    id: 'removemanifest_back',
+    label: '◀️ Quay lại',
+    command: '/hub team',
+  });
+
   return actions;
 }
 

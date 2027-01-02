@@ -156,6 +156,12 @@ function createConfirmActions() {
       command: '/sync cancel',
       row: 'c',
     },
+    {
+      id: 'sync_back',
+      label: '◀️ Quay lại',
+      command: '/hub bench',
+      row: 'd',
+    },
   ];
 }
 

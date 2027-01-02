@@ -239,6 +239,11 @@ function createRegisterCommand({ playerRepository } = {}) {
             label: '🗑️ Xóa cầu thủ',
             command: '/register --prompt-delete',
           },
+          {
+            id: 'register_back',
+            label: '◀️ Quay lại',
+            command: '/me',
+          },
         ]);
       }
 

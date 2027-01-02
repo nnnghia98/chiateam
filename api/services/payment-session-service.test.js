@@ -2011,7 +2011,7 @@ test('a custom fee reaches the payment list after a refresh and keeps payments',
       [100000, 'unpaid'],
     ]
   );
-  assert.match(buildPaymentChecklistText(session), /➕ Áo: 50\.000 VND\/người/);
+  assert.match(buildPaymentChecklistText(session), /➕ Áo: An: 50\.000 VND/);
 });
 
 test('same-name teammates with different fees are compared one to one', () => {

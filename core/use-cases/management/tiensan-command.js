@@ -143,6 +143,11 @@ function createTiensanCommand() {
                 label: '✏️ Đổi tiền sân',
                 command: '/tiensan --prompt',
               },
+              {
+                id: 'tiensan_back',
+                label: '◀️ Quay lại',
+                command: '/hub venue',
+              },
             ])
           : createDefaultResult(text);
       }

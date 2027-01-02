@@ -261,7 +261,7 @@ async function openCompose(h, mode) {
   const menu = h.telegram.sentMessages.at(-1);
   assert.deepEqual(
     menu.options.reply_markup.inline_keyboard.map(row => row[0].text),
-    ['Text', 'Image']
+    ['Text', 'Image', '◀️ Quay lại']
   );
 
   await tapLatest(h, mode === 'Image' ? 1 : 0);

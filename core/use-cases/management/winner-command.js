@@ -160,6 +160,11 @@ function createWinnerCommand() {
           command: '/winner AWAY',
           row: 'side',
         },
+        {
+          id: 'winner_back',
+          label: '◀️ Quay lại',
+          command: '/hub venue',
+        },
       ];
 
       if (outcome.code === 'PERMISSION_DENIED') {

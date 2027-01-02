@@ -115,14 +115,18 @@ test('independent /manifest lists current constraints and paginated first action
   assert.match(firstPage.result.messages[0].text, /Chọn member đầu tiên/);
   assert.match(firstPage.result.messages[0].text, /1\. Player 1 <3 Player 2/);
   assert.match(firstPage.result.messages[0].text, /Trang 1\/2/);
-  assert.equal(firstPage.result.messages[0].actions.length, 11);
+  assert.equal(firstPage.result.messages[0].actions.length, 12);
   assert.deepEqual(firstPage.result.messages[0].actions[0], {
     id: 'manifest_first_1',
     label: '1. Player 1',
     command: '/manifest 1',
   });
+  assert.equal(
+    firstPage.result.messages[0].actions.at(-1).command,
+    '/hub team'
+  );
   assert.equal(secondPage.result.messages[0].actions[0].label, '11. Player 11');
-  assert.equal(secondPage.result.messages[0].actions.at(-1).label, '< Trước');
+  assert.equal(secondPage.result.messages[0].actions.at(-2).label, '< Trước');
   assert.equal(saves.length, 0);
 });
 
@@ -146,11 +150,16 @@ test('independent /manifest provides relation and second-member actions', async 
       label: 'Khác team </3',
       command: '/manifest 1 DIFFERENT',
     },
+    {
+      id: 'manifest_back_first',
+      label: '◀️ Quay lại',
+      command: '/manifest',
+    },
   ]);
   assert.match(second.result.messages[0].text, /Player 1 <3/);
   assert.deepEqual(
     second.result.messages[0].actions.map(action => action.command),
-    ['/manifest 1 SAME 2', '/manifest 1 SAME 3']
+    ['/manifest 1 SAME 2', '/manifest 1 SAME 3', '/manifest 1']
   );
   assert.equal(saves.length, 0);
 });

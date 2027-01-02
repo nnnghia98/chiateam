@@ -807,6 +807,11 @@ test('admin /match prompt and winner menu use inline flow', async () => {
       command: '/match winner AWAY 06/08/2026',
       row: 'side',
     },
+    {
+      id: 'match_winner_back',
+      label: '◀️ Quay lại',
+      command: '/match view 06/08/2026',
+    },
   ]);
 });
 
@@ -873,7 +878,11 @@ test('historical /match cards pin the displayed date into admin actions', async 
   });
   assert.deepEqual(
     winnerMenu.result.messages[0].actions.map(action => action.command),
-    ['/match winner HOME 03/12/2026', '/match winner AWAY 03/12/2026']
+    [
+      '/match winner HOME 03/12/2026',
+      '/match winner AWAY 03/12/2026',
+      '/match view 03/12/2026',
+    ]
   );
 
   for (const command of [

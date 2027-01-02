@@ -95,7 +95,7 @@ test('/reset shows a two-step confirmation before resetting', async () => {
   assert.equal(message.text, RESET_MESSAGES.confirmation);
   assert.deepEqual(
     message.actions.map(action => action.command),
-    ['/reset confirm', '/reset cancel']
+    ['/reset confirm', '/reset cancel', '/hub admin']
   );
   assert.equal(message.actions[0].row, message.actions[1].row);
 });

@@ -59,6 +59,11 @@ function createClearvoteActions() {
       command: '/clearpoll cancel',
       row: 'confirm',
     },
+    {
+      id: 'clearvote_back',
+      label: '◀️ Quay lại',
+      command: '/editpoll',
+    },
   ];
 }
 
