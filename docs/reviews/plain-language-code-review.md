@@ -416,6 +416,30 @@ Keep the original review's regression tests with their corresponding fixes. In
 particular, the concurrency and payment groups need database-level atomicity
 checks, not only isolated command tests.
 
+## Triage status and deferred items
+
+### Fixed (13)
+
+- **Batch 1 — Data integrity & payment safety (`main`):** `P1-2`, `P1-3`,
+  `P1-4`, `P1-5`, `P2-12`, `P2-13`, `P2-17`, `P2-18`.
+- **Batch 2 — Lineups, bench safety, Zalo QR retries & cleanup
+  (`docs/code-review-report`):** `P2-9`, `P2-10`, `P2-11`, `P2-15`, `P2-20`.
+
+### Not fixed now / deferred (7)
+
+These items are real in code but do not affect chiateam's current single-host
+setup with Jev turned off, so they are intentionally deferred:
+
+| ID    | Why it does not need a fix now                                                                                                                         | Revisit when                                                       |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| P1-6  | Jev natural-language routing is disabled by default (`ZALO_JEV_ENABLED=false` in `config/jev-toggle.js`), so this race is dormant.                     | Re-enabling Jev on Zalo.                                           |
+| P1-7  | Production already enforces a real private `INTERNAL_API_AUTH_TOKEN`; the loose bind only applies to local development fallback credentials.           | Running a development API instance on an untrusted shared network. |
+| P1-8  | The API and bot currently run on the same host with shared environment access, so direct DB imports do not break deployment.                           | Splitting the bot process onto a separate host without DB access.  |
+| P2-14 | Existing databases already contain the singleton `storage` row; the crash only happens if a bank webhook hits a brand-new empty table before bot init. | Provisioning fresh databases with live webhooks pre-connected.     |
+| P2-16 | Jev natural-language routing is disabled by default (`TELEGRAM_JEV_ENABLED=false` in `config/jev-toggle.js`), so this poll-swap race is dormant.       | Re-enabling Jev on Telegram.                                       |
+| P2-19 | Production runs directly with Node and systemd rather than the Docker image, so the missing `scripts/` copy and log permissions are unused.            | Switching deployment to the Docker image.                          |
+| P2-21 | Optional CI hygiene: the main unit test suite already runs on every change; Postgres/PGlite integration gating is not blocking current operations.     | Adding a reproducible Postgres/PGlite runner to GitHub Actions CI. |
+
 ## Review validation and limitations
 
 - Findings were reviewed by subsystem and mostly reproduced with isolated,
