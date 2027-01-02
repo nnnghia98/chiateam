@@ -42,10 +42,14 @@ function isFee(fee) {
         group &&
         Number.isSafeInteger(group.amount) &&
         group.amount > 0 &&
-        (group.members === null || isMemberList(group.members))
+        (group.members === null || isMemberList(group.members)) &&
+        (group.except === undefined || isMemberList(group.except))
     )
   );
 }
+
+// A fee is part of chiatien unless an admin turned it off.
+const getActiveFees = items => items.filter(fee => fee.enabled !== false);
 
 // Returns null for unreadable data, so callers stop instead of undercharging.
 function normalizeCustomFees(value) {
@@ -61,9 +65,13 @@ function normalizeCustomFees(value) {
   return { draft: value.draft ?? null, items: value.items };
 }
 
-// A group with members === null is paid by everyone in the current teams.
+// A group with members === null is paid by everyone in the current teams, minus
+// the people listed in except.
 function resolvePayers(group, roster) {
-  if (group.members === null) return roster;
+  if (group.members === null) {
+    const skipped = new Set((group.except || []).map(member => member.key));
+    return roster.filter(entry => !skipped.has(entry.key));
+  }
   const keys = new Set(group.members.map(member => member.key));
   return roster.filter(entry => keys.has(entry.key));
 }
@@ -73,7 +81,7 @@ function calculateCustomFeeShares(items, state) {
   const roster = listRoster(state);
   const shares = new Map(roster.map(entry => [entry, 0]));
 
-  for (const group of items.flatMap(fee => fee.groups)) {
+  for (const group of getActiveFees(items).flatMap(fee => fee.groups)) {
     const payers = resolvePayers(group, roster);
     const share = group.split ? group.amount / payers.length : group.amount;
     for (const entry of payers) shares.set(entry, shares.get(entry) + share);
@@ -86,32 +94,36 @@ function calculateCustomFeeShares(items, state) {
 
 function describeGroup(group, roster) {
   const payers = resolvePayers(group, roster);
-  const people =
-    group.members === null
-      ? `tất cả ${payers.length} người`
-      : `${payers.length} người: ${payers.map(entry => entry.name).join(', ')}`;
+  const everyone = group.members === null && !group.except?.length;
+  const people = everyone
+    ? `tất cả ${payers.length} người`
+    : `${payers.length} người: ${payers.map(entry => entry.name).join(', ')}`;
   const text = group.split
     ? `${formatMoney(group.amount)} VND chia đều (${people})`
     : `${formatMoney(group.amount)} VND/người (${people})`;
-  if (group.members === null) return text;
 
   const present = new Set(payers.map(entry => entry.key));
-  const missing = group.members.filter(member => !present.has(member.key));
-  return missing.length === 0
-    ? text
-    : `${text} ⚠️ không còn trong team: ${missing
-        .map(member => member.name)
-        .join(', ')}`;
+  const missing = (group.members || []).filter(
+    member => !present.has(member.key)
+  );
+  if (missing.length > 0) {
+    return `${text} ⚠️ không còn trong team: ${missing
+      .map(member => member.name)
+      .join(', ')}`;
+  }
+  return payers.length === 0 ? `${text} ⚠️ không còn ai trả` : text;
 }
 
-function describeCustomFees(items, state) {
+function describeFee(fee, state) {
   const roster = listRoster(state);
-  return items.map(
-    fee =>
-      `${fee.title}: ${fee.groups
-        .map(group => describeGroup(group, roster))
-        .join('; ')}`
-  );
+  return `${fee.title}: ${fee.groups
+    .map(group => describeGroup(group, roster))
+    .join('; ')}`;
+}
+
+// One line per fee that is turned on.
+function describeCustomFees(items, state) {
+  return getActiveFees(items).map(fee => describeFee(fee, state));
 }
 
 function createMemberToken(key) {
@@ -126,6 +138,8 @@ module.exports = {
   calculateCustomFeeShares,
   createMemberToken,
   describeCustomFees,
+  describeFee,
+  getActiveFees,
   listRoster,
   normalizeCustomFees,
 };

@@ -2,6 +2,7 @@ const {
   createCommandDefinition,
 } = require('../../contracts/command-definition');
 const { createTextResult } = require('../../contracts/command-result');
+const { getActiveFees } = require('../management/custom-fees');
 const { paymentProgress } = require('../management/payment-session');
 
 const HUB_CATEGORIES = Object.freeze([
@@ -112,10 +113,9 @@ function venueSummary(state) {
     `Team thắng: ${winner || 'Chưa chọn'}`,
   ];
 
-  if (state.customFees?.items?.length > 0) {
-    lines.push(
-      `Phí khác: ${state.customFees.items.map(fee => fee.title).join(', ')}`
-    );
+  const customFees = getActiveFees(state.customFees?.items || []);
+  if (customFees.length > 0) {
+    lines.push(`Phụ phí: ${customFees.map(fee => fee.title).join(', ')}`);
   }
 
   if (progress.total > 0) {
@@ -304,7 +304,7 @@ function createHubActions(category, isAdmin) {
             },
             {
               id: 'hub_venue_custom_fee',
-              label: '➕ Phí khác',
+              label: '➕ Phụ phí',
               command: '/phikhac',
               row: 'e',
             },

@@ -5,13 +5,12 @@ const {
 const { createTextResult } = require('../../contracts/command-result');
 const {
   createMemberToken,
-  describeCustomFees,
+  describeFee,
   listRoster,
   normalizeCustomFees,
 } = require('./custom-fees');
-const { parseMoneyAmount } = require('./money');
+const { formatMoney, parseMoneyAmount } = require('./money');
 
-const PAGE_SIZE = 8;
 const MAX_FEES = 5;
 const MAX_TITLE_LENGTH = 40;
 const MAX_AMOUNT = 1_000_000_000;
@@ -23,49 +22,33 @@ const PHIKHAC_STATE_KEYS = Object.freeze([
   'team3B',
   'team3C',
 ]);
+// except: everyone but the picked people, only: just the picked people,
+// groups: several picked groups that each pay their own total.
+const PICK_MODES = Object.freeze(['except', 'only', 'groups']);
 
 const PHIKHAC_MESSAGES = Object.freeze({
-  usage: '⚠️ Thao tác không hợp lệ. Mở lại ➕ Phí khác trong Sân & Chi phí.',
-  permissionDenied: '⛔ Chỉ admin mới có quyền quản lý phí khác.',
-  loadError: '❌ Không thể tải phí khác hiện tại từ API.',
-  saveError: '❌ Không thể lưu phí khác. Vui lòng thử lại.',
-  empty: 'Chưa có phí nào.',
-  noTeam: '⚠️ Chưa chia team. Hãy chia 2 team trước khi thêm phí.',
-  threeTeams: '⚠️ Chưa hỗ trợ phí khác cho 3 team. Hãy dùng 2 team.',
-  tooMany: `⚠️ Chỉ thêm được tối đa ${MAX_FEES} phí. Hãy xóa bớt trước.`,
-  stale: '⚠️ Khoản phí này đã thay đổi. Hãy mở lại và thử lại.',
+  usage: '⚠️ Thao tác không hợp lệ. Mở lại ➕ Phụ phí trong Sân & Chi phí.',
+  permissionDenied: '⛔ Chỉ admin mới có quyền quản lý phụ phí.',
+  loadError: '❌ Không thể tải phụ phí hiện tại từ API.',
+  saveError: '❌ Không thể lưu phụ phí. Vui lòng thử lại.',
+  empty: 'Chưa có phụ phí nào.',
+  noTeam: '⚠️ Chưa chia team. Hãy chia 2 team trước khi thêm phụ phí.',
+  threeTeams: '⚠️ Chưa hỗ trợ phụ phí cho 3 team. Hãy dùng 2 team.',
+  tooMany: `⚠️ Chỉ thêm được tối đa ${MAX_FEES} phụ phí. Hãy xóa bớt trước.`,
+  stale: '⚠️ Khoản này đã thay đổi. Hãy xem lại và thử lại.',
   nobody: '⚠️ Hãy chọn ít nhất một người.',
-  titlePrompt: `📝 Nhập tên khoản phí (tối đa ${MAX_TITLE_LENGTH} ký tự), ví dụ: Nước tăng lực`,
-  titleInvalid: `⚠️ Tên phí phải có từ 1 đến ${MAX_TITLE_LENGTH} ký tự. Nhập lại tên:`,
+  nobodyPays: '⚠️ Phải còn ít nhất một người trả.',
+  titlePrompt: '📝 Nhập tên phụ phí, ví dụ: Nước tăng lực',
+  titleInvalid: `⚠️ Tên phải có từ 1 đến ${MAX_TITLE_LENGTH} ký tự. Nhập lại tên:`,
+  amountPrompt: '💰 Nhập TỔNG số tiền (VND), ví dụ 200000:',
   amountInvalid:
-    '⚠️ Số tiền phải là số nguyên lớn hơn 0. Nhập lại, ví dụ 60000:',
-  splitPrompt: '➗ Nhập TỔNG số tiền (VND) để chia đều, ví dụ 200000:',
-  eachPrompt: '👤 Nhập số tiền MỖI NGƯỜI phải trả (VND), ví dụ 20000:',
-  saved: '✅ Đã lưu khoản phí.',
-  deleted: '🗑️ Đã xóa khoản phí.',
-  cancelled: '✅ Đã hủy khoản phí đang tạo.',
+    '⚠️ Số tiền phải là số nguyên lớn hơn 0. Nhập lại, ví dụ 200000:',
+  saved: '✅ Đã thêm vào chia tiền.',
+  deleted: '🗑️ Đã xóa phụ phí.',
+  cancelled: '✅ Đã hủy phụ phí đang tạo.',
   updateHint:
     'Nếu đã có danh sách thanh toán, mở 💳 rồi bấm 🔄 Cập nhật từ phí mới.',
 });
-
-const DRAFT_ACTIONS = Object.freeze([
-  'open',
-  'all',
-  'pick',
-  'side',
-  'done',
-  'split',
-  'each',
-  'groups',
-  'amount',
-  'cancel',
-]);
-const AMOUNT_ACTIONS = Object.freeze(['split', 'each', 'amount']);
-
-function parsePage(value) {
-  if (value === undefined) return 1;
-  return /^[1-9]\d{0,2}$/.test(value) ? Number(value) : null;
-}
 
 function parsePhikhacRequest(args) {
   if (!Array.isArray(args)) return null;
@@ -78,56 +61,50 @@ function parsePhikhacRequest(args) {
     return { kind, text: [id ?? '', ...rest].join(' ') };
   }
   if (!/^[0-9a-f]{6}$/.test(id ?? '')) return null;
-  if (kind === 'delete') return rest.length === 0 ? { kind, id } : null;
-
-  if (kind === 'toggle') {
-    const page = parsePage(rest[1]);
-    return rest.length <= 2 && /^[0-9a-f]{10}$/.test(rest[0] ?? '') && page
-      ? { kind, id, token: rest[0], page }
-      : null;
-  }
-  if (!DRAFT_ACTIONS.includes(kind)) return null;
-  if (AMOUNT_ACTIONS.includes(kind)) {
+  if (kind === 'amount' || kind === 'group') {
     return { kind, id, text: rest.length > 0 ? rest.join(' ') : null };
   }
-  if (kind === 'side') {
-    return rest.length === 1 && ['HOME', 'AWAY', 'ALL'].includes(rest[0])
-      ? { kind, id, side: rest[0] }
+  if (kind === 'toggle') {
+    return rest.length === 1 && /^[0-9a-f]{10}$/.test(rest[0])
+      ? { kind, id, token: rest[0] }
       : null;
   }
-  if (kind === 'pick') {
-    const page = parsePage(rest[0]);
-    return rest.length <= 1 && page ? { kind, id, page } : null;
-  }
-  return rest.length === 0 ? { kind, id } : null;
+  const simpleKinds = [
+    'on',
+    'off',
+    'delete',
+    'open',
+    'cancel',
+    'who',
+    'all',
+    'done',
+    'rest',
+    ...PICK_MODES,
+  ];
+  return simpleKinds.includes(kind) && rest.length === 0 ? { kind, id } : null;
 }
 
+// Drafts from an older flow are ignored; the admin simply starts again.
 function normalizeDraft(draft) {
   return draft &&
     typeof draft.id === 'string' &&
     typeof draft.title === 'string' &&
-    ['payers', 'amount', 'groups'].includes(draft.stage) &&
-    (draft.members === null || Array.isArray(draft.members)) &&
+    (draft.amount === null || Number.isSafeInteger(draft.amount)) &&
+    (draft.mode === null || PICK_MODES.includes(draft.mode)) &&
     Array.isArray(draft.picked) &&
     Array.isArray(draft.groups)
     ? draft
     : null;
 }
 
-function getPayers(draft, roster) {
-  if (draft.members === null) return roster;
-  const keys = new Set(draft.members.map(member => member.key));
-  return roster.filter(entry => keys.has(entry.key));
-}
+const groupedMembers = draft => draft.groups.flatMap(group => group.members);
+const getLeft = draft =>
+  draft.groups.reduce((left, group) => left - group.amount, draft.amount);
 
-// People who can be ticked now: the whole roster while choosing payers, then
-// only the payers who do not have a group amount yet.
+// People who can still be picked: nobody can be in two groups.
 function getPool(draft, roster) {
-  if (draft.stage !== 'groups') return roster;
-  const grouped = new Set(
-    draft.groups.flatMap(group => group.members.map(member => member.key))
-  );
-  return getPayers(draft, roster).filter(entry => !grouped.has(entry.key));
+  const grouped = new Set(groupedMembers(draft).map(member => member.key));
+  return roster.filter(entry => !grouped.has(entry.key));
 }
 
 function getPicked(draft, roster) {
@@ -163,15 +140,27 @@ function runRequest(request, fees, roster) {
   });
 
   if (request.kind === 'list') return show('FEE_LIST');
-  if (request.kind === 'delete') {
-    return items.some(fee => fee.id === request.id)
+  if (['on', 'off', 'delete'].includes(request.kind)) {
+    if (!items.some(fee => fee.id === request.id)) {
+      return show('FEE_LIST', { notice: PHIKHAC_MESSAGES.stale });
+    }
+    return request.kind === 'delete'
       ? save(
           'FEE_LIST',
           draft,
           items.filter(fee => fee.id !== request.id),
-          { notice: PHIKHAC_MESSAGES.deleted }
+          { notice: PHIKHAC_MESSAGES.deleted, updated: true }
         )
-      : show('FEE_LIST', { notice: PHIKHAC_MESSAGES.stale });
+      : save(
+          'FEE_LIST',
+          draft,
+          items.map(fee =>
+            fee.id === request.id
+              ? { ...fee, enabled: request.kind === 'on' }
+              : fee
+          ),
+          { updated: true }
+        );
   }
 
   if (request.kind === 'new' || request.kind === 'title') {
@@ -184,11 +173,11 @@ function runRequest(request, fees, roster) {
     if (!title || title.length > MAX_TITLE_LENGTH) {
       return show('TITLE_PROMPT', { invalid: true });
     }
-    return save('DRAFT', {
+    return save('AMOUNT_PROMPT', {
       id: createId(),
       title,
-      stage: 'payers',
-      members: null,
+      amount: null,
+      mode: null,
       picked: [],
       groups: [],
     });
@@ -197,132 +186,147 @@ function runRequest(request, fees, roster) {
   if (!draft || draft.id !== request.id) {
     return show('FEE_LIST', { notice: PHIKHAC_MESSAGES.stale });
   }
+  if (request.kind === 'cancel') {
+    return save('FEE_LIST', null, items, {
+      notice: PHIKHAC_MESSAGES.cancelled,
+    });
+  }
+  if (request.kind === 'amount') {
+    if (request.text === null) return show('AMOUNT_PROMPT');
+    const amount = parseFeeAmount(request.text);
+    return amount === null
+      ? show('AMOUNT_PROMPT', { invalid: true })
+      : save('WHO', { ...draft, amount, mode: null, picked: [], groups: [] });
+  }
+  if (draft.amount === null) return show('AMOUNT_PROMPT');
 
+  const showDraft = extra => show(draft.mode ? 'PICKER' : 'WHO', extra);
   const finish = groups =>
     items.length >= MAX_FEES
       ? show('FEE_LIST', { notice: PHIKHAC_MESSAGES.tooMany })
       : save(
           'FEE_LIST',
           null,
-          [...items, { id: draft.id, title: draft.title, groups }],
-          { notice: PHIKHAC_MESSAGES.saved, saved: true }
+          [
+            ...items,
+            {
+              id: draft.id,
+              title: draft.title,
+              enabled: true,
+              groups: groups.map(group => ({ ...group, split: true })),
+            },
+          ],
+          { notice: PHIKHAC_MESSAGES.saved, updated: true }
         );
 
-  switch (request.kind) {
-    case 'open':
-      return show('DRAFT');
-    case 'cancel':
-      return save('FEE_LIST', null, items, {
-        notice: PHIKHAC_MESSAGES.cancelled,
-      });
-    case 'all':
-      return save('DRAFT', {
-        ...draft,
-        stage: 'amount',
-        members: null,
-        picked: [],
-        groups: [],
-      });
-    case 'groups':
-      return draft.stage === 'amount'
-        ? save('PICKER', { ...draft, stage: 'groups', picked: [], groups: [] })
-        : show('DRAFT');
-    default:
+  if (request.kind === 'open') return showDraft();
+  if (request.kind === 'all') {
+    return finish([{ members: null, amount: draft.amount }]);
   }
-
-  if (['pick', 'toggle', 'side', 'done'].includes(request.kind)) {
-    if (draft.stage === 'amount') return show('DRAFT');
-    const pool = getPool(draft, roster);
-
-    if (request.kind === 'pick') return show('PICKER', { page: request.page });
-    if (request.kind === 'toggle') {
-      const entry = pool.find(
-        candidate => createMemberToken(candidate.key) === request.token
-      );
-      if (!entry) return show('PICKER', { notice: PHIKHAC_MESSAGES.stale });
-      const picked = draft.picked.includes(entry.key)
-        ? draft.picked.filter(key => key !== entry.key)
-        : [...draft.picked, entry.key];
-      return save('PICKER', { ...draft, picked }, items, {
-        page: request.page,
-      });
-    }
-    if (request.kind === 'side') {
-      const keys = pool
-        .filter(entry => request.side === 'ALL' || entry.team === request.side)
-        .map(entry => entry.key);
-      const allPicked = keys.every(key => draft.picked.includes(key));
-      const picked = allPicked
-        ? draft.picked.filter(key => !keys.includes(key))
-        : [...new Set([...draft.picked, ...keys])];
-      return save('PICKER', { ...draft, picked });
-    }
-
-    const picked = getPicked(draft, roster);
-    if (picked.length === 0) {
-      return show('PICKER', { notice: PHIKHAC_MESSAGES.nobody });
-    }
-    return draft.stage === 'groups'
-      ? show('AMOUNT_PROMPT', { amountKind: 'amount', people: picked })
-      : save('DRAFT', {
-          ...draft,
-          stage: 'amount',
-          members: toMembers(picked),
-          picked: [],
-        });
-  }
-
-  // split, each and amount: ask for the number first, then save it.
-  const isGroup = request.kind === 'amount';
-  if (draft.stage !== (isGroup ? 'groups' : 'amount')) return show('DRAFT');
-  const people = isGroup ? getPicked(draft, roster) : getPayers(draft, roster);
-  if (people.length === 0) {
-    return show(isGroup ? 'PICKER' : 'DRAFT', {
-      notice: PHIKHAC_MESSAGES.nobody,
+  if (request.kind === 'who' || PICK_MODES.includes(request.kind)) {
+    const mode = request.kind === 'who' ? null : request.kind;
+    return save(mode ? 'PICKER' : 'WHO', {
+      ...draft,
+      mode,
+      picked: [],
+      groups: [],
     });
   }
-  const prompt = { amountKind: request.kind, people };
-  if (request.text === null) return show('AMOUNT_PROMPT', prompt);
-  const amount = parseFeeAmount(request.text);
-  if (amount === null) {
-    return show('AMOUNT_PROMPT', { ...prompt, invalid: true });
-  }
-  if (!isGroup) {
-    return finish([
-      { members: draft.members, split: request.kind === 'split', amount },
-    ]);
+  // The remaining steps belong to the list of names.
+  if (!draft.mode) return show('WHO', { notice: PHIKHAC_MESSAGES.stale });
+
+  const pool = getPool(draft, roster);
+  const picked = getPicked(draft, roster);
+
+  if (request.kind === 'toggle') {
+    const entry = pool.find(
+      candidate => createMemberToken(candidate.key) === request.token
+    );
+    if (!entry) return showDraft({ notice: PHIKHAC_MESSAGES.stale });
+    return save('PICKER', {
+      ...draft,
+      picked: draft.picked.includes(entry.key)
+        ? draft.picked.filter(key => key !== entry.key)
+        : [...draft.picked, entry.key],
+    });
   }
 
-  const groups = [
-    ...draft.groups,
-    { members: toMembers(people), split: false, amount },
-  ];
-  const next = { ...draft, picked: [], groups };
-  return getPool(next, roster).length === 0
+  if (request.kind === 'rest') {
+    return draft.mode === 'groups' && pool.length > 0 && getLeft(draft) > 0
+      ? finish([
+          ...draft.groups,
+          {
+            members: null,
+            except: groupedMembers(draft),
+            amount: getLeft(draft),
+          },
+        ])
+      : showDraft({ notice: PHIKHAC_MESSAGES.stale });
+  }
+
+  if (picked.length === 0) {
+    return showDraft({ notice: PHIKHAC_MESSAGES.nobody });
+  }
+  if (request.kind === 'done' && draft.mode === 'except') {
+    return picked.length === pool.length
+      ? showDraft({ notice: PHIKHAC_MESSAGES.nobodyPays })
+      : finish([
+          { members: null, except: toMembers(picked), amount: draft.amount },
+        ]);
+  }
+  if (request.kind === 'done' && draft.mode === 'only') {
+    return finish([{ members: toMembers(picked), amount: draft.amount }]);
+  }
+  if (draft.mode !== 'groups') {
+    return showDraft({ notice: PHIKHAC_MESSAGES.stale });
+  }
+
+  // done asks for the group's total; group receives the typed number.
+  const left = getLeft(draft);
+  const isLastGroup = picked.length === pool.length;
+  const prompt = { people: picked, left, isLastGroup };
+  if (request.kind === 'done' || request.text === null) {
+    return show('GROUP_PROMPT', prompt);
+  }
+  const amount = parseFeeAmount(request.text);
+  if (amount === null || amount > left || (isLastGroup && amount !== left)) {
+    return show('GROUP_PROMPT', { ...prompt, invalid: true });
+  }
+  const groups = [...draft.groups, { members: toMembers(picked), amount }];
+  return amount === left
     ? finish(groups)
-    : save('PICKER', next);
+    : save('PICKER', { ...draft, picked: [], groups });
 }
 
 const command = (kind, draft, ...rest) =>
   ['/phikhac', kind, draft.id, ...rest].join(' ');
 const cancelAction = draft => ({
   id: 'phikhac_cancel',
-  label: '❌ Hủy khoản này',
+  label: '❌ Hủy',
   command: command('cancel', draft),
   row: 'end',
 });
 const withNotice = (notice, text) => (notice ? `${notice}\n\n${text}` : text);
+const draftTitle = draft =>
+  `➕ ${draft.title}: ${formatMoney(draft.amount)} VND`;
+const perPerson = (amount, count) =>
+  `${count} người trả, khoảng ${formatMoney(Math.ceil(amount / count))} VND/người`;
 
-function createListReply({ items, draft, notice, saved }, state) {
-  const lines = describeCustomFees(items, state);
+function createListReply({ items, draft, notice, updated }, state) {
   const text = [
-    '➕ PHÍ KHÁC',
+    '➕ PHỤ PHÍ',
     '',
-    ...(lines.length > 0
-      ? lines.map((line, index) => `${index + 1}. ${line}`)
+    ...(items.length > 0
+      ? items.map(
+          (fee, index) =>
+            `${index + 1}. ${fee.enabled === false ? '⏸️ ĐANG TẮT' : '🟢'} ${describeFee(
+              fee,
+              state
+            )}`
+        )
       : [PHIKHAC_MESSAGES.empty]),
     ...(draft ? ['', `✏️ Đang tạo dở: ${draft.title}`] : []),
-    ...(saved ? ['', PHIKHAC_MESSAGES.updateHint] : []),
+    ...(updated ? ['', PHIKHAC_MESSAGES.updateHint] : []),
   ].join('\n');
 
   return createTextResult(withNotice(notice, text), [
@@ -332,19 +336,34 @@ function createListReply({ items, draft, notice, saved }, state) {
             id: 'phikhac_open',
             label: '▶️ Tiếp tục tạo',
             command: command('open', draft),
-            row: 'draft',
+            row: 'end',
           },
-          { ...cancelAction(draft), row: 'draft' },
+          cancelAction(draft),
         ]
       : []),
     ...(items.length < MAX_FEES
-      ? [{ id: 'phikhac_new', label: '➕ Thêm phí', command: '/phikhac new' }]
+      ? [
+          {
+            id: 'phikhac_new',
+            label: '➕ Thêm phụ phí',
+            command: '/phikhac new',
+          },
+        ]
       : []),
-    ...items.map((fee, index) => ({
-      id: `phikhac_delete_${fee.id}`,
-      label: `🗑️ Xóa ${index + 1}. ${fee.title}`,
-      command: `/phikhac delete ${fee.id}`,
-    })),
+    ...items.flatMap((fee, index) => [
+      {
+        id: `phikhac_switch_${fee.id}`,
+        label: `${fee.enabled === false ? '🟢 Bật' : '⏸️ Tắt'} ${index + 1}`,
+        command: command(fee.enabled === false ? 'on' : 'off', fee),
+        row: `fee-${index}`,
+      },
+      {
+        id: `phikhac_delete_${fee.id}`,
+        label: `🗑️ Xóa ${index + 1}`,
+        command: command('delete', fee),
+        row: `fee-${index}`,
+      },
+    ]),
     {
       id: 'phikhac_split',
       label: '🧾 Chia tiền',
@@ -365,125 +384,102 @@ function createListReply({ items, draft, notice, saved }, state) {
   ]);
 }
 
-function createPickerReply({ draft, roster, notice, page = 1 }) {
-  const pool = getPool(draft, roster);
-  const picked = new Set(getPicked(draft, roster).map(entry => entry.key));
-  const totalPages = Math.max(1, Math.ceil(pool.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const text = [
-    `➕ ${draft.title}`,
-    draft.stage === 'groups'
-      ? `👥 Nhóm ${draft.groups.length + 1}: chọn những người trả cùng một số tiền.`
-      : '👥 Chọn những người phải trả khoản này.',
-    `Đã chọn: ${picked.size}/${pool.length}`,
-  ].join('\n');
-  const actions = pool
-    .slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
-    .map((entry, index) => ({
-      id: `phikhac_toggle_${createMemberToken(entry.key)}`,
-      label: `${picked.has(entry.key) ? '✅' : '⬜'} ${
-        entry.team === 'HOME' ? '⚪' : '⚫'
-      } ${entry.name}`,
-      command: command(
-        'toggle',
-        draft,
-        createMemberToken(entry.key),
-        currentPage
-      ),
-      row: `people-${Math.floor(index / 2)}`,
-    }));
-
-  if (currentPage > 1) {
-    actions.push({
-      id: 'phikhac_prev',
-      label: '⬅️ Trước',
-      command: command('pick', draft, currentPage - 1),
-      row: 'page',
-    });
-  }
-  if (currentPage < totalPages) {
-    actions.push({
-      id: 'phikhac_next',
-      label: 'Tiếp ➡️',
-      command: command('pick', draft, currentPage + 1),
-      row: 'page',
-    });
-  }
-  for (const [side, label] of [
-    ['HOME', '⚪ HOME'],
-    ['AWAY', '⚫ AWAY'],
-    ['ALL', draft.stage === 'groups' ? '👥 Còn lại' : '👥 Tất cả'],
-  ]) {
-    if (side === 'ALL' || pool.some(entry => entry.team === side)) {
-      actions.push({
-        id: `phikhac_side_${side}`,
-        label,
-        command: command('side', draft, side),
-        row: 'side',
-      });
-    }
-  }
-  actions.push(
-    {
-      id: 'phikhac_done',
-      label: '✅ Xong',
-      command: command('done', draft),
-      row: 'end',
-    },
-    cancelAction(draft)
-  );
-  return createTextResult(withNotice(notice, text), actions);
-}
-
-function createDraftReply(outcome) {
-  const { draft, roster, notice } = outcome;
-  if (draft.stage === 'groups') return createPickerReply(outcome);
-
-  if (draft.stage === 'payers') {
-    return createTextResult(
-      withNotice(notice, `➕ ${draft.title}\n\nAi phải trả khoản này?`),
-      [
-        {
-          id: 'phikhac_all',
-          label: `👥 Tất cả (${roster.length} người)`,
-          command: command('all', draft),
-        },
-        {
-          id: 'phikhac_pick',
-          label: '☑️ Chọn từng người',
-          command: command('pick', draft),
-        },
-        cancelAction(draft),
-      ]
-    );
-  }
-
-  const payers = getPayers(draft, roster);
-  const names =
-    draft.members === null ? '' : `: ${payers.map(p => p.name).join(', ')}`;
+function createWhoReply({ draft, roster, notice }) {
+  const option = (kind, label) => ({
+    id: `phikhac_${kind}`,
+    label,
+    command: command(kind, draft),
+  });
   return createTextResult(
-    withNotice(
-      notice,
-      `➕ ${draft.title}\n👥 ${payers.length} người${names}\n\nTính tiền theo cách nào?`
-    ),
+    withNotice(notice, `${draftTitle(draft)}\n\nAi tham gia khoản này?`),
     [
-      {
-        id: 'phikhac_split_total',
-        label: '➗ Chia đều một tổng tiền',
-        command: command('split', draft),
-      },
-      {
-        id: 'phikhac_each',
-        label: '👤 Mỗi người cùng một số tiền',
-        command: command('each', draft),
-      },
-      {
-        id: 'phikhac_groups',
-        label: '👥 Mỗi nhóm một số tiền',
-        command: command('groups', draft),
-      },
+      option('all', `👥 Tất cả (${roster.length} người)`),
+      option('except', '➖ Tất cả, trừ…'),
+      option('only', '☑️ Chỉ những người này'),
+      option('groups', '🧩 Nhóm khác nhau'),
       cancelAction(draft),
     ]
+  );
+}
+
+function createPickerReply({ draft, roster, notice }) {
+  const pool = getPool(draft, roster);
+  const picked = new Set(getPicked(draft, roster).map(entry => entry.key));
+  const isGroups = draft.mode === 'groups';
+  const isExcept = draft.mode === 'except';
+  const payers = isExcept ? pool.length - picked.size : picked.size;
+  const lines = [draftTitle(draft), ''];
+
+  if (isGroups) {
+    draft.groups.forEach((group, index) =>
+      lines.push(
+        `Nhóm ${index + 1}: ${formatMoney(group.amount)} VND (${group.members
+          .map(member => member.name)
+          .join(', ')})`
+      )
+    );
+    lines.push(
+      `Còn lại: ${formatMoney(getLeft(draft))} VND`,
+      '',
+      `Chạm vào những người trong nhóm ${draft.groups.length + 1}, rồi bấm Xong.`
+    );
+  } else {
+    lines.push(
+      isExcept
+        ? 'Chạm vào người KHÔNG tham gia, rồi bấm Xong.'
+        : 'Chạm vào người tham gia, rồi bấm Xong.'
+    );
+    if (payers > 0) lines.push(perPerson(draft.amount, payers));
+  }
+
+  const icon = key => {
+    if (isExcept) return picked.has(key) ? '🚫' : '✅';
+    return picked.has(key) ? '✅' : '⬜';
+  };
+  return createTextResult(withNotice(notice, lines.join('\n')), [
+    ...pool.map((entry, index) => ({
+      id: `phikhac_toggle_${createMemberToken(entry.key)}`,
+      label: `${icon(entry.key)} ${entry.name}`,
+      command: command('toggle', draft, createMemberToken(entry.key)),
+      row: `people-${Math.floor(index / 2)}`,
+    })),
+    {
+      id: 'phikhac_done',
+      label: `✔️ Xong (${picked.size})`,
+      command: command('done', draft),
+    },
+    ...(isGroups && draft.groups.length > 0 && pool.length > 0
+      ? [
+          {
+            id: 'phikhac_rest',
+            label: '👥 Những người còn lại trả phần còn lại',
+            command: command('rest', draft),
+          },
+        ]
+      : []),
+    {
+      id: 'phikhac_who',
+      label: '◀️ Chọn lại',
+      command: command('who', draft),
+      row: 'end',
+    },
+    cancelAction(draft),
+  ]);
+}
+
+function createGroupPrompt({ draft, people, left, isLastGroup, invalid }) {
+  const limit = isLastGroup
+    ? `Đây là nhóm cuối, nên phải nhập đúng ${formatMoney(left)}.`
+    : `Nhập TỔNG của nhóm này (VND), tối đa ${formatMoney(left)}:`;
+  return createTextResult(
+    [
+      `➕ ${draft.title} • Nhóm ${draft.groups.length + 1}`,
+      `👥 ${people.map(entry => entry.name).join(', ')}`,
+      '',
+      invalid ? `⚠️ Số tiền chưa đúng. ${limit}` : limit,
+    ].join('\n'),
+    [],
+    { input: { command: 'phikhac', args: ['group', draft.id] } }
   );
 }
 
@@ -517,26 +513,16 @@ function createPhikhacReply(outcome, state) {
       return createTextResult(
         outcome.invalid
           ? PHIKHAC_MESSAGES.amountInvalid
-          : [
-              `➕ ${outcome.draft.title}`,
-              `👥 ${outcome.people.map(entry => entry.name).join(', ')}`,
-              '',
-              outcome.amountKind === 'split'
-                ? PHIKHAC_MESSAGES.splitPrompt
-                : PHIKHAC_MESSAGES.eachPrompt,
-            ].join('\n'),
+          : `➕ ${outcome.draft.title}\n\n${PHIKHAC_MESSAGES.amountPrompt}`,
         [],
-        {
-          input: {
-            command: 'phikhac',
-            args: [outcome.amountKind, outcome.draft.id],
-          },
-        }
+        { input: { command: 'phikhac', args: ['amount', outcome.draft.id] } }
       );
+    case 'GROUP_PROMPT':
+      return createGroupPrompt(outcome);
     case 'PICKER':
       return createPickerReply(outcome);
-    case 'DRAFT':
-      return createDraftReply(outcome);
+    case 'WHO':
+      return createWhoReply(outcome);
     default:
       return createListReply(outcome, state);
   }
@@ -560,8 +546,8 @@ function createPhikhacCommand() {
       if (!fees) return { ok: false, code: 'INVALID_FEE_STATE' };
 
       const roster = listRoster(state);
-      // Looking, deleting and cancelling must work without teams.
-      if (!['list', 'delete', 'cancel'].includes(request.kind)) {
+      // Managing saved fees must work without teams.
+      if (!['list', 'on', 'off', 'delete', 'cancel'].includes(request.kind)) {
         if (
           ['team3A', 'team3B', 'team3C'].some(key => state[key]?.length > 0)
         ) {

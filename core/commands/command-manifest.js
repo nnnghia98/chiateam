@@ -147,7 +147,7 @@ const COMMAND_MANIFEST = Object.freeze(
       name: 'phikhac',
       category: 'Sân và chi phí',
       usage: '/phikhac',
-      description: 'Thêm phí khác: tự đặt tên, người trả và số tiền',
+      description: 'Thêm phụ phí vào chia tiền và chọn người trả',
       permission: 'admin',
     },
     {

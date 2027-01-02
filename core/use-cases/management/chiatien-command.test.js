@@ -189,7 +189,7 @@ test('/chiatien validates onFeeCalculated callback type', () => {
   );
 });
 
-test('/chiatien notifies onFeeCalculated for Telegram admin on splits', async () => {
+test('/chiatien zalo sends the split for a Telegram admin', async () => {
   const calls = [];
   const detailedState = {
     ...EMPTY_FEE_STATE,
@@ -232,8 +232,8 @@ test('/chiatien notifies onFeeCalculated for Telegram admin on splits', async ()
     },
   });
 
-  const detailedResult = await detailedRouter.run(createContext());
-  const simpleResult = await simpleRouter.run(createContext());
+  const detailedResult = await detailedRouter.run(createContext(['zalo']));
+  const simpleResult = await simpleRouter.run(createContext(['zalo']));
 
   assert.equal(calls.length, 2);
   assert.equal(calls[0].outcome.code, 'DETAILED_SPLIT');
@@ -241,7 +241,7 @@ test('/chiatien notifies onFeeCalculated for Telegram admin on splits', async ()
   assert.match(calls[0].message, /Xem trước chia tiền/);
   assert.match(
     detailedResult.result.messages[0].text,
-    /📣 Zalo: đã tự động gửi đến 3\/3 người đăng ký\.$/
+    /📣 Zalo: đã gửi đến 3\/3 người đăng ký\.$/
   );
   assert.match(
     simpleResult.result.messages[0].text,
@@ -265,12 +265,12 @@ test('/chiatien stays resilient when onFeeCalculated throws', async () => {
     }
   );
 
-  const routed = await router.run(createContext());
+  const routed = await router.run(createContext(['zalo']));
 
   assert.match(routed.result.messages[0].text, /Xem trước chia tiền/);
   assert.match(
     routed.result.messages[0].text,
-    /⚠️ Zalo: chưa tự động gửi được thông báo\.$/
+    /⚠️ Zalo: chưa gửi được thông báo\.$/
   );
 });
 
@@ -290,19 +290,19 @@ test('/chiatien skips onFeeCalculated for non-admins, non-telegram, and errors',
   await createChiatienRouter(async () => validState, {
     isAdmin: false,
     onFeeCalculated,
-  }).run(createContext());
+  }).run(createContext(['zalo']));
   await createChiatienRouter(async () => validState, {
     isAdmin: true,
     onFeeCalculated,
-  }).run(createContext([], 'zalo'));
+  }).run(createContext(['zalo'], 'zalo'));
   await createChiatienRouter(async () => ({ ...EMPTY_FEE_STATE }), {
     isAdmin: true,
     onFeeCalculated,
-  }).run(createContext());
+  }).run(createContext(['zalo']));
   await createChiatienRouter(
     async () => ({ ...EMPTY_FEE_STATE, tiensan: 300000 }),
     { isAdmin: true, onFeeCalculated }
-  ).run(createContext());
+  ).run(createContext(['zalo']));
   await createChiatienRouter(
     async () => ({
       ...EMPTY_FEE_STATE,
@@ -310,7 +310,82 @@ test('/chiatien skips onFeeCalculated for non-admins, non-telegram, and errors',
       team3A: [[1, { name: 'Extra' }]],
     }),
     { isAdmin: true, onFeeCalculated }
-  ).run(createContext());
+  ).run(createContext(['zalo']));
 
   assert.equal(called, 0);
+});
+
+test('/chiatien only previews and offers the Zalo button to a Telegram admin', async () => {
+  let called = 0;
+  const load = async () => ({
+    ...EMPTY_FEE_STATE,
+    tiensan: 300000,
+    teamA: [[1, { name: 'Alice' }]],
+    teamB: [[2, { name: 'Bob' }]],
+  });
+  const onFeeCalculated = async () => {
+    called += 1;
+  };
+  const commands = async isAdmin => {
+    const routed = await createChiatienRouter(load, {
+      isAdmin,
+      onFeeCalculated,
+    }).run(createContext());
+    return routed.result.messages[0].actions.map(action => action.command);
+  };
+
+  assert.ok((await commands(true)).includes('/chiatien zalo'));
+  assert.equal((await commands(false)).includes('/chiatien zalo'), false);
+  const denied = await createChiatienRouter(load, { onFeeCalculated }).run(
+    createContext(['zalo'])
+  );
+  assert.equal(
+    denied.result.messages[0].text,
+    CHIATIEN_MESSAGES.permissionDenied
+  );
+  assert.equal(called, 0);
+});
+
+test('/chiatien zalo sends once for a double tap and offers only a safe retry', async () => {
+  let called = 0;
+  let finish;
+  const router = createChiatienRouter(
+    async () => ({
+      ...EMPTY_FEE_STATE,
+      tiensan: 300000,
+      teamA: [[1, { name: 'Alice' }]],
+      teamB: [[2, { name: 'Bob' }]],
+    }),
+    {
+      isAdmin: true,
+      onFeeCalculated: () => {
+        called += 1;
+        return new Promise(resolve => {
+          finish = resolve;
+        });
+      },
+    }
+  );
+  const send = () => router.run(createContext(['zalo']));
+  const canRetry = routed =>
+    routed.result.messages[0].actions.some(
+      action => action.command === '/chiatien zalo'
+    );
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+
+  const taps = [send(), send()];
+  await settle();
+  finish({ code: 'PROGRESS_UNAVAILABLE' });
+  const results = await Promise.all(taps);
+  assert.equal(called, 1);
+  assert.equal(
+    results[0].result.messages[0].text,
+    results[1].result.messages[0].text
+  );
+  assert.equal(results.some(canRetry), false);
+
+  const stopped = send();
+  await settle();
+  finish({ code: 'UNAUTHORIZED' });
+  assert.equal(canRetry(await stopped), true);
 });

@@ -81,25 +81,30 @@ test('Telegram admin creates a custom fee with menu taps and typed replies', asy
   }
 
   await type('🏟️ Sân & Chi phí');
-  await tap('Phí khác');
-  await tap('Thêm phí');
+  await tap('Phụ phí');
+  await tap('Thêm phụ phí');
   await type('Nước tăng lực');
-  await tap('Chọn từng người');
-  await tap('Bình');
-  await tap('Xong');
-  await tap('Mỗi người');
   await type('15000');
+  await tap('Tất cả, trừ');
+  await tap('An');
+  await tap('Xong');
 
   assert.deepEqual(
-    state.customFees.items.map(({ title, groups }) => ({ title, groups })),
+    state.customFees.items.map(({ title, enabled, groups }) => ({
+      title,
+      enabled,
+      groups,
+    })),
     [
       {
         title: 'Nước tăng lực',
+        enabled: true,
         groups: [
           {
-            members: [{ key: '2', name: 'Bình' }],
-            split: false,
+            members: null,
+            except: [{ key: '1', name: 'An' }],
             amount: 15000,
+            split: true,
           },
         ],
       },
@@ -107,5 +112,5 @@ test('Telegram admin creates a custom fee with menu taps and typed replies', asy
   );
   const latest = [...screen.values()].at(-1);
   assert.equal(screen.size, 1, 'prompts are cleaned up into one menu');
-  assert.match(latest.text, /Đã lưu khoản phí/);
+  assert.match(latest.text, /Đã thêm vào chia tiền/);
 });

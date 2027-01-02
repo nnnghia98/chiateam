@@ -23,6 +23,7 @@ const CHIATIEN_MESSAGES = Object.freeze({
   threeTeamUnsupported:
     '⚠️ Chưa hỗ trợ chia tiền cho 3 team. Tính năng này sẽ được bổ sung sau.',
   loadError: '❌ Không thể tải dữ liệu chia tiền hiện tại từ API.',
+  permissionDenied: '⛔ Chỉ admin mới có quyền dùng thao tác này.',
 });
 
 const createDefaultResult = text =>
@@ -41,8 +42,14 @@ const paymentActions = Object.freeze([
     row: 'pay',
   }),
 ]);
-const createAnnouncementResult = text =>
-  createTextResult(text, paymentActions, {
+const zaloAction = Object.freeze({
+  id: 'chiatien_zalo',
+  label: '📣 Gửi Zalo',
+  command: '/chiatien zalo',
+  row: 'zalo',
+});
+const createAnnouncementResult = (text, extraActions = []) =>
+  createTextResult(text, [...paymentActions, ...extraActions], {
     channel: 'announcement',
     replaceSource: true,
   });
@@ -90,7 +97,7 @@ function buildFeePreview(outcome) {
   return lines.join('\n');
 }
 
-const ZALO_SEND_ERROR_NOTE = '⚠️ Zalo: chưa tự động gửi được thông báo.';
+const ZALO_SEND_ERROR_NOTE = '⚠️ Zalo: chưa gửi được thông báo.';
 
 function formatZaloStatusNote(result) {
   if (!result) {
@@ -105,7 +112,7 @@ function formatZaloStatusNote(result) {
     const { sent, total, failed, uncertain } = result.summary;
 
     if (failed === 0 && uncertain === 0 && !result.stopReason) {
-      return `📣 Zalo: đã tự động gửi đến ${sent}/${total} người đăng ký.`;
+      return `📣 Zalo: đã gửi đến ${sent}/${total} người đăng ký.`;
     }
 
     return `⚠️ Zalo: đã gửi ${sent}/${total} người đăng ký (một phần chưa gửi được).`;
@@ -114,9 +121,40 @@ function formatZaloStatusNote(result) {
   return ZALO_SEND_ERROR_NOTE;
 }
 
+// Trying again is safe only when Zalo stopped before sending anything.
+function canRetryZalo(result) {
+  return (
+    result != null &&
+    !['FINISHED', 'PROGRESS_UNAVAILABLE'].includes(result.code)
+  );
+}
+
 function createChiatienCommand({ onFeeCalculated } = {}) {
   if (onFeeCalculated !== undefined && typeof onFeeCalculated !== 'function') {
     throw new TypeError('Chiatien fee handler must be a function.');
+  }
+
+  let activeSend = null;
+
+  async function send(message, outcome, context) {
+    try {
+      const result = await onFeeCalculated({ message, outcome, context });
+      return {
+        message,
+        note: formatZaloStatusNote(result),
+        retry: canRetryZalo(result),
+      };
+    } catch {
+      return { message, note: ZALO_SEND_ERROR_NOTE, retry: false };
+    }
+  }
+
+  // Taps made while a send is running share it, so nobody gets it twice.
+  function sendOnce(message, outcome, context) {
+    activeSend ??= send(message, outcome, context).finally(() => {
+      activeSend = null;
+    });
+    return activeSend;
   }
 
   return createCommandDefinition({
@@ -128,6 +166,8 @@ function createChiatienCommand({ onFeeCalculated } = {}) {
       description: 'Preview each player’s fee',
       permission: 'player',
     },
+    resolvePermission: context =>
+      context.args[0] === 'zalo' ? 'admin' : 'player',
     stateKeys: [
       'customFees',
       'tiensan',
@@ -140,7 +180,9 @@ function createChiatienCommand({ onFeeCalculated } = {}) {
       'team3C',
     ],
     condition: async (context, state) => {
-      if (context.args.length > 0) {
+      const isZaloSend =
+        context.args.length === 1 && context.args[0] === 'zalo';
+      if (context.args.length > 0 && !isZaloSend) {
         return { ok: false, code: 'INVALID_ARGUMENTS' };
       }
 
@@ -211,6 +253,10 @@ function createChiatienCommand({ onFeeCalculated } = {}) {
       };
     },
     reply: async (outcome, context, state, authorization = {}) => {
+      if (outcome.code === 'PERMISSION_DENIED') {
+        return createTextResult(CHIATIEN_MESSAGES.permissionDenied);
+      }
+
       if (outcome.code === 'INVALID_ARGUMENTS') {
         return createDefaultResult(CHIATIEN_MESSAGES.usage);
       }
@@ -240,28 +286,20 @@ function createChiatienCommand({ onFeeCalculated } = {}) {
       ) {
         const preview = buildFeePreview(outcome);
 
-        if (
+        const canSend =
           authorization?.isAdmin === true &&
           context?.actor?.platform === 'telegram' &&
-          typeof onFeeCalculated === 'function'
-        ) {
-          let note = null;
+          typeof onFeeCalculated === 'function';
 
-          try {
-            const result = await onFeeCalculated({
-              message: preview,
-              outcome,
-              context,
-            });
-            note = formatZaloStatusNote(result);
-          } catch (_error) {
-            note = ZALO_SEND_ERROR_NOTE;
-          }
-
+        if (canSend && context.args?.[0] === 'zalo') {
+          const sent = await sendOnce(preview, outcome, context);
           return createAnnouncementResult(
-            note ? `${preview}\n\n${note}` : preview
+            sent.note ? `${sent.message}\n\n${sent.note}` : sent.message,
+            sent.retry ? [zaloAction] : []
           );
         }
+
+        if (canSend) return createAnnouncementResult(preview, [zaloAction]);
 
         return createAnnouncementResult(preview);
       }
