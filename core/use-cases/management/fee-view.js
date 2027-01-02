@@ -1,3 +1,8 @@
+const {
+  calculateCustomFeeShares,
+  describeCustomFees,
+  normalizeCustomFees,
+} = require('./custom-fees');
 const { formatMoney } = require('./money');
 
 function getDisplayName(member) {
@@ -34,7 +39,9 @@ function normalizeFeeState(state) {
   const tiensan = parseStoredMoney(state.tiensan);
   const tiennuoc = parseStoredMoney(state.tiennuoc);
 
-  if (tiensan == null || tiennuoc == null) {
+  const customFees = normalizeCustomFees(state.customFees);
+
+  if (tiensan == null || tiennuoc == null || customFees == null) {
     return null;
   }
 
@@ -47,6 +54,8 @@ function normalizeFeeState(state) {
     team3A: getMemberNames(state.team3A),
     team3B: getMemberNames(state.team3B),
     team3C: getMemberNames(state.team3C),
+    customFeeShares: calculateCustomFeeShares(customFees.items, state),
+    customFeeLines: describeCustomFees(customFees.items, state),
   };
 }
 

@@ -28,6 +28,7 @@ const HUB_STATE_KEYS = Object.freeze({
     'tiensan',
     'tiennuoc',
     'teamThua',
+    'customFees',
     'paymentSession',
   ]),
   admin: Object.freeze([]),
@@ -110,6 +111,12 @@ function venueSummary(state) {
     `Tiền nước: ${formatMoney(state.tiennuoc)} VND`,
     `Team thắng: ${winner || 'Chưa chọn'}`,
   ];
+
+  if (state.customFees?.items?.length > 0) {
+    lines.push(
+      `Phí khác: ${state.customFees.items.map(fee => fee.title).join(', ')}`
+    );
+  }
 
   if (progress.total > 0) {
     lines.push(`Thanh toán: ${progress.paid}/${progress.total} đã đóng`);
@@ -293,6 +300,12 @@ function createHubActions(category, isAdmin) {
               id: 'hub_venue_winner',
               label: '🏆 Team thắng',
               command: '/winner',
+              row: 'e',
+            },
+            {
+              id: 'hub_venue_custom_fee',
+              label: '➕ Phí khác',
+              command: '/phikhac',
               row: 'e',
             },
           ]

@@ -131,6 +131,7 @@ CREATE TABLE public.storage (
   tiensan integer,
   tiennuoc integer,
   "teamThua" text,
+  "customFees" jsonb,
   "activeVote" jsonb,
   "paymentSession" jsonb,
   "completedPaymentMarker" jsonb,

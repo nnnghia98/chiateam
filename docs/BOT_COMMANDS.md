@@ -32,6 +32,7 @@ configured bot admin identity.
 | `/clearsan`       | -            | admin  | Clear the venue                                                               |
 | `/tiensan`        | -            | player | View pitch fee; admin can update                                              |
 | `/tiennuoc`       | -            | player | View water fee; admin can update                                              |
+| `/phikhac`        | -            | admin  | Add or delete extra fees with a custom title, payers and amounts              |
 | `/winner`         | -            | player | View winning side; admin can update                                           |
 | `/loser`          | -            | player | Deprecated transition name; redirects to `/winner`                            |
 | `/chiatien`       | -            | player | Preview each player's fee without posting a payment request                   |
@@ -53,6 +54,15 @@ earlier three-team split, and the other way round.
 `/reset` and `/clearpoll` save the cleared state first, then close the poll. If
 someone changes the data at the same moment, nothing is cleared, the poll stays
 open and the admin can try again.
+
+`/phikhac` opens from `🏟️ Sân & Chi phí` → `➕ Phí khác`. The admin types a title,
+picks everyone or specific players, then chooses one of three amounts: a total
+split equally, one amount per player, or a different amount for each group of
+players. Up to five fees are kept in `storage.customFees` until they are deleted
+or `/reset` runs. They count in `/chiatien`, `/thanhtoan` and the payment QR.
+A fee for everyone follows the current teams; a fee for specific players warns
+when one of them is no longer in a team. An open payment list changes only after
+an admin taps `🔄 Cập nhật từ phí mới`. Three-team splits are not supported.
 
 `/chiatien` rounds each final player fee up to the next 500 VND. `/thanhtoan`
 and the payment QR flow are documented in

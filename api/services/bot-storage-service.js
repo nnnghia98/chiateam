@@ -18,6 +18,7 @@ const STORAGE_SELECT_COLUMNS = `
   tiensan,
   tiennuoc,
   "teamThua",
+  "customFees",
   "activeVote",
   "paymentSession",
   "completedPaymentMarker",
@@ -37,6 +38,7 @@ const STORAGE_PATCH_FIELDS = Object.freeze({
   tiensan: Object.freeze({ column: 'tiensan', json: false }),
   tiennuoc: Object.freeze({ column: 'tiennuoc', json: false }),
   teamThua: Object.freeze({ column: '"teamThua"', json: false }),
+  customFees: Object.freeze({ column: '"customFees"', json: true }),
   activeVote: Object.freeze({ column: '"activeVote"', json: true }),
   completedPaymentMarker: Object.freeze({
     column: '"completedPaymentMarker"',
@@ -61,6 +63,7 @@ function createDefaultBotStorage() {
     tiensan: 0,
     tiennuoc: 0,
     teamThua: null,
+    customFees: null,
     activeVote: null,
     paymentSession: null,
     completedPaymentMarker: null,
@@ -108,6 +111,7 @@ function storageRowToPayload(row) {
     tiensan: row.tiensan ?? 0,
     tiennuoc: row.tiennuoc ?? 0,
     teamThua: row.teamThua ?? null,
+    customFees: row.customFees ?? null,
     activeVote: row.activeVote ?? null,
     paymentSession: row.paymentSession ?? null,
     completedPaymentMarker: row.completedPaymentMarker ?? null,
@@ -152,6 +156,7 @@ async function ensureStorageTableUncached(query) {
       tiensan INTEGER,
       tiennuoc INTEGER,
       "teamThua" TEXT,
+      "customFees" JSONB,
       "activeVote" JSONB,
       "paymentSession" JSONB,
       "completedPaymentMarker" JSONB,
@@ -171,6 +176,9 @@ async function ensureStorageTableUncached(query) {
   await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS tiensan INTEGER');
   await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS tiennuoc INTEGER');
   await query('ALTER TABLE storage ADD COLUMN IF NOT EXISTS "teamThua" TEXT');
+  await query(
+    'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "customFees" JSONB'
+  );
   await query(
     'ALTER TABLE storage ADD COLUMN IF NOT EXISTS "activeVote" JSONB'
   );
@@ -456,6 +464,7 @@ async function writeBotStorageToDb(
     writePaymentSession = false,
     writeCompletedPaymentMarker = false,
     writeLastPaymentCodePrefix = false,
+    writeCustomFees = false,
   } = {}
 ) {
   if (queryable === db) {
@@ -480,7 +489,8 @@ async function writeBotStorageToDb(
         "paymentSession",
         "completedPaymentMarker",
         "lastPaymentCodePrefix",
-        "lastUpdated"
+        "lastUpdated",
+        "customFees"
       )
       VALUES (
         $1,
@@ -499,7 +509,8 @@ async function writeBotStorageToDb(
         $14::jsonb,
         $15::jsonb,
         $16,
-        $17
+        $17,
+        $21::jsonb
       )
       ON CONFLICT (id)
       DO UPDATE SET
@@ -527,6 +538,10 @@ async function writeBotStorageToDb(
           WHEN $20 THEN EXCLUDED."lastPaymentCodePrefix"
           ELSE storage."lastPaymentCodePrefix"
         END,
+        "customFees" = CASE
+          WHEN $22 THEN EXCLUDED."customFees"
+          ELSE storage."customFees"
+        END,
         "lastUpdated" = EXCLUDED."lastUpdated"
       RETURNING ${STORAGE_SELECT_COLUMNS}
     `,
@@ -551,6 +566,8 @@ async function writeBotStorageToDb(
       writePaymentSession,
       writeCompletedPaymentMarker,
       writeLastPaymentCodePrefix,
+      serializeJsonColumn(storage.customFees),
+      writeCustomFees,
     ]
   );
 
@@ -643,6 +660,7 @@ async function writeBotStorage(payload) {
       writePaymentSession: clearPaymentSession,
       writeCompletedPaymentMarker,
       writeLastPaymentCodePrefix,
+      writeCustomFees: Object.hasOwn(payload || {}, 'customFees'),
     });
     try {
       await writeActiveVoteToDb(toSave.activeVote ?? null);
@@ -801,6 +819,7 @@ async function resetBotStorage() {
   const saved = await writeBotStorageToDb(defaultStorage, db, {
     writePaymentSession: false,
     writeCompletedPaymentMarker: true,
+    writeCustomFees: true,
   });
   try {
     await writeActiveVoteToDb(null);

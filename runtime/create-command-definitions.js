@@ -60,6 +60,9 @@ const {
   createTiennuocCommand,
 } = require('../core/use-cases/management/tiennuoc-command');
 const {
+  createPhikhacCommand,
+} = require('../core/use-cases/management/phikhac-command');
+const {
   createWinnerCommand,
 } = require('../core/use-cases/management/winner-command');
 const {
@@ -174,6 +177,7 @@ function createCommandDefinitions({
     createClearsanCommand(),
     createTiensanCommand(),
     createTiennuocCommand(),
+    createPhikhacCommand(),
     createWinnerCommand(),
     createLoserCommand(),
     createChiatienCommand({ onFeeCalculated }),

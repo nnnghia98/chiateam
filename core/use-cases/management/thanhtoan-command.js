@@ -15,6 +15,7 @@ const {
 
 const PAGE_SIZE = 8;
 const FEE_STATE_KEYS = Object.freeze([
+  'customFees',
   'tiensan',
   'tiennuoc',
   'teamThua',

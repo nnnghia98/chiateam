@@ -78,6 +78,7 @@ function buildFeePreview(outcome) {
     '💸 Xem trước chia tiền',
     `Tiền sân: ${formatMoney(tiensan)} VND`,
     `Tiền nước: ${formatMoney(tiennuoc)} VND${breakdown ? '' : ' (chưa tính vào phí)'}`,
+    ...(outcome.customFeeLines || []).map(line => `➕ ${line}`),
     `Số người: ${totalMembers}`,
     '',
   ];
@@ -128,6 +129,7 @@ function createChiatienCommand({ onFeeCalculated } = {}) {
       permission: 'player',
     },
     stateKeys: [
+      'customFees',
       'tiensan',
       'tiennuoc',
       'teamThua',
@@ -184,6 +186,7 @@ function createChiatienCommand({ onFeeCalculated } = {}) {
           code: 'DETAILED_SPLIT',
           tiensan: feeState.tiensan,
           tiennuoc: feeState.tiennuoc,
+          customFeeLines: feeState.customFeeLines,
           breakdown,
           feeRows: buildTwoTeamFeeRows(feeState, {
             breakdown,
@@ -200,7 +203,11 @@ function createChiatienCommand({ onFeeCalculated } = {}) {
         tiennuoc: feeState.tiennuoc,
         totalMembers,
         perMember,
-        feeRows: buildSimpleFeeRows(feeState, perMember, 'amount'),
+        customFeeLines: feeState.customFeeLines,
+        feeRows: buildTwoTeamFeeRows(feeState, {
+          breakdown: null,
+          amountKey: 'amount',
+        }),
       };
     },
     reply: async (outcome, context, state, authorization = {}) => {

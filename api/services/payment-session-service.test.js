@@ -3,8 +3,10 @@ const assert = require('node:assert/strict');
 
 const { createPaymentSessionService } = require('./payment-session-service');
 const {
+  buildPaymentChecklistText,
   createPaymentCodePrefix,
   createPaymentSession,
+  isPaymentSessionCurrent,
   matchPaymentToPlayer,
 } = require('../../core/use-cases/management/payment-session');
 
@@ -1970,4 +1972,64 @@ test('refresh does not use a player ID shared by same-name entries to move a pay
   assert.equal(byMember('guest:b').key, paid.key);
   assert.equal(byMember('guest:b').status, 'paid');
   assert.equal(byMember('guest:c').paidAmount, 0);
+});
+
+test('a custom fee reaches the payment list after a refresh and keeps payments', async () => {
+  const harness = createHarness({
+    players: [],
+    feeState: createTwoTeamState(
+      [['guest:a', { name: 'An' }]],
+      [['guest:b', { name: 'An' }]]
+    ),
+  });
+  const first = await harness.service.startSession();
+  const paid = first.session.players[0];
+  await harness.service.markPlayerPaid(first.session.sessionId, paid.key, true);
+  harness.storage.customFees = {
+    draft: null,
+    items: [
+      {
+        id: 'abc123',
+        title: 'Áo',
+        groups: [
+          {
+            members: [{ key: 'guest:a', name: 'An' }],
+            split: false,
+            amount: 50000,
+          },
+        ],
+      },
+    ],
+  };
+
+  const { session } = await harness.service.startSession();
+
+  assert.deepEqual(
+    session.players.map(player => [player.expectedAmount, player.status]),
+    [
+      [150000, 'partial'],
+      [100000, 'unpaid'],
+    ]
+  );
+  assert.match(buildPaymentChecklistText(session), /➕ Áo: 50\.000 VND\/người/);
+});
+
+test('same-name teammates with different fees are compared one to one', () => {
+  const team = [
+    ['guest:a', { name: 'An' }],
+    ['guest:b', { name: 'An' }],
+  ];
+  const player = expectedAmount => ({
+    name: 'An',
+    team: 'HOME',
+    expectedAmount,
+  });
+
+  assert.equal(
+    isPaymentSessionCurrent(
+      { active: true, players: [player(100000), player(150000)] },
+      createTwoTeamState(team, [])
+    ),
+    false
+  );
 });
